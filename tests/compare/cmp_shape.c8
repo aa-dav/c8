@@ -1,0 +1,33 @@
+// Compile-only fixture for the constant-comparison code shape checks.
+// The functions are called so they are emitted, but the arguments are not
+// propagated into them: the comparisons are still compiled as runtime code.
+
+u8 out[64];
+
+void s8le(i8 x) {
+    if (x <= 10) out[0] = 1;
+}
+
+void u8le(u8 x) {
+    if (x <= 10) out[1] = 2;
+}
+
+void s8ge(i8 x) {
+    if (10 <= x) out[2] = 3;
+}
+
+void s16le(i16 x) {
+    if (x <= 10) out[3] = 4;
+}
+
+void u16le(u16 x) {
+    if (x <= 10) out[4] = 5;
+}
+
+void main() {
+    s8le(0);
+    u8le(0);
+    s8ge(0);
+    s16le(0);
+    u16le(0);
+}

@@ -1,0 +1,238 @@
+// snake.c8 - a small ZX Spectrum 48K snake game.
+//
+// Controls: W/A/S/D to turn, SPACE or ENTER to restart after game over.
+// The game ticks every 4th display frame; wait_frame() uses HALT, so the
+// speed is tied to the 50 Hz screen interrupt.
+//
+// The game keeps its border, score and game-over text within rows 0..21, so
+// the two bottom lines stay free for the BASIC lower screen when the program
+// returns.  Rendering is incremental: the border and score are drawn once,
+// then each tick only writes the new head, changes the old head to a body cell
+// and erases the old tail (unless food was eaten).
+
+#include "zxio.inc"
+
+enum Game {
+    BOARD_LEFT = 1,
+    BOARD_RIGHT = 30,
+    BOARD_TOP = 2,
+    BOARD_BOTTOM = 20,
+    START_X = 10,
+    START_Y = 12
+};
+
+enum Dir {
+    DIR_UP,
+    DIR_RIGHT,
+    DIR_DOWN,
+    DIR_LEFT
+};
+
+u8 snake_x[256];
+u8 snake_y[256];
+u8 head_idx;
+u8 tail_idx;
+u8 snake_len;
+u8 dir;
+u8 next_dir;
+u16 score;
+u8 food_x;
+u8 food_y;
+u16 seed;
+u8 dead;
+
+void put_char(u8 x, u8 y, char c) {
+    gotoxy(x, y);
+    print_c(c);
+}
+
+void draw_border() {
+    u8 i;
+
+    for (i = 0; i < 32; i++) {
+        put_char(i, 1, '#');
+        put_char(i, 21, '#');
+    }
+    for (i = 1; i < 22; i++) {
+        put_char(0, i, '#');
+        put_char(31, i, '#');
+    }
+}
+
+void draw_score() {
+    gotoxy(2, 0);
+    print_s("SCORE");
+    gotoxy(8, 0);
+    print_s("   ");
+    gotoxy(8, 0);
+    print_u(score);
+}
+
+u8 rnd() {
+    seed = seed * 75 + 74;
+    return (u8)(seed >> 8);
+}
+
+bool on_snake(u8 x, u8 y) {
+    u8 n;
+    u8 idx;
+
+    n = 0;
+    idx = tail_idx;
+    while (n < snake_len) {
+        if (snake_x[idx] == x && snake_y[idx] == y) {
+            return true;
+        }
+        idx = (u8)((idx + 1) & 255);
+        n++;
+    }
+    return false;
+}
+
+void place_food() {
+    u8 tries;
+
+    tries = 0;
+    do {
+        food_x = (u8)(BOARD_LEFT + (rnd() % (BOARD_RIGHT - BOARD_LEFT + 1)));
+        food_y = (u8)(BOARD_TOP + (rnd() % (BOARD_BOTTOM - BOARD_TOP + 1)));
+        tries++;
+    } while (on_snake(food_x, food_y) && tries != 255);
+    put_char(food_x, food_y, '*');
+}
+
+void init_game() {
+    clrscr();
+    draw_border();
+
+    score = 0;
+    dead = 0;
+    dir = DIR_RIGHT;
+    next_dir = DIR_RIGHT;
+
+    snake_len = 3;
+    tail_idx = 0;
+    head_idx = 2;
+
+    snake_x[0] = START_X;
+    snake_y[0] = START_Y;
+    snake_x[1] = START_X + 1;
+    snake_y[1] = START_Y;
+    snake_x[2] = START_X + 2;
+    snake_y[2] = START_Y;
+
+    put_char(START_X, START_Y, 'o');
+    put_char(START_X + 1, START_Y, 'o');
+    put_char(START_X + 2, START_Y, 'O');
+
+    draw_score();
+    place_food();
+}
+
+void step() {
+    i8 k;
+    u8 nx;
+    u8 ny;
+    u8 old_head;
+    bool grow;
+
+    k = first_key_down();
+    if (k != -1) {
+        if (k == KEY_W && dir != DIR_DOWN) {
+            next_dir = DIR_UP;
+        } else if (k == KEY_S && dir != DIR_UP) {
+            next_dir = DIR_DOWN;
+        } else if (k == KEY_A && dir != DIR_RIGHT) {
+            next_dir = DIR_LEFT;
+        } else if (k == KEY_D && dir != DIR_LEFT) {
+            next_dir = DIR_RIGHT;
+        }
+    }
+
+    dir = next_dir;
+    nx = snake_x[head_idx];
+    ny = snake_y[head_idx];
+    if (dir == DIR_UP) {
+        ny--;
+    } else if (dir == DIR_RIGHT) {
+        nx++;
+    } else if (dir == DIR_DOWN) {
+        ny++;
+    } else {
+        nx--;
+    }
+
+    if (nx < BOARD_LEFT || nx > BOARD_RIGHT || ny < BOARD_TOP ||
+        ny > BOARD_BOTTOM) {
+        dead = 1;
+        return;
+    }
+    if (on_snake(nx, ny)) {
+        dead = 1;
+        return;
+    }
+
+    grow = (nx == food_x && ny == food_y);
+
+    old_head = head_idx;
+    head_idx = (u8)((head_idx + 1) & 255);
+    snake_x[head_idx] = nx;
+    snake_y[head_idx] = ny;
+    snake_len++;
+
+    put_char(snake_x[old_head], snake_y[old_head], 'o');
+    put_char(nx, ny, 'O');
+
+    if (grow) {
+        score++;
+        draw_score();
+        place_food();
+    } else {
+        put_char(snake_x[tail_idx], snake_y[tail_idx], ' ');
+        tail_idx = (u8)((tail_idx + 1) & 255);
+        snake_len--;
+    }
+}
+
+void game_over() {
+    i8 k;
+
+    gotoxy(10, 12);
+    print_s("GAME OVER");
+    gotoxy(6, 14);
+    print_s("SPACE TO RESTART");
+
+    while (first_key_down() != -1) {
+        wait_frame();
+    }
+    for (;;) {
+        wait_frame();
+        k = first_key_down();
+        if (k == KEY_SPACE || k == KEY_ENTER) {
+            break;
+        }
+    }
+    while (first_key_down() != -1) {
+        wait_frame();
+    }
+    init_game();
+}
+
+void main() {
+    u8 frame;
+
+    seed = 0xACE1;
+    init_game();
+    frame = 0;
+
+    for (;;) {
+        wait_frame();
+        frame++;
+        if ((frame & 7) == 0) {
+            step();
+            if (dead) {
+                game_over();
+            }
+        }
+    }
+}

@@ -1,0 +1,35 @@
+// 8-bit parameters/locals cached in B/C: comparison, arithmetic and
+// assignment go through the registers instead of the static slots.
+
+u8 out[4];
+
+u8 min2(u8 a, u8 b) {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+u8 sum2(u8 a, u8 b) {
+    u8 s;
+    s = a + b;
+    s = s + a;
+    return s;
+}
+
+void main() {
+    out[0] = min2(7, 3);   // 3
+    out[1] = min2(2, 9);   // 2
+    out[2] = sum2(10, 5);  // 25
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 4
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

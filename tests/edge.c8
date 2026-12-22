@@ -1,0 +1,182 @@
+// Edge cases for comparison and addressing codegen: signed compares with a
+// variable right-hand side, 16-bit compares, multiplication, arithmetic
+// shifts, stores through pointers, pointer indexing with element scaling,
+// chained assignment and comparison results used as values.
+
+u8 out[64];
+u8 pos;
+
+void put(u8 v) {
+    out[pos] = v;
+    pos = pos + 1;
+}
+
+struct S {
+    u8 b0;
+    u16 w;
+    u8 arr[3];
+};
+
+u8 g = 5;
+u8 side;
+
+void main() {
+    pos = 0;
+    u8 a = 200;
+    u8 b = 100;
+
+    // signed 8-bit comparisons with a variable right-hand side
+    i8 m = -7;
+    i8 n = 3;
+    put(m < n);   // 1
+    put(m <= n);  // 1
+    put(m > n);   // 0
+    put(m >= n);  // 0
+    put(m == n);  // 0
+    put(m != n);  // 1
+
+    // signed comparison against zero
+    put(m < 0);   // 1
+    put(m == 0);  // 0
+    put(m >= 0);  // 0
+
+    // unsigned comparisons with a variable
+    put(a > b);   // 1
+    put(a >= b);  // 1
+    put(a <= b);  // 0
+    put(b < a);   // 1
+
+    // 16-bit signed comparisons with a variable
+    i16 x = -1000;
+    i16 y = 500;
+    put(x < y);   // 1
+    put(x > y);   // 0
+    put(x <= y);  // 1
+    put(x >= y);  // 0
+    put(x == y);  // 0
+    put(x != y);  // 1
+
+    // 16-bit unsigned comparisons
+    u16 u = 40000;
+    u16 w = 100;
+    put(u > w);   // 1
+    put(u == w);  // 0
+
+    // multiplication by a variable
+    put(a * b);          // 32
+    put((u8)(u * w));    // 0
+
+    // signed shifts by a variable count
+    u8 sh = 3;
+    put((u8)(m >> sh));          // 255
+    put((u8)(x >> sh));          // 131
+    put((u8)((x >> sh) >> 8));   // 255
+    i8 mm = -64;
+    put((u8)(mm >> 2));          // 240
+
+    // stores through a pointer: constant, variable, memory operand
+    u8 arr[4];
+    u8* p = arr;
+    *p = 9; p++;
+    *p = g; p++;
+    *p = a; p++;
+    *p = *p + 1;
+    p = arr;
+    put(arr[0]);  // 9
+    put(arr[1]);  // 5
+    put(arr[2]);  // 200
+    put(arr[3]);  // 1
+
+    // 16-bit pointer index with element size 2
+    u16 words[4];
+    u16* q = words;
+    u16 idx = 2;
+    q[0] = 10;
+    q[1] = 20;
+    q[idx] = 30;
+    put((u8)q[1]);   // 20
+    put((u8)q[2]);   // 30
+    u8 j = 2;
+    put((u8)q[j]);   // 30
+
+    // compound assignment through a pointer
+    *q += 5;
+    put((u8)q[0]);   // 15
+    *q -= 5;
+    put((u8)q[0]);   // 10
+
+    // struct member array with a variable index
+    struct S s;
+    s.arr[0] = 1;
+    s.arr[1] = 2;
+    s.arr[2] = 3;
+    u8 i = 1;
+    put(s.arr[i]);   // 2
+
+    // chained assignment
+    u8 c;
+    u8 d;
+    c = d = 7;
+    put(c);  // 7
+    put(d);  // 7
+
+    // comparison result used in arithmetic
+    put((a < b) + 2);  // 2
+    put((a > b) + 2);  // 3
+
+    // ternary with side effects
+    side = 0;
+    put(side ? 1 : 2);  // 2
+
+    // assignment used as a value
+    put((c = 4) + 1);   // 5
+    put(c);             // 4
+
+    // signed byte index through a pointer: the index must sign-extend
+    u8 buf[4];
+    buf[0] = 10;
+    buf[1] = 11;
+    buf[2] = 12;
+    buf[3] = 13;
+    u8* mid = &buf[2];
+    i8 k = -1;
+    put(mid[k]);   // 11
+    i8 k2 = -2;
+    put(mid[k2]);  // 10
+
+    // compound assignment with a variable right-hand side, all operator kinds
+    u8 shv = 3;
+    u8 cs = 128;
+    cs >>= shv;
+    put(cs);       // 16
+    cs <<= shv;
+    put(cs);       // 128
+    u16 ws = 3;
+    ws <<= shv;
+    put((u8)ws);          // 24
+    put((u8)(ws >> 8));   // 0
+    u8 cm = 100;
+    u8 dv = 7;
+    cm *= dv;
+    put(cm);       // 700 & 0xFF = 188
+    cm /= dv;
+    put(cm);       // 26
+    cm %= dv;
+    put(cm);       // 5
+    i8 sm = -20;
+    i8 sd = 3;
+    sm /= sd;
+    put((u8)sm);   // -6 -> 250
+    sm %= sd;
+    put((u8)sm);   // -6 % 3 -> 0
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

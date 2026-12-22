@@ -1,0 +1,67 @@
+// Function pointers are restricted to functions with no arguments or one
+// 8/16-bit argument.  This test covers 0-arg, u8-arg and u16-arg calls,
+// address-of and implicit function-to-pointer decay, local/global pointers
+// and passing a function pointer as an argument.
+
+u8 out[8];
+
+u8 noargs() {
+    return 7;
+}
+
+u8 byte1(u8 x) {
+    return x + 1;
+}
+
+u16 word1(u16 x) {
+    return x + 2;
+}
+
+u8 (*gfp)(u8) = byte1;
+
+u8 dataonly(u8 x) {
+    return x + 3;
+}
+
+u8 (*gonly)(u8) = dataonly;
+
+u8 call0(u8 (*fp)()) {
+    return fp();
+}
+
+u8 call1(u8 (*fp)(u8), u8 v) {
+    return fp(v);
+}
+
+u16 callw(u16 (*fp)(u16), u16 v) {
+    return fp(v);
+}
+
+void main() {
+    u8 (*p)() = noargs;
+    u8 (*q)(u8);
+    u16 (*w)(u16);
+
+    q = &byte1;
+    w = word1;
+
+    out[0] = p();          // 7
+    out[1] = q(41);        // 42
+    out[2] = (u8)w(1000);  // 1002 -> 0xEA
+    out[3] = gfp(9);       // 10
+    out[4] = call0(noargs);    // 7
+    out[5] = call1(byte1, 5);  // 6
+    out[6] = (u8)callw(word1, 10);  // 12
+    out[7] = (*gonly)(4);  // 7, data-only function reference
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

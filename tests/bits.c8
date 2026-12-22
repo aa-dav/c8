@@ -1,0 +1,28 @@
+// BIT/SET/RES peepholes: single-bit tests and compound bit updates.
+
+u8 out[4];
+u8 flags;
+
+void main() {
+    flags = 0;
+    if (flags & 1) out[0] = 1; else out[0] = 2;   // bit clear
+    flags = 0x80;
+    if (flags & 0x80) out[1] = 1; else out[1] = 2; // bit set
+    flags = 0x81;
+    flags |= 4;       // set bit 2 -> 0x85
+    out[2] = flags;
+    flags = 0x85;
+    flags &= 0xFE;    // clear bit 0
+    out[3] = flags;   // 0x84
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 4
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

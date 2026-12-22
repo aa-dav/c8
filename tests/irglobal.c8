@@ -1,0 +1,74 @@
+// Byte IR backend: scalar global variables, compound assignments, inc/dec
+// and globals used in loop conditions.
+
+u8 g;
+u8 out[16];
+
+u8 setg(u8 v) {
+    g = v;
+    return g;
+}
+
+u8 addg(u8 v) {
+    g += v;
+    return g;
+}
+
+u8 postg(void) {
+    u8 old;
+    old = g++;
+    return old;
+}
+
+u8 preg(void) {
+    return ++g;
+}
+
+u8 loopg(u8 n) {
+    u8 s;
+    s = 0;
+    while (n > 0) {
+        g++;
+        s += g;
+        n--;
+    }
+    return s;
+}
+
+u8 readg(void) {
+    return g;
+}
+
+u8 drain(void) {
+    u8 s;
+    s = 0;
+    while (g > 0) {
+        s += g;
+        g--;
+    }
+    return s;
+}
+
+void main() {
+    out[0] = setg(5);
+    out[1] = addg(3);
+    out[2] = postg();
+    out[3] = readg();
+    out[4] = preg();
+    out[5] = loopg(3);
+    out[6] = readg();
+    out[7] = setg(3);
+    out[8] = drain();
+    out[9] = readg();
+    out[10] = g + 2;
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

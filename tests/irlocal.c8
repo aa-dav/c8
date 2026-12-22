@@ -1,0 +1,126 @@
+// Address-taken automatic locals/params, local aggregates, struct members,
+// 16-bit pointer dereference and pointer-to-pointer access.
+
+struct P {
+    u8 x;
+    u16 y;
+    u8* p;
+};
+
+struct node {
+    u8 v;
+    struct node* next;
+};
+
+u8 out[64];
+u16 gw;
+struct node n1;
+struct node n2;
+
+u8 takep(u8 v) {
+    u8* p;
+    p = &v;
+    *p = 7;
+    return *p;
+}
+
+u8 takep2(u8 a, u8 b) {
+    u8* p;
+    p = &b;
+    *p = *p + 2;
+    return a + b;
+}
+
+u8 addrlocal(void) {
+    u8 x;
+    u8* p;
+    x = 3;
+    p = &x;
+    *p = *p + 4;
+    return x;
+}
+
+u8 arrinit(void) {
+    u8 a[4] = { 1, 2, 3, 4 };
+    a[1] += 5;
+    return a[0] + a[1] + a[3];
+}
+
+u8 strinit(void) {
+    char t[6] = "abc";
+    t[0] = 'x';
+    return (u8)t[1];
+}
+
+u8 structops(void) {
+    struct P s = { 3, 0x1234, 0 };
+    s.x++;
+    s.y += 0x100;
+    return (u8)(s.x + s.y);
+}
+
+u16 getw(u16* p) {
+    return *p;
+}
+
+void setw(u16* p, u16 v) {
+    *p = v;
+}
+
+u16 localw(void) {
+    u16 w;
+    u16* p;
+    p = &w;
+    *p = 0xABCD;
+    return w;
+}
+
+u8 derefpp(u8** pp) {
+    return **pp;
+}
+
+u8 lastv(struct node* p) {
+    while (p->next) {
+        p = p->next;
+    }
+    return p->v;
+}
+
+void main(void) {
+    u8 x;
+    u8* p;
+    u8** pp;
+
+    out[0] = takep(5);
+    out[1] = takep2(1, 5);
+    out[2] = addrlocal();
+    out[3] = arrinit();
+    out[4] = strinit();
+    out[5] = structops();
+    setw(&gw, 0x1234);
+    out[6] = (u8)getw(&gw);
+    out[7] = (u8)(getw(&gw) >> 8);
+    out[8] = (u8)localw();
+    out[9] = (u8)(localw() >> 8);
+
+    x = 0x5A;
+    p = &x;
+    pp = &p;
+    out[10] = derefpp(pp);
+
+    n1.v = 11;
+    n2.v = 22;
+    n1.next = &n2;
+    n2.next = 0;
+    out[11] = lastv(&n1);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

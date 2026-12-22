@@ -1,0 +1,55 @@
+// Validate print_u/print_i through a tiny RST $10 handler that records
+// printed characters into a buffer.
+
+#include "zxio.inc"
+
+u8 out[40];
+u8 rst_handler[11] = {
+    0xE5,                   // push hl
+    0x2A, 0x00, 0xE1,       // ld hl, ($E100)
+    0x77,                   // ld (hl), a
+    0x23,                   // inc hl
+    0x22, 0x00, 0xE1,       // ld ($E100), hl
+    0xE1,                   // pop hl
+    0xC9                    // ret
+};
+
+void main() {
+    asm {
+        ld hl, {out}
+        ld ($E100), hl
+        ld hl, {rst_handler}
+        ld de, $0010
+        ld bc, 11
+        ldir
+    }
+
+    print_u(0);
+    print_c(',');
+    print_u(7);
+    print_c(',');
+    print_u(10);
+    print_c(',');
+    print_u(99);
+    print_c(',');
+    print_u(100);
+    print_c(',');
+    print_u(12345);
+    print_c(',');
+    print_u(65535);
+    print_c(',');
+    print_i(-1);
+    print_c(',');
+    print_i(-12345);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 40
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

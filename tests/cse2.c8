@@ -1,0 +1,32 @@
+// A repeated pure field read is cached by the general CSE pass.
+
+struct pair {
+    u8 pad;
+    u16 value;
+};
+
+struct pair item;
+u8 out[4];
+
+u16 twice(struct pair *p) {
+    return p->value + p->value;
+}
+
+void main() {
+    item.value = 0x1234;
+
+    u16 r = twice(&item);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 4
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

@@ -1,0 +1,79 @@
+// Function prototypes, mixed-width parameters, nested calls,
+// 16-bit switch and 16-bit return values.
+
+u8 out[64];
+u8 pos;
+
+void put(u8 v) {
+    out[pos] = v;
+    pos = pos + 1;
+}
+
+u16 sum3(u16 a, u16 b, u16 c);
+u8 combine(u8 a, u16 b);
+
+u16 sum3(u16 a, u16 b, u16 c) {
+    return a + b + c;
+}
+
+u8 combine(u8 a, u16 b) {
+    return a + (u8)b;
+}
+
+u8 low16(u16 v) {
+    return (u8)v;
+}
+
+u16 high16(u16 v) {
+    return v >> 8;
+}
+
+void main() {
+    pos = 0;
+
+    put(low16(0x1234));        // 0x34 = 52
+    put((u8)high16(0x1234));   // 0x12 = 18
+
+    put((u8)sum3(100, 200, 300)); // 600 & 0xFF = 88
+    put((u8)(sum3(100, 200, 300) >> 8)); // 2
+
+    put(combine(10, 0x1234));  // 10 + 0x34 = 62
+
+    // Nested calls: arguments evaluated and stored into static slots.
+    put((u8)sum3(low16(1000), low16(2000), low16(3000))); // (232+208+184)&0xFF = 624&0xFF=112
+    put((u8)(sum3(low16(1000), low16(2000), low16(3000)) >> 8)); // 624>>8=2
+
+    // 16-bit switch
+    u16 sel = 400;
+    u8 res = 0;
+    switch (sel) {
+        case 100: res = 1; break;
+        case 200: res = 2; break;
+        case 400: res = 4; break;
+        case 800: res = 8; break;
+        default: res = 9;
+    }
+    put(res);                  // 4
+
+    // 16-bit switch with default
+    sel = 999;
+    switch (sel) {
+        case 1: res = 1; break;
+        default: res = 55;
+    }
+    put(res);                  // 55
+
+    // Pointer parameter to struct
+    // (call via address)
+    put(sizeof(u16));          // 2
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

@@ -1,0 +1,69 @@
+// Indirect calls through global, local, parameter and dereferenced function
+// pointers, including no-argument, byte, word and pointer arguments.
+
+u8 out[8];
+u8 data[4];
+
+u8 add1(u8 x) {
+    return x + 1;
+}
+
+u8 get0(void) {
+    return 7;
+}
+
+u8 deref(u8* p) {
+    return *p;
+}
+
+u16 add2(u16 x) {
+    return x + 2;
+}
+
+u8 (*gfp)(u8) = add1;
+
+u8 callg(u8 v) {
+    return gfp(v);
+}
+
+u8 calllocal(u8 v) {
+    u8 (*fp)(u8);
+    fp = add1;
+    return fp(v);
+}
+
+u8 callstar(u8 (*fp)(u8), u8 v) {
+    return (*fp)(v);
+}
+
+u8 callptr(u8 (*fp)(u8*), u8* p) {
+    return fp(p);
+}
+
+u16 callwide(u16 (*fp)(u16), u16 v) {
+    return fp(v);
+}
+
+u8 callnone(u8 (*fp)(void)) {
+    return fp();
+}
+
+void main(void) {
+    data[0] = 11;
+    out[0] = callg(9);
+    out[1] = calllocal(4);
+    out[2] = callstar(add1, 5);
+    out[3] = callptr(deref, data);
+    out[4] = (u8)callwide(add2, 1000);
+    out[5] = callnone(get0);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 6
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

@@ -1,0 +1,82 @@
+// Arbitrary struct-pointer scaling, pointer compound assignments and
+// increments.
+
+struct S {
+    u8 a;
+    u16 b;
+    u8 c;
+};
+
+u8 out[64];
+S arr[4];
+
+S* adv(S* p, u16 n) {
+    return p + n;
+}
+
+S* adjust(S* p, u16 n) {
+    p += n;
+    p -= 1;
+    return p;
+}
+
+S* step(S* p) {
+    p++;
+    ++p;
+    return p;
+}
+
+void main() {
+    u8 i;
+    u16 k;
+    struct S* p;
+
+    for (i = 0; i < 4; i++) {
+        arr[i].a = (u8)(i + 10);
+        arr[i].b = (u16)(i + 1);
+        arr[i].c = (u8)(i + 20);
+    }
+
+    p = arr;
+    out[0] = p->a;
+    p += 2;
+    out[1] = p->a;
+    p -= 1;
+    out[2] = p->a;
+    p++;
+    out[3] = p->a;
+    ++p;
+    out[4] = p->a;
+    p--;
+    out[5] = p->a;
+    --p;
+    out[6] = p->a;
+
+    p = arr + 2;
+    out[7] = p->c;
+    k = 3;
+    p = arr + k;
+    out[8] = p->a;
+    p = 1 + arr;
+    out[9] = p->a;
+    p = adv(arr, 3);
+    out[10] = p->a;
+    p = adjust(arr, 2);
+    out[11] = p->a;
+    p = step(arr);
+    out[12] = p->a;
+    k = (u16)(p - arr);
+    out[13] = (u8)k;
+    out[14] = (u8)(p->b);
+    out[15] = (u8)(p->b >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

@@ -1,0 +1,65 @@
+// Shapes for byte/word increments and zeroing after the optimizer.
+
+u8 g8;
+u16 g16;
+
+void inc8_dead(void) {
+    g8++;
+    g8 = 0;
+}
+
+void dec8_dead(void) {
+    g8--;
+    g8 = 0;
+}
+
+u8 inc8_value(void) {
+    return ++g8;
+}
+
+u8 old_inc8(void) {
+    u8 old = g8;
+    g8++;
+    return old;
+}
+
+void inc16(void) {
+    g16++;
+}
+
+u8 zero_then_test(void) {
+    g8 = 0;
+    if (g8 == 0) return 1;
+    return 0;
+}
+
+u8 zero_return(void) {
+    return 0;
+}
+
+u8 count_up(u8 n) {
+    u8 i;
+    for (i = 0; i < n; i++) {
+    }
+    return i;
+}
+
+u8 count_down(u8 n) {
+    u8 i;
+    i = n;
+    while (i != 0) {
+        i--;
+    }
+    return i;
+}
+
+u8 add_one(u8 n) {
+    return n + 1;
+}
+
+u8 sub_one(u8 n) {
+    return n - 1;
+}
+
+void main() {
+}

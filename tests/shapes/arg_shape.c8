@@ -1,0 +1,26 @@
+// Compile-only fixture for first-argument register selection.
+// An address argument and a pointer returned by a call should both reach the
+// callee in HL without a DE round trip.
+
+char buf[8];
+
+char *make(void) {
+    return buf;
+}
+
+void sink(char *p) {
+    p[0] = 1;
+}
+
+void caller_addr(void) {
+    sink(buf);
+}
+
+void caller_ret(void) {
+    sink(make());
+}
+
+void main() {
+    caller_addr();
+    caller_ret();
+}

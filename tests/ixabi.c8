@@ -1,0 +1,48 @@
+// IX cache and ABI: work() keeps several 16-bit locals in registers,
+// including IX under -O2, and must preserve the incoming IX value.
+
+u8 out[64];
+u16 saved;
+u16 result;
+
+u16 work(void) {
+    u16 a = 1;
+    u16 b = 2;
+    u16 c = 3;
+    u16 d = 4;
+    for (u8 i = 0; i < 10; i++) {
+        a += b;
+        c -= d;
+        b += 1;
+        d += 1;
+    }
+    return a + b + c + d;
+}
+
+void main() {
+    // The whole sequence is one asm block: it preserves IX as required by
+    // the asm contract and checks that work() also preserves the known value.
+    asm {
+        push ix
+        ld ix, $1234
+        call {work}
+        ld ({result}), hl
+        push ix
+        pop hl
+        ld ({saved}), hl
+        pop ix
+    }
+    out[0] = (u8)result;
+    out[1] = (u8)(result >> 8);
+    out[2] = (u8)saved;
+    out[3] = (u8)(saved >> 8);
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

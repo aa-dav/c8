@@ -1,0 +1,2025 @@
+// mword.c8 - a small ZX Spectrum 48K text editor.
+//
+// The top two rows are a fixed menu/status panel; text occupies rows 2..23.
+// screen_put(char) is a typewriter-style output routine: scr_pix/scr_attrp
+// point at the last character printed, the next call advances them, scrolls
+// rows 2..23 if needed, and writes the ROM glyph using the global scr_attr.
+// cursor(x,y) is only used when the print position really has to be moved.
+//
+// Document model:
+//   * each visual line has at most 32 characters;
+//   * a "hard" flag records a real newline entered by the user;
+//   * lines without that flag are soft continuations of the same paragraph;
+//   * inserting/deleting reflows only the affected logical line;
+//   * hard newlines stay hard, so Enter inside a wrapped paragraph really
+//     splits the paragraph.
+//
+// Hotkeys (CAPS SHIFT + SYMBOL SHIFT + letter):
+//   H help, S save, L load, C mark (second press fixes),
+//   V copy to cursor, X move to cursor, D delete selection,
+//   B beginning, E end, G goto line, F find forward, R find reverse,
+//   N new document, Q / SPACE quit.
+//
+// Cursor keys are CS+5/6/7/8; CS+0 is backspace. They use the ROM keyboard's
+// native autorepeat. Save and load ask for a name; save rejects an empty name,
+// while load with an empty name loads the next tape file. The editor switches
+// the ROM keyboard decoder to L/C mode and restores the state on exit.
+
+#include "zxio.inc"
+
+enum {
+    MAX_LINES = 192,      // 192*32 + 192 = 6336 logical bytes, fits MAX_CLIP
+    MAX_CLIP = 6400,
+    MAX_SEARCH = 26,
+    ATTR_MENU = 0x07,
+    ATTR_TEXT = 0x38,
+    ATTR_SELECT = 0x07,
+    ATTR_CURSOR = 0x17,
+    ATTR_MSG = 0x17
+};
+
+u8 line_len[MAX_LINES];
+u8 line_hard[MAX_LINES];
+u8 line_text[MAX_LINES * 32];
+u8 clip[MAX_CLIP];
+u8 scratch[32];
+u8 dirty_rows[22];
+
+u16 line_count;
+u16 cur_line;
+u16 cur_col;
+u16 view_line;
+
+// Selection: 0 = none, 1 = dynamic (anchor..cursor), 2 = fixed.
+u8 sel_mode;
+u16 sel_anchor;
+u16 sel_end;
+u16 sel_lo;
+u16 sel_hi;
+
+u8 last_hot;
+u8 hot_timer;
+u16 del_pos;
+
+// Current file name for tape save/load: at most ten characters, uppercase.
+u8 file_name[10];
+u8 file_len;
+u8 search_buf[MAX_SEARCH];
+u8 search_len;
+u8 last_search_buf[MAX_SEARCH];
+u8 last_search_len;
+u8 find_valid;
+u16 find_lo;
+u16 find_hi;
+
+// Typewriter output state.  scr_pix/scr_attrp point at the last character
+// printed by screen_put; scr_x/scr_y are its screen cell.  scr_first is used
+// only by locate(0,0) so the very first character can be placed at the top
+// left (normally screen_put advances before printing).
+u16 scr_pix;
+u16 scr_attrp;
+u8 scr_x;
+u8 scr_y;
+u8 scr_first;
+u8 scr_attr;
+u8 scr_scrolled;
+
+// 17-byte CODE header payload (SA-BYTES adds the #00 flag byte).
+// Bytes 1..10 = file name (filled before saving), 11/12 = block length,
+// 13/14 = logical length, 15/16 = the usual CODE parameter 2.
+u8 tape_header[17] = {
+    3,
+    'M', 'W', 'O', 'R', 'D', ' ', ' ', ' ', ' ', ' ',
+    0, 0, 0, 0, 0, 0x80
+};
+u16 tape_len;
+u8 tape_ok;
+
+u8 saved_flags;
+u8 saved_mode;
+u8 saved_flags2;
+u8 saved_kstate[8];
+
+// ---------------------------------------------------------------------------
+// Direct screen output
+// ---------------------------------------------------------------------------
+
+// Character-cell top address: 0x4000 + ((y & 0x18) << 8) + ((y & 7) << 5)
+// plus the column.  The eight pixel rows of a character are 0x100 apart.
+u16 char_row_addr(u8 y) {
+    u16 a;
+    a = (u16)(((u16)(y & 0x18)) << 8);
+    a = (u16)(a + ((u16)(y & 7) << 5));
+    return (u16)(a + 0x4000);
+}
+
+void copy_32(u16 dst, u16 src) {
+    u8* d;
+    u8* s;
+    u8 i;
+    d = (u8*)dst;
+    s = (u8*)src;
+    for (i = 0; i < 32; i++) {
+        *d = *s;
+        d++;
+        s++;
+    }
+}
+
+// Scroll character rows 2..23 up by one, leaving the menu rows 0..1 intact.
+void scroll_text_area() {
+    u8 y;
+    u8 k;
+    u16 dest;
+    u16 src;
+
+    for (y = 2; y < 23; y++) {
+        dest = char_row_addr(y);
+        src = char_row_addr((u8)(y + 1));
+        for (k = 0; k < 8; k++) {
+            copy_32(dest, src);
+            dest = (u16)(dest + 0x100);
+            src = (u16)(src + 0x100);
+        }
+    }
+
+    // New bottom pixel row is blank.
+    dest = char_row_addr(23);
+    for (k = 0; k < 8; k++) {
+        for (y = 0; y < 32; y++) {
+            *((u8*)(dest + (u16)y)) = 0;
+        }
+        dest = (u16)(dest + 0x100);
+    }
+
+    // Attributes are linear; then clear the new bottom attribute row.
+    for (y = 2; y < 23; y++) {
+        copy_32((u16)(0x5800 + ((u16)y << 5)),
+                (u16)(0x5800 + ((u16)(y + 1) << 5)));
+    }
+    for (y = 0; y < 32; y++) {
+        *((u8*)(0x5AE0 + (u16)y)) = scr_attr;
+    }
+
+    scr_pix = char_row_addr(23);
+    scr_attrp = 0x5AE0;
+    scr_x = 0;
+    scr_y = 23;
+    scr_first = 0;
+}
+
+void cursor(u8 x, u8 y) {
+    scr_pix = (u16)(char_row_addr(y) + x);
+    scr_attrp = (u16)(0x5800 + ((u16)y << 5) + x);
+    scr_x = x;
+    scr_y = y;
+    scr_first = 0;
+}
+
+// Position the typewriter so that the next screen_put writes the cell x,y.
+void locate(u8 x, u8 y) {
+    if (x > 0) {
+        cursor((u8)(x - 1), y);
+    } else if (y > 0) {
+        cursor(31, (u8)(y - 1));
+    } else {
+        cursor(0, 0);
+        scr_first = 1;
+    }
+}
+
+// Old inline-assembly implementation, kept commented for reference.
+/*
+bool screen_put(u8 ch) {
+    asm {
+        xor a
+        ld ({scr_scrolled}), a
+
+        // Find the ROM glyph, clamp to printable ASCII, and keep its pointer.
+        ld a, ({ch})
+        cp 32
+        jr nc, __mword_sp_ge32
+        ld a, 32
+__mword_sp_ge32:
+        cp 127
+        jr c, __mword_sp_lt127
+        ld a, 63
+__mword_sp_lt127:
+        sub 32
+        ld l, a
+        ld h, 0
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        ld bc, $3D00
+        add hl, bc
+        push hl
+
+        // Special case: the very first cell (0,0) is printed without advance.
+        ld a, ({scr_first})
+        or a
+        jr z, __mword_sp_advance
+        xor a
+        ld ({scr_first}), a
+        jr __mword_sp_write
+
+__mword_sp_advance:
+        ld a, ({scr_x})
+        cp 31
+        jr c, __mword_sp_nextcol
+
+        // End of a row.  Row 23 wraps with a text-area scroll.
+        ld a, ({scr_y})
+        cp 23
+        jr z, __mword_sp_scroll
+        ld c, a
+        inc a
+        ld ({scr_y}), a
+        xor a
+        ld ({scr_x}), a
+        ld hl, ({scr_attrp})
+        inc hl
+        ld ({scr_attrp}), hl
+        ld a, c
+        and 7
+        cp 7
+        jr z, __mword_sp_block
+        ld hl, ({scr_pix})
+        inc hl
+        ld ({scr_pix}), hl
+        jr __mword_sp_write
+__mword_sp_block:
+        ld hl, ({scr_pix})
+        ld de, $0701
+        add hl, de
+        ld ({scr_pix}), hl
+        jr __mword_sp_write
+
+__mword_sp_nextcol:
+        inc a
+        ld ({scr_x}), a
+        ld hl, ({scr_pix})
+        inc hl
+        ld ({scr_pix}), hl
+        ld hl, ({scr_attrp})
+        inc hl
+        ld ({scr_attrp}), hl
+        jr __mword_sp_write
+
+__mword_sp_scroll:
+        ld a, 1
+        ld ({scr_scrolled}), a
+        call {scroll_text_area}
+
+__mword_sp_write:
+        pop hl
+        ld de, ({scr_pix})
+        ld b, 8
+__mword_sp_row:
+        ld a, (hl)
+        ld (de), a
+        inc hl
+        inc d
+        djnz __mword_sp_row
+        ld hl, ({scr_attrp})
+        ld a, ({scr_attr})
+        ld (hl), a
+    }
+    return scr_scrolled;
+}
+*/
+
+// C8 implementation of the typewriter output routine.
+bool screen_put(u8 ch) {
+    u8 i;
+    u8 old_y;
+    u16 glyph;
+
+    scr_scrolled = 0;
+    if (scr_first != 0) {
+        scr_first = 0;
+    } else if (scr_x < 31) {
+        scr_x++;
+        scr_pix++;
+        scr_attrp++;
+    } else if (scr_y == 23) {
+        scr_scrolled = 1;
+        scroll_text_area();
+    } else {
+        old_y = scr_y;
+        scr_y++;
+        scr_x = 0;
+        scr_attrp++;
+        if ((old_y & 7) == 7) {
+            scr_pix = (u16)(scr_pix + 0x701);
+        } else {
+            scr_pix++;
+        }
+    }
+
+    if (ch < 32) ch = 32;
+    else if (ch >= 127) ch = 63;
+
+    glyph = (u16)(0x3D00 + ((u16)(ch - 32) << 3));
+    for (i = 0; i < 8; i++) {
+        *((u8*)(scr_pix + ((u16)i << 8))) = *((u8*)(glyph + i));
+    }
+    *((u8*)scr_attrp) = scr_attr;
+    return scr_scrolled;
+}
+
+void draw_str(u8 x, u8 y, const char* s, u8 attr) {
+    u8 limit;
+    limit = (u8)(32 - x);
+    scr_attr = attr;
+    locate(x, y);
+    while (*s != 0 && limit != 0) {
+        screen_put((u8)*s);
+        s++;
+        limit--;
+    }
+}
+
+void clear_row(u8 y, u8 attr) {
+    u8 x;
+    scr_attr = attr;
+    locate(0, y);
+    for (x = 0; x < 32; x++) {
+        screen_put(' ');
+    }
+}
+
+void clear_text() {
+    u16 i;
+    scr_attr = ATTR_TEXT;
+    locate(0, 2);
+    for (i = 0; i < 704; i++) {
+        screen_put(' ');
+    }
+}
+
+void draw_dec3(u8 x, u8 y, u16 n, u8 attr) {
+    u8 d;
+    u8 a;
+    u8 b;
+    u8 c;
+    d = 0;
+    while (n >= 100) {
+        n = (u16)(n - 100);
+        d++;
+    }
+    a = (u8)('0' + d);
+    d = 0;
+    while (n >= 10) {
+        n = (u16)(n - 10);
+        d++;
+    }
+    b = (u8)('0' + d);
+    c = (u8)('0' + (u8)n);
+    scr_attr = attr;
+    locate(x, y);
+    screen_put(a);
+    screen_put(b);
+    screen_put(c);
+}
+
+void draw_dec2(u8 x, u8 y, u16 n, u8 attr) {
+    u8 d;
+    u8 a;
+    u8 b;
+    d = 0;
+    while (n >= 10) {
+        n = (u16)(n - 10);
+        d++;
+    }
+    a = (u8)('0' + d);
+    b = (u8)('0' + (u8)n);
+    scr_attr = attr;
+    locate(x, y);
+    screen_put(a);
+    screen_put(b);
+}
+
+void draw_menu_static() {
+    draw_str(0, 0, "MWORD L000/000 C00  CS+SSH=HELP ", ATTR_MENU);
+    draw_str(0, 1, "H S L C V X D B E G F R N Q=QUIT", ATTR_MENU);
+}
+
+void draw_status() {
+    draw_dec3(7, 0, (u16)(cur_line + 1), ATTR_MENU);
+    draw_dec3(11, 0, line_count, ATTR_MENU);
+    draw_dec2(16, 0, cur_col, ATTR_MENU);
+}
+
+// ---------------------------------------------------------------------------
+// Dirty rows and flat document positions
+// ---------------------------------------------------------------------------
+
+void mark_dirty_line(u16 line) {
+    if (line >= view_line && line < view_line + 22) {
+        dirty_rows[line - view_line] = 1;
+    }
+}
+
+void mark_dirty_range(u16 first, u16 last) {
+    u16 line;
+    if (last < view_line || first >= view_line + 22) return;
+    if (first < view_line) first = view_line;
+    if (last > view_line + 21) last = (u16)(view_line + 21);
+    for (line = first; line <= last; line++) {
+        dirty_rows[line - view_line] = 1;
+    }
+}
+
+void mark_dirty_from(u16 first) {
+    mark_dirty_range(first, (u16)(view_line + 21));
+}
+
+void mark_all_dirty() {
+    u8 y;
+    for (y = 0; y < 22; y++) {
+        dirty_rows[y] = 1;
+    }
+}
+
+void clear_dirty() {
+    u8 y;
+    for (y = 0; y < 22; y++) {
+        dirty_rows[y] = 0;
+    }
+}
+
+u16 flat_len() {
+    u16 i;
+    u16 n;
+    n = 0;
+    for (i = 0; i < line_count; i++) {
+        n = (u16)(n + line_len[i] + line_hard[i]);
+    }
+    return n;
+}
+
+u16 flat_pos(u16 line, u16 col) {
+    u16 i;
+    u16 n;
+    n = 0;
+    for (i = 0; i < line; i++) {
+        n = (u16)(n + line_len[i] + line_hard[i]);
+    }
+    return (u16)(n + col);
+}
+
+// Line containing a flat position, for dirty-range calculations.
+u16 flat_line(u16 pos) {
+    u16 i;
+    u16 len;
+    i = 0;
+    while (i < line_count) {
+        len = line_len[i];
+        if (pos < len) return i;
+        pos = (u16)(pos - len);
+        if (line_hard[i]) {
+            if (pos == 0) return i;
+            pos = (u16)(pos - 1);
+        } else {
+            if (pos == 0 && i + 1 < line_count) return (u16)(i + 1);
+        }
+        i++;
+    }
+    return (u16)(line_count - 1);
+}
+
+void flat_to_cursor(u16 pos) {
+    u16 i;
+    u16 len;
+    i = 0;
+    while (i < line_count) {
+        len = line_len[i];
+        if (pos < len) {
+            cur_line = i;
+            cur_col = pos;
+            return;
+        }
+        pos = (u16)(pos - len);
+        if (line_hard[i]) {
+            if (pos == 0) {
+                cur_line = i;
+                cur_col = len;
+                return;
+            }
+            pos = (u16)(pos - 1);
+        } else {
+            if (pos == 0 && i + 1 < line_count) {
+                cur_line = (u16)(i + 1);
+                cur_col = 0;
+                return;
+            }
+        }
+        i++;
+    }
+    cur_line = (u16)(line_count - 1);
+    cur_col = line_len[cur_line];
+}
+
+u16 logical_start(u16 line) {
+    while (line > 0 && line_hard[line - 1] == 0) {
+        line--;
+    }
+    return line;
+}
+
+u16 logical_end(u16 line) {
+    while (line + 1 < line_count && line_hard[line] == 0) {
+        line++;
+    }
+    return line;
+}
+
+void update_sel() {
+    u16 a;
+    u16 b;
+    if (sel_mode == 0) {
+        sel_lo = 0;
+        sel_hi = 0;
+        return;
+    }
+    a = sel_anchor;
+    if (sel_mode == 1) b = flat_pos(cur_line, cur_col);
+    else b = sel_end;
+    if (a < b) {
+        sel_lo = a;
+        sel_hi = b;
+    } else {
+        sel_lo = b;
+        sel_hi = a;
+    }
+}
+
+void mark_flat_range(u16 lo, u16 hi) {
+    u16 l1;
+    u16 l2;
+    if (lo >= hi) return;
+    l1 = flat_line(lo);
+    l2 = flat_line(hi);
+    mark_dirty_range(l1, l2);
+}
+
+// ---------------------------------------------------------------------------
+// Text rows and viewport
+// ---------------------------------------------------------------------------
+
+void draw_text_row(u8 sy, u16 line, u16 flat_base) {
+    u8 col;
+    u8 ch;
+    u8 attr;
+    u16 base;
+    u16 pos;
+
+    if (line >= line_count) {
+        clear_row((u8)(sy + 2), ATTR_TEXT);
+        return;
+    }
+
+    base = (u16)(line << 5);
+    locate(0, (u8)(sy + 2));
+    for (col = 0; col < 32; col++) {
+        attr = ATTR_TEXT;
+        if (col < line_len[line]) {
+            ch = line_text[base + col];
+            pos = (u16)(flat_base + col);
+            if (sel_mode != 0 && pos >= sel_lo && pos < sel_hi) {
+                attr = ATTR_SELECT;
+            }
+            if (line == cur_line &&
+                (col == cur_col || (cur_col >= 32 && col == 31))) {
+                attr = ATTR_CURSOR;
+            }
+        } else {
+            ch = ' ';
+            if (line == cur_line &&
+                (col == cur_col || (cur_col >= 32 && col == 31))) {
+                attr = ATTR_CURSOR;
+            }
+        }
+        scr_attr = attr;
+        screen_put(ch);
+    }
+}
+
+void flush_dirty() {
+    u8 y;
+    u16 line;
+    u16 flat;
+    flat = flat_pos(view_line, 0);
+    line = view_line;
+    for (y = 0; y < 22; y++) {
+        if (dirty_rows[y]) {
+            draw_text_row(y, line, flat);
+        }
+        if (line < line_count) {
+            flat = (u16)(flat + line_len[line] + line_hard[line]);
+        }
+        line++;
+    }
+    for (y = 0; y < 22; y++) {
+        dirty_rows[y] = 0;
+    }
+}
+
+u8 adjust_view() {
+    u8 changed;
+    changed = 0;
+    if (cur_line < view_line) {
+        view_line = cur_line;
+        changed = 1;
+    } else if (cur_line >= view_line + 22) {
+        view_line = (u16)(cur_line - 21);
+        changed = 1;
+    }
+    if (view_line + 1 > line_count) {
+        view_line = (u16)(line_count - 1);
+        changed = 1;
+    }
+    return changed;
+}
+
+// ---------------------------------------------------------------------------
+// Keyboard setup
+// ---------------------------------------------------------------------------
+
+// The ROM decoder is in K mode at the BASIC prompt, where letters become
+// tokens.  FLAGS bit 3 is clear in K mode and set in L/C mode; set it, set
+// MODE=0 (L/C), disable CAPS LOCK, and save KSTATE so BASIC is put back
+// exactly as it was when quitting.
+void setup_keyboard() {
+    asm {
+        di
+        ld hl, $5C00
+        ld de, {saved_kstate}
+        ld bc, 8
+        ldir
+        ld a, ($5C3B)
+        ld ({saved_flags}), a
+        or $08
+        and $DF
+        ld ($5C3B), a
+        ld a, ($5C41)
+        ld ({saved_mode}), a
+        xor a
+        ld ($5C41), a
+        ld a, ($5C6A)
+        ld ({saved_flags2}), a
+        and $F7
+        ld ($5C6A), a
+        ei
+    }
+}
+
+void restore_keyboard() {
+    asm {
+        di
+        ld a, ({saved_flags})
+        ld ($5C3B), a
+        ld a, ({saved_mode})
+        ld ($5C41), a
+        ld a, ({saved_flags2})
+        ld ($5C6A), a
+        ld hl, {saved_kstate}
+        ld de, $5C00
+        ld bc, 8
+        ldir
+        ei
+    }
+}
+
+i8 read_new_key() {
+    asm {
+        di
+        ld a, ($5C3B)
+        and $20
+        jr z, __mword_nk_none
+        ld hl, $5C3B
+        res 5, (hl)
+        ld a, ($5C08)
+        jr __mword_nk_done
+__mword_nk_none:
+        xor a
+__mword_nk_done:
+        ei
+    }
+}
+
+void wait_all_released() {
+    i8 c;
+    while (first_key_down() != -1) {
+        wait_frame();
+        c = read_new_key();
+    }
+    // Discard a repeat event that was produced just before the key went up.
+    while (read_new_key() != 0) { }
+}
+
+void wait_any_key() {
+    i8 c;
+    wait_all_released();
+    for (;;) {
+        wait_frame();
+        c = read_new_key();
+        if (c != 0) {
+            // Do not let the dismissal key repeat into the editor.
+            while (first_key_down() != -1) {
+                wait_frame();
+                c = read_new_key();
+            }
+            return;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Line records
+// ---------------------------------------------------------------------------
+
+void remove_line(u16 at) {
+    u16 i;
+    u8 j;
+    u16 dbase;
+    u16 sbase;
+    if (at + 1 < line_count) {
+        for (i = at; i + 1 < line_count; i++) {
+            line_len[i] = line_len[i + 1];
+            line_hard[i] = line_hard[i + 1];
+            dbase = (u16)(i << 5);
+            sbase = (u16)((i + 1) << 5);
+            for (j = 0; j < 32; j++) {
+                line_text[dbase + j] = line_text[sbase + j];
+            }
+        }
+    }
+    line_count--;
+}
+
+u8 insert_line_at(u16 at) {
+    u16 i;
+    u8 j;
+    u16 dbase;
+    u16 sbase;
+    if (line_count >= MAX_LINES) return 0;
+    for (i = line_count; i > at; i--) {
+        line_len[i] = line_len[i - 1];
+        line_hard[i] = line_hard[i - 1];
+        dbase = (u16)(i << 5);
+        sbase = (u16)((i - 1) << 5);
+        for (j = 0; j < 32; j++) {
+            line_text[dbase + j] = line_text[sbase + j];
+        }
+    }
+    line_count++;
+    line_len[at] = 0;
+    line_hard[at] = 0;
+    return 1;
+}
+
+// Pull characters from following soft-continuation lines into line i.
+// Keep walking through the whole logical line: filling one visual line from
+// the next can leave that next line short, which must cascade on a 3+ line
+// paragraph.  Remove empty continuations and merge hard-newline flags.
+void reflow_from(u16 start) {
+    u16 i;
+    u16 j;
+    u8 move;
+    u8 k;
+    i = start;
+    while (i + 1 < line_count) {
+        if (line_hard[i]) return;
+
+        if (line_len[i] == 32) {
+            if (line_len[i + 1] == 0) {
+                if (line_hard[i + 1]) {
+                    line_hard[i] = 1;
+                    remove_line((u16)(i + 1));
+                    return;
+                }
+                remove_line((u16)(i + 1));
+                continue;
+            }
+            i++;
+            continue;
+        }
+
+        j = (u16)(i + 1);
+        move = (u8)(32 - line_len[i]);
+        if (move > line_len[j]) move = line_len[j];
+        if (move != 0) {
+            for (k = 0; k < move; k++) {
+                line_text[(u16)(i << 5) + line_len[i] + k] =
+                    line_text[(u16)(j << 5) + k];
+            }
+            for (k = 0; k < (u8)(line_len[j] - move); k++) {
+                line_text[(u16)(j << 5) + k] =
+                    line_text[(u16)(j << 5) + k + move];
+            }
+            line_len[i] = (u8)(line_len[i] + move);
+            line_len[j] = (u8)(line_len[j] - move);
+        }
+
+        if (line_len[j] == 0) {
+            if (line_hard[j]) {
+                line_hard[i] = 1;
+                remove_line(j);
+                return;
+            }
+            remove_line(j);
+            continue;
+        }
+        i++;
+    }
+}
+
+void insert_char_cursor(u8 ch) {
+    u16 line;
+    u16 col;
+    u16 base;
+    u8 spill;
+    u8 old_hard;
+    u8 i;
+
+    line = cur_line;
+    col = cur_col;
+    old_hard = line_hard[line];
+
+    if (line_len[line] < 32) {
+        base = (u16)(line << 5);
+        for (i = line_len[line]; i > col; i--) {
+            line_text[base + i] = line_text[base + i - 1];
+        }
+        line_text[base + col] = ch;
+        line_len[line] = (u8)(line_len[line] + 1);
+        cur_col = (u16)(col + 1);
+        return;
+    }
+
+    if (col >= 32) {
+        if (!insert_line_at((u16)(line + 1))) return;
+        line_hard[line] = 0;
+        line_len[line + 1] = 1;
+        line_hard[line + 1] = old_hard;
+        line_text[(u16)((line + 1) << 5)] = ch;
+        cur_line = (u16)(line + 1);
+        cur_col = 1;
+        reflow_from((u16)(line + 1));
+        return;
+    }
+
+    spill = line_text[(u16)(line << 5) + 31];
+    if (!insert_line_at((u16)(line + 1))) return;
+
+    line_len[line] = 31;
+    line_hard[line] = 0;
+    line_len[line + 1] = 1;
+    line_hard[line + 1] = old_hard;
+    line_text[(u16)((line + 1) << 5)] = spill;
+
+    base = (u16)(line << 5);
+    for (i = 31; i > col; i--) {
+        line_text[base + i] = line_text[base + i - 1];
+    }
+    line_text[base + col] = ch;
+    line_len[line] = 32;
+    cur_col = (u16)(col + 1);
+    reflow_from((u16)(line + 1));
+}
+
+void insert_newline_cursor() {
+    u16 line;
+    u16 col;
+    u16 base;
+    u8 old_hard;
+    u8 rlen;
+    u8 i;
+
+    line = cur_line;
+    col = cur_col;
+    old_hard = line_hard[line];
+    base = (u16)(line << 5);
+    rlen = (u8)(line_len[line] - col);
+    for (i = 0; i < rlen; i++) {
+        scratch[i] = line_text[base + col + i];
+    }
+
+    if (!insert_line_at((u16)(line + 1))) return;
+
+    line_len[line] = (u8)col;
+    line_hard[line] = 1;
+    base = (u16)((line + 1) << 5);
+    line_len[line + 1] = rlen;
+    line_hard[line + 1] = old_hard;
+    for (i = 0; i < rlen; i++) {
+        line_text[base + i] = scratch[i];
+    }
+    cur_line = (u16)(line + 1);
+    cur_col = 0;
+    reflow_from((u16)(line + 1));
+}
+
+// Delete the logical character at a flat position (ordinary character or
+// hard newline).  Soft continuations are not characters.
+void delete_char_flat() {
+    u16 i;
+    u16 len;
+    u16 base;
+    u8 k;
+
+    i = 0;
+    while (i < line_count) {
+        len = line_len[i];
+        if (del_pos < len) {
+            base = (u16)(i << 5);
+            for (k = (u8)del_pos; k + 1 < len; k++) {
+                line_text[base + k] = line_text[base + k + 1];
+            }
+            line_len[i] = (u8)(len - 1);
+            reflow_from(logical_start(i));
+            return;
+        }
+        del_pos = (u16)(del_pos - len);
+        if (line_hard[i]) {
+            if (del_pos == 0) {
+                line_hard[i] = 0;
+                reflow_from(logical_start(i));
+                return;
+            }
+            del_pos = (u16)(del_pos - 1);
+        }
+        i++;
+    }
+}
+
+void backspace_cursor() {
+    u16 p;
+    p = flat_pos(cur_line, cur_col);
+    if (p == 0) return;
+    del_pos = (u16)(p - 1);
+    delete_char_flat();
+    flat_to_cursor((u16)(p - 1));
+}
+
+// Copy logical characters in [start,end) into clip.  Hard newlines are
+// copied; soft line boundaries are not.
+u16 extract_range(u16 start, u16 end) {
+    u16 i;
+    u16 k;
+    u16 len;
+    u16 pos;
+    u16 out;
+
+    pos = 0;
+    out = 0;
+    for (i = 0; i < line_count; i++) {
+        len = line_len[i];
+        for (k = 0; k < len; k++) {
+            if (pos >= start && pos < end && out < MAX_CLIP) {
+                clip[out] = line_text[(u16)(i << 5) + k];
+                out++;
+            }
+            pos++;
+        }
+        if (line_hard[i]) {
+            if (pos >= start && pos < end && out < MAX_CLIP) {
+                clip[out] = (u8)'\n';
+                out++;
+            }
+            pos++;
+        }
+    }
+    return out;
+}
+
+void insert_clip(u16 n) {
+    u16 i;
+    for (i = 0; i < n; i++) {
+        if (clip[i] == '\n') insert_newline_cursor();
+        else insert_char_cursor(clip[i]);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cursor movement / editing
+// ---------------------------------------------------------------------------
+
+void after_cursor_move(u16 old_line, u8 old_mode, u16 old_lo, u16 old_hi) {
+    if (sel_mode == 1) update_sel();
+    if (adjust_view()) {
+        mark_all_dirty();
+    } else {
+        mark_dirty_line(old_line);
+        mark_dirty_line(cur_line);
+        if (old_mode == 1) {
+            mark_flat_range(old_lo, old_hi);
+            mark_flat_range(sel_lo, sel_hi);
+        }
+    }
+    draw_status();
+    flush_dirty();
+}
+
+void move_left() {
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+    u16 prev;
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+
+    if (cur_col > 0) {
+        cur_col--;
+    } else if (cur_line > 0) {
+        prev = (u16)(cur_line - 1);
+        cur_line = prev;
+        if (line_hard[prev]) cur_col = line_len[prev];
+        else cur_col = (u16)(line_len[prev] - 1);
+    }
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+}
+
+void move_right() {
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+
+    if (cur_col < line_len[cur_line]) {
+        cur_col++;
+    } else if (cur_line + 1 < line_count) {
+        if (line_hard[cur_line]) {
+            cur_line++;
+            cur_col = 0;
+        } else {
+            cur_line++;
+            if (line_len[cur_line] == 0) cur_col = 0;
+            else cur_col = 1;
+        }
+    }
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+}
+
+void move_up() {
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+
+    if (cur_line > 0) {
+        cur_line--;
+        if (cur_col > line_len[cur_line]) cur_col = line_len[cur_line];
+    }
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+}
+
+void move_down() {
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+
+    if (cur_line + 1 < line_count) {
+        cur_line++;
+        if (cur_col > line_len[cur_line]) cur_col = line_len[cur_line];
+    }
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+}
+
+void go_home() {
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+    cur_line = 0;
+    cur_col = 0;
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+}
+
+void go_end() {
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+    cur_line = (u16)(line_count - 1);
+    cur_col = line_len[cur_line];
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+}
+
+void new_document() {
+    line_count = 1;
+    line_len[0] = 0;
+    line_hard[0] = 0;
+    cur_line = 0;
+    cur_col = 0;
+    view_line = 0;
+    sel_mode = 0;
+    update_sel();
+    find_valid = 0;
+    find_lo = 0;
+    find_hi = 0;
+    mark_all_dirty();
+    draw_status();
+    flush_dirty();
+}
+
+void mark_selection() {
+    u16 old_lo;
+    u16 old_hi;
+    u8 old_mode;
+
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+    old_mode = sel_mode;
+
+    if (sel_mode == 0) {
+        sel_mode = 1;
+        sel_anchor = flat_pos(cur_line, cur_col);
+        sel_end = sel_anchor;
+    } else if (sel_mode == 1) {
+        sel_mode = 2;
+        sel_end = flat_pos(cur_line, cur_col);
+    } else {
+        sel_mode = 1;
+        sel_anchor = flat_pos(cur_line, cur_col);
+        sel_end = sel_anchor;
+    }
+    update_sel();
+
+    if (old_mode != 0 && old_lo < old_hi) mark_flat_range(old_lo, old_hi);
+    if (sel_mode != 0 && sel_lo < sel_hi) mark_flat_range(sel_lo, sel_hi);
+    mark_dirty_line(cur_line);
+    if (adjust_view()) mark_all_dirty();
+    draw_status();
+    flush_dirty();
+}
+
+void clear_selection_and_mark() {
+    if (sel_mode != 0) {
+        if (sel_lo < sel_hi) mark_flat_range(sel_lo, sel_hi);
+        sel_mode = 0;
+        update_sel();
+    }
+}
+
+void edit_insert_char(u8 ch) {
+    u16 old_line;
+    u16 old_count;
+    u8 old_len;
+
+    old_line = cur_line;
+    old_count = line_count;
+    old_len = line_len[old_line];
+    clear_selection_and_mark();
+    insert_char_cursor(ch);
+    if (adjust_view()) {
+        mark_all_dirty();
+    } else if (old_len == 32 || line_count != old_count) {
+        mark_dirty_from(old_line);
+    } else {
+        mark_dirty_line(old_line);
+    }
+    draw_status();
+    flush_dirty();
+}
+
+void edit_insert_newline() {
+    u16 old_line;
+
+    old_line = cur_line;
+    clear_selection_and_mark();
+    insert_newline_cursor();
+    if (adjust_view()) mark_all_dirty();
+    else mark_dirty_from(old_line);
+    draw_status();
+    flush_dirty();
+}
+
+void edit_backspace() {
+    u16 old_line;
+    u16 old_count;
+    u16 p;
+    u16 first;
+
+    old_line = cur_line;
+    old_count = line_count;
+    clear_selection_and_mark();
+    p = flat_pos(cur_line, cur_col);
+    if (p == 0) {
+        mark_dirty_line(cur_line);
+        draw_status();
+        flush_dirty();
+        return;
+    }
+    del_pos = (u16)(p - 1);
+    delete_char_flat();
+    flat_to_cursor((u16)(p - 1));
+    if (adjust_view()) {
+        mark_all_dirty();
+    } else if (line_count != old_count) {
+        first = old_line;
+        if (cur_line < first) first = cur_line;
+        mark_dirty_from(first);
+    } else {
+        mark_dirty_range(logical_start(cur_line), logical_end(cur_line));
+    }
+    draw_status();
+    flush_dirty();
+}
+
+// ---------------------------------------------------------------------------
+// Selection operations
+// ---------------------------------------------------------------------------
+
+void delete_selection_fixed() {
+    u16 s;
+    u16 e;
+    u16 n;
+    u16 c;
+    u16 i;
+    u16 old_line;
+    u16 old_sel_line;
+    u16 first;
+
+    if (sel_mode != 2) return;
+    update_sel();
+    s = sel_lo;
+    e = sel_hi;
+    n = (u16)(e - s);
+    old_line = cur_line;
+    old_sel_line = flat_line(s);
+    c = flat_pos(cur_line, cur_col);
+    if (n == 0) {
+        sel_mode = 0;
+        update_sel();
+        mark_dirty_line(cur_line);
+        draw_status();
+        flush_dirty();
+        return;
+    }
+    sel_mode = 0;
+    update_sel();
+    for (i = 0; i < n; i++) {
+        del_pos = s;
+        delete_char_flat();
+    }
+    if (c > e) c = (u16)(c - n);
+    else if (c >= s) c = s;
+    flat_to_cursor(c);
+    first = old_line;
+    if (old_sel_line < first) first = old_sel_line;
+    if (adjust_view()) mark_all_dirty();
+    else mark_dirty_from(first);
+    draw_status();
+    flush_dirty();
+}
+
+void copy_selection_fixed() {
+    u16 s;
+    u16 e;
+    u16 n;
+    u16 old_line;
+    u16 old_sel_line;
+    u16 first;
+
+    if (sel_mode != 2) return;
+    update_sel();
+    s = sel_lo;
+    e = sel_hi;
+    n = (u16)(e - s);
+    if (n == 0) {
+        sel_mode = 0;
+        update_sel();
+        mark_dirty_line(cur_line);
+        draw_status();
+        flush_dirty();
+        return;
+    }
+    extract_range(s, e);
+    old_line = cur_line;
+    old_sel_line = flat_line(s);
+    sel_mode = 0;
+    update_sel();
+    insert_clip(n);
+    first = old_line;
+    if (old_sel_line < first) first = old_sel_line;
+    if (adjust_view()) mark_all_dirty();
+    else mark_dirty_from(first);
+    draw_status();
+    flush_dirty();
+}
+
+void move_selection_fixed() {
+    u16 s;
+    u16 e;
+    u16 n;
+    u16 c;
+    u16 i;
+    u16 old_line;
+    u16 old_sel_line;
+    u16 target_line;
+    u16 first;
+
+    if (sel_mode != 2) return;
+    update_sel();
+    s = sel_lo;
+    e = sel_hi;
+    n = (u16)(e - s);
+    if (n == 0) {
+        sel_mode = 0;
+        update_sel();
+        mark_dirty_line(cur_line);
+        draw_status();
+        flush_dirty();
+        return;
+    }
+    extract_range(s, e);
+    old_line = cur_line;
+    old_sel_line = flat_line(s);
+    c = flat_pos(cur_line, cur_col);
+    sel_mode = 0;
+    update_sel();
+    for (i = 0; i < n; i++) {
+        del_pos = s;
+        delete_char_flat();
+    }
+    if (c > e) c = (u16)(c - n);
+    else if (c >= s) c = s;
+    flat_to_cursor(c);
+    target_line = cur_line;
+    insert_clip(n);
+    first = old_line;
+    if (old_sel_line < first) first = old_sel_line;
+    if (target_line < first) first = target_line;
+    if (adjust_view()) mark_all_dirty();
+    else mark_dirty_from(first);
+    draw_status();
+    flush_dirty();
+}
+
+// ---------------------------------------------------------------------------
+// Tape save/load
+// ---------------------------------------------------------------------------
+
+u16 serialize_document() {
+    return extract_range(0, flat_len());
+}
+
+u8 add_build_line(u16 src, u8 len, u8 hard) {
+    u16 idx;
+    u16 base;
+    u8 k;
+    if (line_count >= MAX_LINES) return 0;
+    idx = line_count;
+    line_len[idx] = len;
+    line_hard[idx] = hard;
+    base = (u16)(idx << 5);
+    for (k = 0; k < len; k++) {
+        line_text[base + k] = clip[src + k];
+    }
+    line_count++;
+    return 1;
+}
+
+// Rebuild visual lines from flat logical text (clip).
+u8 rebuild_from_text(u16 actual) {
+    u16 i;
+    u16 seg_start;
+    u16 seg_len;
+    u16 pos;
+    u16 chunk;
+    u8 hard;
+
+    line_count = 0;
+    i = 0;
+    for (;;) {
+        seg_start = i;
+        while (i < actual && clip[i] != '\n') i++;
+        seg_len = (u16)(i - seg_start);
+        hard = (i < actual) ? 1 : 0;
+        if (seg_len == 0) {
+            if (!add_build_line(seg_start, 0, hard)) return 0;
+        } else {
+            pos = 0;
+            while (pos < seg_len) {
+                chunk = (u16)(seg_len - pos);
+                if (chunk > 32) chunk = 32;
+                if (!add_build_line((u16)(seg_start + pos), (u8)chunk,
+                                    (u8)((pos + chunk == seg_len) ? hard : 0))) {
+                    return 0;
+                }
+                pos = (u16)(pos + chunk);
+            }
+        }
+        if (i < actual) i++;
+        else break;
+    }
+    if (line_count == 0) {
+        line_count = 1;
+        line_len[0] = 0;
+        line_hard[0] = 0;
+    }
+    return 1;
+}
+
+void tape_set_name() {
+    u8 i;
+    for (i = 0; i < 10; i++) {
+        tape_header[1 + i] = ' ';
+    }
+    for (i = 0; i < file_len; i++) {
+        tape_header[1 + i] = file_name[i];
+    }
+}
+
+void tape_save() {
+    u16 n;
+    u16 block;
+
+    tape_set_name();
+    tape_header[0] = 3;
+    tape_header[15] = 0;
+    tape_header[16] = 0x80;
+    n = serialize_document();
+    block = n;
+    if (block == 0) {
+        block = 1;
+        clip[0] = 0;
+    }
+    tape_header[11] = (u8)block;
+    tape_header[12] = (u8)(block >> 8);
+    tape_header[13] = (u8)n;
+    tape_header[14] = (u8)(n >> 8);
+    tape_len = block;
+
+    asm {
+        ld ix, {tape_header}
+        ld de, 17
+        xor a
+        call $04C2
+        ld ix, {clip}
+        ld de, ({tape_len})
+        ld a, $FF
+        call $04C2
+    }
+}
+
+u8 tape_name_match() {
+    u8 i;
+    u8 want;
+    u8 got;
+    if (file_len == 0) return 1;
+    for (i = 0; i < 10; i++) {
+        if (i < file_len) want = file_name[i];
+        else want = ' ';
+        got = tape_header[1 + i];
+        if (got >= 'a' && got <= 'z') got = (u8)(got - 32);
+        if (want >= 'a' && want <= 'z') want = (u8)(want - 32);
+        if (got != want) return 0;
+    }
+    return 1;
+}
+
+u8 tape_load() {
+    u16 block;
+    u16 actual;
+
+    for (;;) {
+        asm {
+            ld ix, {tape_header}
+            ld de, 17
+            xor a
+            scf
+            call $0556
+            ld a, 0
+            jr nc, __mword_tl_hfail
+            ld a, 1
+__mword_tl_hfail:
+            ld ({tape_ok}), a
+        }
+        if (!tape_ok) continue;
+        if (!tape_name_match()) continue;
+        break;
+    }
+
+    block = (u16)(tape_header[11] | ((u16)tape_header[12] << 8));
+    actual = (u16)(tape_header[13] | ((u16)tape_header[14] << 8));
+    if (block > MAX_CLIP || actual > MAX_CLIP) return 0;
+
+    tape_len = block;
+    if (block != 0) {
+        asm {
+            ld ix, {clip}
+            ld de, ({tape_len})
+            ld a, $FF
+            scf
+            call $0556
+            ld a, 0
+            jr nc, __mword_tl_dfail
+            ld a, 1
+__mword_tl_dfail:
+            ld ({tape_ok}), a
+        }
+        if (!tape_ok) return 0;
+    }
+    if (actual > block) actual = block;
+
+    if (!rebuild_from_text(actual)) return 0;
+    sel_mode = 0;
+    update_sel();
+    cur_line = 0;
+    cur_col = 0;
+    view_line = 0;
+    return 1;
+}
+
+// ---------------------------------------------------------------------------
+// Messages, help and modal prompts
+// ---------------------------------------------------------------------------
+
+void draw_message(const char* s) {
+    clear_row(23, ATTR_MSG);
+    draw_str(0, 23, s, ATTR_MSG);
+}
+
+void input_filename(u8 allow_empty) {
+    u8 c;
+    u8 n;
+    u8 t;
+
+    file_len = 0;
+    for (;;) {
+        clear_row(23, ATTR_MSG);
+        draw_str(0, 23, "NAME: ", ATTR_MSG);
+        scr_attr = ATTR_MSG;
+        for (n = 0; n < file_len; n++) {
+            screen_put(file_name[n]);
+        }
+        if (file_len < 10) screen_put('_');
+
+        wait_frame();
+        c = read_new_key();
+        if (c == 0) continue;
+        if (c == 13) {
+            if (file_len == 0 && !allow_empty) {
+                clear_row(23, ATTR_MSG);
+                draw_str(0, 23, "NAME REQUIRED", ATTR_MSG);
+                for (t = 0; t < 25; t++) wait_frame();
+                continue;
+            }
+            return;
+        }
+        if (c == 12) {
+            if (file_len > 0) file_len--;
+            continue;
+        }
+        if (c >= 32 && c <= 126 && file_len < 10) {
+            if (c >= 'a' && c <= 'z') c = (u8)(c - 32);
+            file_name[file_len] = c;
+            file_len++;
+        }
+    }
+}
+
+void input_search() {
+    u8 c;
+    u8 n;
+
+    for (;;) {
+        clear_row(23, ATTR_MSG);
+        draw_str(0, 23, "FIND: ", ATTR_MSG);
+        scr_attr = ATTR_MSG;
+        for (n = 0; n < search_len; n++) {
+            screen_put(search_buf[n]);
+        }
+        if (search_len < MAX_SEARCH) screen_put('_');
+
+        wait_frame();
+        c = read_new_key();
+        if (c == 0) continue;
+        if (c == 13) return;
+        if (c == 12) {
+            if (search_len > 0) search_len--;
+            continue;
+        }
+        if (c >= 32 && c <= 126 && search_len < MAX_SEARCH) {
+            if (c >= 'a' && c <= 'z') c = (u8)(c - 32);
+            search_buf[search_len] = c;
+            search_len++;
+        }
+    }
+}
+
+u8 search_same_as_last() {
+    u8 i;
+    if (search_len != last_search_len) return 0;
+    for (i = 0; i < search_len; i++) {
+        if (search_buf[i] != last_search_buf[i]) return 0;
+    }
+    return 1;
+}
+
+void remember_search() {
+    u8 i;
+    last_search_len = search_len;
+    for (i = 0; i < search_len; i++) {
+        last_search_buf[i] = search_buf[i];
+    }
+}
+
+u16 find_forward(u16 n, u16 start) {
+    u16 pos;
+    u8 i;
+    u8 c;
+    if (search_len == 0) return 0xFFFF;
+    if (start > n) return 0xFFFF;
+    pos = start;
+    while ((u16)(pos + search_len) <= n) {
+        i = 0;
+        while (i < search_len) {
+            c = clip[(u16)(pos + i)];
+            if (c >= 'a' && c <= 'z') c = (u8)(c - 32);
+            if (c != search_buf[i]) break;
+            i++;
+        }
+        if (i == search_len) return pos;
+        pos++;
+    }
+    return 0xFFFF;
+}
+
+u16 find_backward(u16 n, u16 start) {
+    u16 pos;
+    u16 limit;
+    u8 i;
+    u8 c;
+    if (search_len == 0 || start == 0 || n < search_len) return 0xFFFF;
+    limit = (u16)(n - search_len);
+    pos = (u16)(start - 1);
+    if (pos > limit) pos = limit;
+    for (;;) {
+        i = 0;
+        while (i < search_len) {
+            c = clip[(u16)(pos + i)];
+            if (c >= 'a' && c <= 'z') c = (u8)(c - 32);
+            if (c != search_buf[i]) break;
+            i++;
+        }
+        if (i == search_len) return pos;
+        if (pos == 0) break;
+        pos--;
+    }
+    return 0xFFFF;
+}
+
+void do_find(u8 reverse) {
+    u16 n;
+    u16 start;
+    u16 found;
+    u16 old_line;
+    u16 old_lo;
+    u16 old_hi;
+    u8 old_mode;
+    u8 t;
+
+    input_search();
+    if (search_len == 0) {
+        dirty_rows[21] = 1;
+        draw_status();
+        flush_dirty();
+        return;
+    }
+
+    n = serialize_document();
+    if (sel_mode == 2 && find_valid && search_same_as_last() &&
+        sel_lo == find_lo && sel_hi == find_hi &&
+        flat_pos(cur_line, cur_col) == find_lo) {
+        if (reverse) start = find_lo;
+        else start = find_hi;
+    } else {
+        start = flat_pos(cur_line, cur_col);
+    }
+
+    if (reverse) found = find_backward(n, start);
+    else found = find_forward(n, start);
+
+    if (found == 0xFFFF) {
+        draw_message("NOT FOUND");
+        for (t = 0; t < 25; t++) wait_frame();
+        dirty_rows[21] = 1;
+        draw_status();
+        flush_dirty();
+        return;
+    }
+
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+    sel_mode = 2;
+    sel_anchor = found;
+    sel_end = (u16)(found + search_len);
+    update_sel();
+    flat_to_cursor(found);
+    find_lo = found;
+    find_hi = (u16)(found + search_len);
+    find_valid = 1;
+    remember_search();
+
+    if (adjust_view()) {
+        mark_all_dirty();
+    } else {
+        mark_dirty_line(old_line);
+        mark_dirty_line(cur_line);
+        if (old_mode != 0 && old_lo < old_hi) {
+            mark_flat_range(old_lo, old_hi);
+        }
+        mark_flat_range(sel_lo, sel_hi);
+    }
+    dirty_rows[21] = 1;
+    draw_status();
+    flush_dirty();
+}
+
+void show_help() {
+    clear_text();
+    draw_str(0, 2, "MWORD - TEXT EDITOR", ATTR_TEXT);
+    draw_str(0, 3, "CS+SS+H  HELP", ATTR_TEXT);
+    draw_str(0, 4, "CS+SS+S  SAVE TO TAPE", ATTR_TEXT);
+    draw_str(0, 5, "CS+SS+L  LOAD FROM TAPE", ATTR_TEXT);
+    draw_str(0, 6, "CS+SS+C  MARK / FIX SELECTION", ATTR_TEXT);
+    draw_str(0, 7, "CS+SS+V  COPY TO CURSOR", ATTR_TEXT);
+    draw_str(0, 8, "CS+SS+X  MOVE TO CURSOR", ATTR_TEXT);
+    draw_str(0, 9, "CS+SS+D  DELETE SELECTION", ATTR_TEXT);
+    draw_str(0, 10, "CS+SS+B  START OF DOCUMENT", ATTR_TEXT);
+    draw_str(0, 11, "CS+SS+E  END OF DOCUMENT", ATTR_TEXT);
+    draw_str(0, 12, "CS+SS+G  GO TO LINE NUMBER", ATTR_TEXT);
+    draw_str(0, 13, "CS+SS+F  FIND FORWARD", ATTR_TEXT);
+    draw_str(0, 14, "CS+SS+R  FIND REVERSE", ATTR_TEXT);
+    draw_str(0, 15, "CS+SS+N  NEW DOCUMENT", ATTR_TEXT);
+    draw_str(0, 16, "CS+SS+Q  QUIT TO BASIC", ATTR_TEXT);
+    draw_str(0, 17, "CS+5/6/7/8 ARROWS  CS+0 DEL", ATTR_TEXT);
+    draw_str(0, 18, "CAPS=UPPER SYMBOL=PUNCT", ATTR_TEXT);
+    draw_str(0, 19, "MARK TWICE, MOVE, THEN V/X/D", ATTR_TEXT);
+    draw_str(0, 20, "FIND: ENTER TEXT (ANY CASE)", ATTR_TEXT);
+    draw_str(0, 21, "SAVE: NAME REQUIRED (MAX 10)", ATTR_TEXT);
+    draw_str(0, 22, "LOAD: EMPTY=NEXT OR WAIT NAME", ATTR_TEXT);
+    draw_str(0, 23, "PRESS ANY KEY TO RETURN", ATTR_TEXT);
+    wait_any_key();
+    mark_all_dirty();
+    flush_dirty();
+    draw_status();
+}
+
+void goto_line_dialog() {
+    u16 n;
+    i8 c;
+    u8 changed;
+    u16 old_line;
+    u8 old_mode;
+    u16 old_lo;
+    u16 old_hi;
+
+    n = 0;
+    changed = 1;
+    for (;;) {
+        if (changed) {
+            clear_row(23, ATTR_MSG);
+            draw_str(0, 23, "GOTO LINE: ", ATTR_MSG);
+            draw_dec3(11, 23, n, ATTR_MSG);
+            changed = 0;
+        }
+        wait_frame();
+        c = read_new_key();
+        if (c == 0) continue;
+        if (c == 13) break;
+        if (c >= '0' && c <= '9') {
+            if (n < 1000) {
+                n = (u16)(n * 10 + (u8)(c - '0'));
+                changed = 1;
+            }
+        } else if (c == 12) {
+            if (n != 0) {
+                n = (u16)(n / 10);
+                changed = 1;
+            }
+        }
+    }
+
+    if (n == 0) n = 1;
+    if (n > line_count) n = line_count;
+    old_line = cur_line;
+    old_mode = sel_mode;
+    old_lo = sel_lo;
+    old_hi = sel_hi;
+    cur_line = (u16)(n - 1);
+    cur_col = 0;
+    after_cursor_move(old_line, old_mode, old_lo, old_hi);
+    // Restore the text row hidden by the prompt.
+    dirty_rows[21] = 1;
+    flush_dirty();
+}
+
+void do_save() {
+    input_filename(0);
+    draw_message("SAVE: RECORD + PRESS ANY KEY");
+    wait_any_key();
+    tape_save();
+    draw_message("SAVE COMPLETE");
+    wait_any_key();
+    dirty_rows[21] = 1;
+    draw_status();
+    flush_dirty();
+}
+
+void do_load() {
+    u8 ok;
+    input_filename(1);
+    draw_message("LOAD: PLAY + PRESS ANY KEY");
+    wait_any_key();
+    ok = tape_load();
+    if (ok) draw_message("LOAD COMPLETE");
+    else draw_message("LOAD FAILED");
+    wait_any_key();
+    if (ok) {
+        mark_all_dirty();
+        draw_status();
+        flush_dirty();
+    } else {
+        dirty_rows[21] = 1;
+        draw_status();
+        flush_dirty();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Hotkeys and main loop
+// ---------------------------------------------------------------------------
+
+void handle_hotkey(u8 code) {
+    if (code == 'H') show_help();
+    else if (code == 'S') do_save();
+    else if (code == 'L') do_load();
+    else if (code == 'C') mark_selection();
+    else if (code == 'V') copy_selection_fixed();
+    else if (code == 'X') move_selection_fixed();
+    else if (code == 'D') delete_selection_fixed();
+    else if (code == 'B') go_home();
+    else if (code == 'E') go_end();
+    else if (code == 'G') goto_line_dialog();
+    else if (code == 'F') do_find(0);
+    else if (code == 'R') do_find(1);
+    else if (code == 'N') new_document();
+}
+
+void main() {
+    u8 cap;
+    u8 sym;
+    u8 hot;
+    u8 q;
+    u8 sp;
+    u8 consumed;
+    u8 suppress;
+    i8 c;
+
+    setup_keyboard();
+
+    line_count = 1;
+    line_len[0] = 0;
+    line_hard[0] = 0;
+    cur_line = 0;
+    cur_col = 0;
+    view_line = 0;
+    sel_mode = 0;
+    sel_anchor = 0;
+    sel_end = 0;
+    sel_lo = 0;
+    sel_hi = 0;
+    last_hot = 0xFF;
+    hot_timer = 0;
+    file_len = 0;
+    search_len = 0;
+    last_search_len = 0;
+    find_valid = 0;
+    find_lo = 0;
+    find_hi = 0;
+    scr_attr = ATTR_TEXT;
+    scr_first = 0;
+    scr_scrolled = 0;
+    scr_x = 0;
+    scr_y = 0;
+    scr_pix = 0;
+    scr_attrp = 0;
+
+    clear_dirty();
+    draw_menu_static();
+    draw_status();
+    mark_all_dirty();
+    flush_dirty();
+
+    for (;;) {
+        wait_frame();
+        c = read_new_key();
+        consumed = 0;
+        suppress = 0;
+
+        cap = (u8)is_key_down(KEY_CAPS_SHIFT);
+        sym = (u8)is_key_down(KEY_SYMBOL_SHIFT);
+
+        if (cap && sym) {
+            suppress = 1;
+            q = (u8)is_key_down(KEY_Q);
+            sp = (u8)is_key_down(KEY_SPACE);
+            hot = 0;
+            if (is_key_down(KEY_H)) hot = 'H';
+            else if (is_key_down(KEY_S)) hot = 'S';
+            else if (is_key_down(KEY_L)) hot = 'L';
+            else if (is_key_down(KEY_C)) hot = 'C';
+            else if (is_key_down(KEY_V)) hot = 'V';
+            else if (is_key_down(KEY_X)) hot = 'X';
+            else if (is_key_down(KEY_D)) hot = 'D';
+            else if (is_key_down(KEY_B)) hot = 'B';
+            else if (is_key_down(KEY_E)) hot = 'E';
+            else if (is_key_down(KEY_G)) hot = 'G';
+            else if (is_key_down(KEY_F)) hot = 'F';
+            else if (is_key_down(KEY_R)) hot = 'R';
+            else if (is_key_down(KEY_N)) hot = 'N';
+            if (hot != 0) {
+                consumed = 1;
+                if (last_hot != hot) {
+                    last_hot = hot;
+                    hot_timer = 20;
+                    handle_hotkey(hot);
+                } else if (hot == 'C' || hot == 'V' || hot == 'X' ||
+                           hot == 'D' || hot == 'B' || hot == 'E') {
+                    if (hot_timer > 1) {
+                        hot_timer--;
+                    } else {
+                        hot_timer = 4;
+                        handle_hotkey(hot);
+                    }
+                }
+            } else if (q || sp) {
+                consumed = 1;
+                restore_keyboard();
+                return;
+            } else {
+                last_hot = 0xFF;
+                hot_timer = 0;
+            }
+        } else {
+            last_hot = 0xFF;
+            hot_timer = 0;
+        }
+
+        if (!consumed && !suppress && c != 0) {
+            if (c == 13) {
+                edit_insert_newline();
+            } else if (c == 8) {
+                move_left();
+            } else if (c == 9) {
+                move_right();
+            } else if (c == 10) {
+                move_down();
+            } else if (c == 11) {
+                move_up();
+            } else if (c == 12) {
+                edit_backspace();
+            } else if (c >= 32 && c <= 126) {
+                edit_insert_char((u8)c);
+            }
+        }
+    }
+}

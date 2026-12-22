@@ -1,0 +1,112 @@
+// Signed 16-bit zero tests and negation: if (x < 0), if (x >= 0),
+// if (0 > x), if (0 <= x), unary minus and 0 - x.
+
+u8 out[64];
+
+i16 neg(i16 x) {
+    return -x;
+}
+
+i16 sub0(i16 x) {
+    return 0 - x;
+}
+
+i16 absv(i16 x) {
+    if (x < 0) {
+        return -x;
+    }
+    return x;
+}
+
+u8 isneg(i16 x) {
+    if (x < 0) {
+        return 1;
+    }
+    return 0;
+}
+
+u8 ispos(i16 x) {
+    if (x >= 0) {
+        return 1;
+    }
+    return 0;
+}
+
+u8 isneg2(i16 x) {
+    if (0 > x) {
+        return 1;
+    }
+    return 0;
+}
+
+u8 ispos2(i16 x) {
+    if (0 <= x) {
+        return 1;
+    }
+    return 0;
+}
+
+i16 selfneg(i16 x) {
+    x = -x;
+    return x;
+}
+
+i16 selfsub0(i16 x) {
+    x = 0 - x;
+    return x;
+}
+
+u8 selfneg8(u8 x) {
+    x = -x;
+    return x;
+}
+
+void main() {
+    i16 a = -5;
+    i16 b = 7;
+    i16 negfive = absv(a);
+    i16 posseven = absv(b);
+    i16 minv = absv((i16)0x8000);
+    i16 zero = neg(0);
+
+    out[0] = (u8)neg(a);
+    out[1] = (u8)(neg(a) >> 8);
+    out[2] = (u8)sub0(b);
+    out[3] = (u8)(sub0(b) >> 8);
+    out[4] = (u8)negfive;
+    out[5] = (u8)(negfive >> 8);
+    out[6] = (u8)posseven;
+    out[7] = (u8)(posseven >> 8);
+    out[8] = (u8)minv;
+    out[9] = (u8)(minv >> 8);
+    out[10] = (u8)zero;
+    out[11] = (u8)(zero >> 8);
+    out[12] = isneg(a);
+    out[13] = isneg(0);
+    out[14] = isneg(b);
+    out[15] = ispos(a);
+    out[16] = ispos(0);
+    out[17] = ispos(b);
+    out[18] = isneg2(a);
+    out[19] = isneg2(0);
+    out[20] = isneg2(b);
+    out[21] = ispos2(a);
+    out[22] = ispos2(0);
+    out[23] = ispos2(b);
+    out[24] = (u8)selfneg(b);
+    out[25] = (u8)(selfneg(b) >> 8);
+    out[26] = (u8)selfsub0(a);
+    out[27] = (u8)(selfsub0(a) >> 8);
+    out[28] = selfneg8(5);
+    out[29] = selfneg8(251);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

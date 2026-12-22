@@ -1,0 +1,91 @@
+// Scalar global and static-local memory in the byte and word IR backends.
+
+u8 out[64];
+u16 gw = 300;
+
+u8 bumpb(void) {
+    static u8 c = 10;
+    c++;
+    return c;
+}
+
+u16 bumpw(void) {
+    static u16 c = 100;
+    c++;
+    return c;
+}
+
+u16 bumpz(void) {
+    static u16 z;
+    z += 3;
+    return z;
+}
+
+u16 addgw(u16 v) {
+    gw += v;
+    return gw;
+}
+
+u16 setgw(u16 v) {
+    gw = v;
+    return v;
+}
+
+u16 readgw(void) {
+    return gw;
+}
+
+u16 postgw(void) {
+    return gw++;
+}
+
+u16 pregw(void) {
+    return ++gw;
+}
+
+void main(void) {
+    u16 r;
+
+    out[0] = bumpb();
+    out[1] = bumpb();
+    r = bumpw();
+    out[2] = (u8)r;
+    out[3] = (u8)(r >> 8);
+    r = bumpw();
+    out[4] = (u8)r;
+    out[5] = (u8)(r >> 8);
+    r = bumpz();
+    out[6] = (u8)r;
+    out[7] = (u8)(r >> 8);
+    r = bumpz();
+    out[8] = (u8)r;
+    out[9] = (u8)(r >> 8);
+    r = readgw();
+    out[10] = (u8)r;
+    out[11] = (u8)(r >> 8);
+    r = addgw(5);
+    out[12] = (u8)r;
+    out[13] = (u8)(r >> 8);
+    r = setgw(0x1234);
+    out[14] = (u8)r;
+    out[15] = (u8)(r >> 8);
+    r = postgw();
+    out[16] = (u8)r;
+    out[17] = (u8)(r >> 8);
+    r = pregw();
+    out[18] = (u8)r;
+    out[19] = (u8)(r >> 8);
+    r = readgw();
+    out[20] = (u8)r;
+    out[21] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

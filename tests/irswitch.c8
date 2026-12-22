@@ -1,0 +1,98 @@
+// Switch lowering and pointer differences.
+
+struct S {
+    u8 a;
+    u16 b;
+    u8 c;
+};
+
+u8 out[64];
+u8 arr[8];
+u16 warr[8];
+struct S sarr[4];
+
+u8 sw(u8 x) {
+    switch (x) {
+    case 0: return 10;
+    case 1: return 20;
+    case 2: return 30;
+    default: return 40;
+    }
+}
+
+u8 swfall(u8 x) {
+    u8 r;
+    r = 0;
+    switch (x) {
+    case 0: r += 1;
+    case 1: r += 2; break;
+    case 2: r += 4; break;
+    default: r = 9;
+    }
+    return r;
+}
+
+u16 sw16(u16 x) {
+    switch (x) {
+    case 0x1234: return 1;
+    case 0xABCD: return 2;
+    default: return 3;
+    }
+}
+
+i8 sws(i8 x) {
+    switch (x) {
+    case -1: return 1;
+    case 0: return 2;
+    default: return 3;
+    }
+}
+
+u8 pdiff(u8* a, u8* b) {
+    return (u8)(a - b);
+}
+
+u16 pdiff16(u16* a, u16* b) {
+    return (u16)(a - b);
+}
+
+u16 pdiffS(struct S* a, struct S* b) {
+    return (u16)(a - b);
+}
+
+void main() {
+    u16 d;
+
+    out[0] = sw(0);
+    out[1] = sw(1);
+    out[2] = sw(2);
+    out[3] = sw(9);
+    out[4] = swfall(0);
+    out[5] = swfall(1);
+    out[6] = swfall(2);
+    out[7] = swfall(3);
+    out[8] = (u8)sw16(0x1234);
+    out[9] = (u8)sw16(0xABCD);
+    out[10] = (u8)sw16(0);
+    out[11] = (u8)sws(-1);
+    out[12] = (u8)sws(0);
+    out[13] = (u8)sws(5);
+    out[14] = pdiff(&arr[5], &arr[2]);
+    d = pdiff16(&warr[5], &warr[2]);
+    out[15] = (u8)d;
+    out[16] = (u8)(d >> 8);
+    d = pdiffS(&sarr[3], &sarr[1]);
+    out[17] = (u8)d;
+    out[18] = (u8)(d >> 8);
+    out[19] = pdiff(&arr[2], &arr[5]);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

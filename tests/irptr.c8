@@ -1,0 +1,130 @@
+// Byte/u16 pointers: dereference, pointer parameters/returns, pointer
+// arithmetic, null checks, casts and array decay.
+
+u8 out[64];
+u8 buf[16];
+char src[8] = "hello";
+char dst[8];
+u16 words[4] = { 0x1111, 0x2222, 0x3333, 0x4444 };
+
+u8 first(u8* p) {
+    return p[0];
+}
+
+u8 byteval(u8* p) {
+    u8 x;
+    x = (*p = 5);
+    return x;
+}
+
+u8 derefset(u8* p) {
+    *p = 9;
+    return *p;
+}
+
+u8 preinc(void) {
+    u8* p;
+    p = buf;
+    *(++p) = 9;
+    return *p;
+}
+
+u16* skip(u16* p) {
+    p++;
+    return p;
+}
+
+u8 ptrcmp(u8* p) {
+    if (p != 0) {
+        return 1;
+    }
+    return 0;
+}
+
+u8 ptrnull(void) {
+    u8* p;
+    p = 0;
+    if (p) {
+        return 1;
+    }
+    return 0;
+}
+
+u8 ptrcast(u16 v) {
+    u8* p;
+    p = (u8*)v;
+    return *p;
+}
+
+u8 addptr(u8* p, u8 i) {
+    return *(p + i);
+}
+
+char* copy(char* d, char* s) {
+    while (*d = *s) {
+        d++;
+        s++;
+    }
+    return d;
+}
+
+u8 ptrlit(void) {
+    u8* p;
+    p = buf + 3;
+    return *p;
+}
+
+u8 arrdecay(void) {
+    u8* p;
+    p = buf;
+    p++;
+    return *p;
+}
+
+void main(void) {
+    u16* q;
+    char* end;
+
+    buf[0] = 10;
+    buf[1] = 20;
+    buf[2] = 30;
+    buf[3] = 40;
+
+    out[0] = first(buf);
+    out[1] = byteval(buf + 1);
+    out[2] = buf[1];
+    out[3] = derefset(buf + 2);
+    out[4] = buf[2];
+    out[5] = preinc();
+    out[6] = buf[1];
+
+    out[7] = ptrcmp(buf);
+    out[8] = ptrcmp(0);
+    out[9] = ptrnull();
+    out[10] = ptrcast((u16)&buf[0]);
+    out[11] = addptr(buf, 2);
+    out[12] = ptrlit();
+    out[13] = arrdecay();
+
+    end = copy(dst, src);
+    out[14] = (u8)dst[0];
+    out[15] = (u8)dst[1];
+    out[16] = (u8)dst[4];
+    out[17] = (u8)dst[5];
+    out[18] = (u8)(end - dst);
+
+    q = words;
+    q = skip(q);
+    out[19] = (u8)q[0];
+    out[20] = (u8)(q[0] >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

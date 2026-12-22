@@ -1,0 +1,55 @@
+// Global pointer initialisers, pointer-to-pointer, arrays of pointers,
+// and references between globals.
+
+u8 out[64];
+u8 pos;
+
+u8 data[4] = { 11, 22, 33, 44 };
+u8* gptr = data;             // global pointer initialised to an address
+u8* gptr2 = data + 2;
+u8* ptrs[3] = { data, data + 1, data + 3 };
+
+void put(u8 v) {
+    out[pos] = v;
+    pos = pos + 1;
+}
+
+void main() {
+    pos = 0;
+
+    put(*gptr);            // 11
+    put(gptr[1]);          // 22
+    put(*gptr2);           // 33
+    put(gptr2[1]);         // 44
+
+    put(*ptrs[0]);         // 11
+    put(*ptrs[1]);         // 22
+    put(*ptrs[2]);         // 44
+
+    // pointer to pointer
+    u8* p = data;
+    u8** pp = &p;
+    put(**pp);             // 11
+    *pp = data + 2;
+    put(**pp);             // 33
+    put(*p);               // 33
+
+    // address arithmetic through globals
+    put(*(gptr + 3));      // 44
+
+    // taking address of a global array element
+    u8* e = &data[2];
+    put(*e);               // 33
+    *e = 99;
+    put(data[2]);          // 99
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

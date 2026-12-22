@@ -1,0 +1,42 @@
+// Control-flow targets in statically unreachable nested statements:
+// a goto target label and switch cases inside dead code.
+
+u8 out[8];
+
+u8 jump_in() {
+    goto inside;
+    return 1;
+    if (0) {
+    inside:
+        return 7;
+    }
+}
+
+u8 choose_dead(u8 x) {
+    switch (x) {
+    case 0:
+        return 5;
+        if (0) {
+        case 1:
+            return 6;
+        }
+    default:
+        return 9;
+    }
+}
+
+void main() {
+    out[0] = jump_in();
+    out[1] = choose_dead(0);
+    out[2] = choose_dead(1);
+    out[3] = choose_dead(2);
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

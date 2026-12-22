@@ -1,0 +1,44 @@
+// Calling convention: arguments are evaluated right-to-left, the first
+// parameter is passed in A (8-bit) or HL (16-bit), the rest in slots.
+
+u8 out[8];
+u8 log_buf[4];
+u8 log_n;
+
+u8 next(u8 v) {
+    log_buf[log_n] = v;
+    log_n++;
+    return v;
+}
+
+u16 sum3(u16 a, u16 b, u16 c) {
+    return a + b + c;
+}
+
+u8 first8(u8 a, u8 b) {
+    return a;
+}
+
+void main() {
+    u16 r;
+
+    log_n = 0;
+    r = sum3(next(1), next(2), next(3));
+
+    out[0] = log_buf[0];  // 3
+    out[1] = log_buf[1];  // 2
+    out[2] = log_buf[2];  // 1
+    out[3] = (u8)r;       // 6
+    out[4] = first8(7, 9); // 7
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

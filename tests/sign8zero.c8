@@ -1,0 +1,32 @@
+// Signed 8-bit equality with zero must test the raw byte; applying the
+// signed bias (XOR $80) before "or a" would make zero look nonzero.
+
+u8 out[8];
+
+i8 zero(void) {
+    return 0;
+}
+
+i8 minus_one(void) {
+    return -1;
+}
+
+void main() {
+    i8 v;
+    v = zero();
+    out[0] = (u8)(v == 0);
+    out[1] = (u8)(v != 0);
+    v = minus_one();
+    out[2] = (u8)(v == 0);
+    out[3] = (u8)(v != 0);
+    out[4] = (u8)(zero() == 0);
+    out[5] = (u8)(zero() != 0);
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+    for (;;) { }
+}

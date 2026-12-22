@@ -1,0 +1,58 @@
+// Nested structures, multidimensional arrays, struct assignment,
+// enums, typedefs, static data and sizeof.
+
+typedef u8 byte;
+
+enum {
+    K = 3
+};
+
+struct Inner {
+    u8 a;
+    u16 b;
+};
+
+struct Outer {
+    struct Inner in;
+    u8 c;
+};
+
+u8 out[16];
+u8 mat[2][3];
+struct Outer go;
+static u8 sarr[4] = { 1, 2, 3, 4 };
+
+u8 f(u8 i, u8 j) {
+    struct Outer x;
+    struct Outer y;
+    byte local[2][2];
+
+    local[i & 1][j & 1] = (u8)(i + j);
+    x.in.a = local[i & 1][j & 1];
+    x.in.b = (u16)(i * 10 + j);
+    x.c = K;
+    y = x;
+    go = y;
+    mat[i & 1][j & 1] = y.in.a;
+    return (u8)(y.in.b + mat[i & 1][j & 1] + sarr[j & 3]);
+}
+
+void main() {
+    out[0] = f(1, 2);
+    out[1] = go.in.a;
+    out[2] = (u8)go.in.b;
+    out[3] = go.c;
+    out[4] = (u8)sizeof(struct Outer);
+    out[5] = (u8)sizeof(mat);
+    out[6] = sarr[0];
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

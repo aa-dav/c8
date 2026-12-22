@@ -1,0 +1,150 @@
+// Multiplication, division and modulo, signed/unsigned, 8/16-bit and
+// compound assignments.
+
+u8 out[64];
+u16 gm;
+u16 gd;
+u16 gr;
+
+u8 mul8(u8 a, u8 b) {
+    return a * b;
+}
+
+u16 mul16(u16 a, u16 b) {
+    return a * b;
+}
+
+u8 divu8(u8 a, u8 b) {
+    return a / b;
+}
+
+i8 divs8(i8 a, i8 b) {
+    return a / b;
+}
+
+u8 modu8(u8 a, u8 b) {
+    return a % b;
+}
+
+i8 mods8(i8 a, i8 b) {
+    return a % b;
+}
+
+u16 divu16(u16 a, u16 b) {
+    return a / b;
+}
+
+i16 divs16(i16 a, i16 b) {
+    return a / b;
+}
+
+u16 modu16(u16 a, u16 b) {
+    return a % b;
+}
+
+i16 mods16(i16 a, i16 b) {
+    return a % b;
+}
+
+u8 cmul8(u8 v, u8 n) {
+    v *= n;
+    return v;
+}
+
+u8 cdiv8(u8 v, u8 n) {
+    v /= n;
+    return v;
+}
+
+u8 cmod8(u8 v, u8 n) {
+    v %= n;
+    return v;
+}
+
+u16 cmul16(u16 v, u16 n) {
+    v *= n;
+    return v;
+}
+
+u16 cdiv16(u16 v, u16 n) {
+    v /= n;
+    return v;
+}
+
+u16 cmod16(u16 v, u16 n) {
+    v %= n;
+    return v;
+}
+
+void cmulg(u16 n) {
+    gm *= n;
+}
+
+void cdivg(u16 n) {
+    gd /= n;
+}
+
+void cmodg(u16 n) {
+    gr %= n;
+}
+
+void main(void) {
+    u16 w;
+
+    out[0] = mul8(13, 17);
+    w = mul16(100, 200);
+    out[1] = (u8)w;
+    out[2] = (u8)(w >> 8);
+    out[3] = divu8(200, 7);
+    out[4] = (u8)divs8((i8)-20, (i8)3);
+    out[5] = modu8(200, 7);
+    out[6] = (u8)mods8((i8)-20, (i8)3);
+    w = divu16(1000, 7);
+    out[7] = (u8)w;
+    out[8] = (u8)(w >> 8);
+    w = (u16)divs16((i16)-1000, (i16)7);
+    out[9] = (u8)w;
+    out[10] = (u8)(w >> 8);
+    w = modu16(1000, 7);
+    out[11] = (u8)w;
+    out[12] = (u8)(w >> 8);
+    w = (u16)mods16((i16)-1000, (i16)7);
+    out[13] = (u8)w;
+    out[14] = (u8)(w >> 8);
+
+    out[15] = cmul8(13, 17);
+    out[16] = cdiv8(200, 7);
+    out[17] = cmod8(200, 7);
+    w = cmul16(100, 200);
+    out[18] = (u8)w;
+    out[19] = (u8)(w >> 8);
+    w = cdiv16(1000, 7);
+    out[20] = (u8)w;
+    out[21] = (u8)(w >> 8);
+    w = cmod16(1000, 7);
+    out[22] = (u8)w;
+    out[23] = (u8)(w >> 8);
+
+    gm = 100;
+    cmulg(200);
+    out[24] = (u8)gm;
+    out[25] = (u8)(gm >> 8);
+    gd = 1000;
+    cdivg(7);
+    out[26] = (u8)gd;
+    out[27] = (u8)(gd >> 8);
+    gr = 1000;
+    cmodg(7);
+    out[28] = (u8)gr;
+    out[29] = (u8)(gr >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

@@ -1,0 +1,50 @@
+// Byte IR backend: comparisons and logical operators used as values.
+
+u8 out[16];
+
+u8 cmpv(u8 a, u8 b) {
+    return (a < b) + (a == b);
+}
+
+u8 logicv(u8 a, u8 b) {
+    return (a && b) + (a || b);
+}
+
+u8 notv(u8 a) {
+    return !a;
+}
+
+u8 deep(u8 a, u8 b) {
+    return (a < b) && (a != b);
+}
+
+u8 paren(u8 a, u8 b) {
+    return !(a == b) + (a < b);
+}
+
+void main() {
+    out[0] = cmpv(2, 5);
+    out[1] = cmpv(5, 2);
+    out[2] = cmpv(3, 3);
+    out[3] = logicv(3, 4);
+    out[4] = logicv(2, 0);
+    out[5] = logicv(0, 0);
+    out[6] = notv(0);
+    out[7] = notv(9);
+    out[8] = deep(2, 5);
+    out[9] = deep(5, 2);
+    out[10] = deep(3, 3);
+    out[11] = paren(2, 5);
+    out[12] = paren(3, 3);
+    out[13] = paren(5, 2);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

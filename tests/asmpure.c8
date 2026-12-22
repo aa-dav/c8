@@ -1,0 +1,34 @@
+// asm () { ... } is a no-clobber hint: the surrounding cache may keep its
+// values in registers and the function needs no BC/DE prologue for it.
+
+u8 out[4];
+
+u16 calc(u16 x) {
+    u16 a;
+    u16 b;
+    a = x;
+    b = 1;
+    a = a + b;
+    a = a + b;
+    asm () { nop }
+    a = a + b;
+    return a;
+}
+
+void main() {
+    u16 r;
+    r = calc(5);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 4
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

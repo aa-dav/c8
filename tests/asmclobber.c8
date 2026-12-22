@@ -1,0 +1,45 @@
+// Plain asm { ... } may clobber all registers and memory.  Cached values are
+// spilled before it and reloaded afterwards; the function itself keeps BC/DE
+// for its callers.
+
+u8 out[4];
+
+u16 calc(u16 x) {
+    u16 a;
+    u16 b;
+    a = x;
+    b = 1;
+    a = a + b;
+    a = a + b;
+    a = a + b;
+    a = a + b;
+    a = a + b;
+    a = a + b;
+
+    asm {
+        ld bc, $1234
+        ld de, $5678
+    }
+
+    a = a + b;
+    a = a + b;
+    return a;    // 5 + 8 * 1 = 13
+}
+
+void main() {
+    u16 r;
+    r = calc(5);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 4
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

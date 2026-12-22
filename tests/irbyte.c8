@@ -1,0 +1,90 @@
+// General byte-expression IR backend: arithmetic, unary ops, locals,
+// inc/dec, compound assignments and a final return.
+
+u8 out[16];
+
+u8 add8(u8 a, u8 b) {
+    return a + b;
+}
+
+u8 mix8(u8 a, u8 b) {
+    return (a & b) ^ (a | b);
+}
+
+u8 neg8(u8 a) {
+    return -a;
+}
+
+u8 not8(u8 a) {
+    return ~a;
+}
+
+u8 locals8(u8 a) {
+    u8 x;
+    u8 y;
+    x = a + 3;
+    y = x & 0x7F;
+    return y;
+}
+
+u8 multi3(u8 a, u8 b, u8 c) {
+    return a + b + c;
+}
+
+u8 sum5(u8 a, u8 b, u8 c, u8 d, u8 e) {
+    return a + b + c + d + e;
+}
+
+u8 sum6(u8 a, u8 b, u8 c, u8 d, u8 e, u8 f) {
+    return a + b + c + d + e + f;
+}
+
+u8 incdec(u8 a) {
+    a++;
+    a--;
+    return a;
+}
+
+u8 preinc(u8 a) {
+    return ++a;
+}
+
+u8 post(u8 a) {
+    u8 x;
+    x = a++;
+    return x;
+}
+
+u8 compound(u8 a) {
+    u8 x;
+    x = 5;
+    x += a;
+    x ^= 0x0F;
+    x -= 2;
+    return x;
+}
+
+void main() {
+    out[0] = add8(3, 4);
+    out[1] = mix8(0x0F, 0x33);
+    out[2] = neg8(5);
+    out[3] = not8(0x0F);
+    out[4] = locals8(10);
+    out[5] = multi3(1, 2, 3);
+    out[6] = incdec(7);
+    out[7] = preinc(7);
+    out[8] = post(9);
+    out[9] = compound(3);
+    out[10] = sum5(1, 2, 3, 4, 5);
+    out[11] = sum6(1, 2, 3, 4, 5, 6);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

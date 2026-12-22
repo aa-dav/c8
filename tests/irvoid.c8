@@ -1,0 +1,146 @@
+// Void-returning IR functions: implicit fallthrough, early return, loops,
+// static locals, mixed parameters and nested void calls.
+
+u8 out[64];
+u8 gb;
+u16 gw;
+
+void empty(void) {
+}
+
+void setgb(u8 x) {
+    gb = x;
+}
+
+void setgw(u16 x) {
+    gw = x;
+}
+
+void addgw(u16 x) {
+    gw += x;
+}
+
+void setmix(u8 a, u16 b) {
+    gb = a;
+    gw = b;
+}
+
+void addgb(u8 x) {
+    gb += x;
+}
+
+void loopb(u8 n) {
+    while (n > 0) {
+        gb += n;
+        n--;
+    }
+}
+
+void loopw(u16 n) {
+    while (n > 0) {
+        gw += n;
+        n--;
+    }
+}
+
+void early(u8 x) {
+    if (x) {
+        return;
+    }
+    gw = 0x1234;
+}
+
+void bothret(u8 x) {
+    if (x) {
+        gw = 1;
+        return;
+    } else {
+        gw = 2;
+        return;
+    }
+}
+
+void callvoid(u8 x) {
+    setgb(x);
+}
+
+void callchain(u8 x) {
+    setgb(x);
+    callvoid(x + 1);
+}
+
+void statvoid(void) {
+    static u8 c;
+    static u16 w;
+    c++;
+    w += c;
+    gb = c;
+    gw = w;
+}
+
+void main(void) {
+    setgb(5);
+    out[0] = gb;
+
+    setgw(0x1234);
+    out[1] = (u8)gw;
+    out[2] = (u8)(gw >> 8);
+
+    addgw(0x10);
+    out[3] = (u8)gw;
+    out[4] = (u8)(gw >> 8);
+
+    setmix(7, 0x2345);
+    out[5] = gb;
+    out[6] = (u8)gw;
+    out[7] = (u8)(gw >> 8);
+
+    addgb(3);
+    out[8] = gb;
+
+    loopb(4);
+    out[9] = gb;
+
+    loopw(3);
+    out[10] = (u8)gw;
+    out[11] = (u8)(gw >> 8);
+
+    early(1);
+    out[12] = (u8)gw;
+    out[13] = (u8)(gw >> 8);
+    early(0);
+    out[14] = (u8)gw;
+    out[15] = (u8)(gw >> 8);
+
+    bothret(1);
+    out[16] = (u8)gw;
+    out[17] = (u8)(gw >> 8);
+    bothret(0);
+    out[18] = (u8)gw;
+    out[19] = (u8)(gw >> 8);
+
+    empty();
+    callvoid(9);
+    out[20] = gb;
+    callchain(11);
+    out[21] = gb;
+
+    statvoid();
+    out[22] = gb;
+    out[23] = (u8)gw;
+    out[24] = (u8)(gw >> 8);
+    statvoid();
+    out[25] = gb;
+    out[26] = (u8)gw;
+    out[27] = (u8)(gw >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

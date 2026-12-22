@@ -1,0 +1,98 @@
+// 16-bit scalar IR backend: arithmetic, bitwise ops, inc/dec, compound
+// assignments, locals and returns.
+
+u8 out[64];
+
+u16 addw(u16 a, u16 b) {
+    return a + b;
+}
+
+u16 subw(u16 a, u16 b) {
+    return a - b;
+}
+
+u16 sum3w(u16 a, u16 b, u16 c) {
+    return a + b + c;
+}
+
+u16 mixw(u16 a, u16 b) {
+    return (a & b) ^ (a | b);
+}
+
+u16 notw(u16 a) {
+    return ~a;
+}
+
+i16 negw(i16 a) {
+    return -a;
+}
+
+u16 incw(u16 a) {
+    a++;
+    a--;
+    return a;
+}
+
+u16 postw(u16 a) {
+    u16 x;
+    x = a++;
+    return x;
+}
+
+u16 compoundw(u16 a, u16 b) {
+    a += b;
+    a ^= 0x0F0F;
+    return a;
+}
+
+u16 localsw(u16 a) {
+    u16 x;
+    u16 y;
+    x = a + 3;
+    y = x ^ 0x1234;
+    return y;
+}
+
+void main() {
+    u16 r;
+    r = addw(0x1234, 0x0101);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+    r = subw(0x1234, 0x0202);
+    out[2] = (u8)r;
+    out[3] = (u8)(r >> 8);
+    r = sum3w(0x1000, 0x0100, 0x0010);
+    out[4] = (u8)r;
+    out[5] = (u8)(r >> 8);
+    r = mixw(0x0F0F, 0x00FF);
+    out[6] = (u8)r;
+    out[7] = (u8)(r >> 8);
+    r = notw(0x00FF);
+    out[8] = (u8)r;
+    out[9] = (u8)(r >> 8);
+    r = (u16)negw(1);
+    out[10] = (u8)r;
+    out[11] = (u8)(r >> 8);
+    r = incw(0x1234);
+    out[12] = (u8)r;
+    out[13] = (u8)(r >> 8);
+    r = postw(0x1234);
+    out[14] = (u8)r;
+    out[15] = (u8)(r >> 8);
+    r = compoundw(0x1234, 0x0101);
+    out[16] = (u8)r;
+    out[17] = (u8)(r >> 8);
+    r = localsw(0x0100);
+    out[18] = (u8)r;
+    out[19] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

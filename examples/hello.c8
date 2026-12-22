@@ -1,0 +1,57 @@
+// C8 "hello": paint the screen with the words "Hello, world" in coloured
+// text.
+//
+// Every 8x8 character block uses all 64 combinations of paper (background)
+// and ink (foreground): the paper colour is chosen by the row (y % 8), the
+// ink colour by the column (x % 8).
+//
+// The last text row (23) is left empty: printing the bottom-right cell can
+// make the ROM scroll the screen, which would destroy the picture, so we
+// simply stop at row 22.
+
+#include "zxio.inc"
+
+struct node_t
+{
+	char data[20];
+	struct node_t *next;
+};
+
+char buf[256];
+struct node_t first = { {}, 0 };
+
+struct node_t *find_last_node(struct node_t *ptr)
+{
+	while ( ptr->next != 0 )
+		ptr = ptr->next;
+	return ptr;
+}
+
+i16 add16(i16 arg)
+{
+	return arg + 16;
+}
+
+void memcpy(u8 *dst, u8 *src, u16 count)
+{
+	while (count)
+	{
+		*dst++ = *src++;
+		count--;
+	};
+};
+
+char *strcpy(char *dst, char *src)
+{
+	while (*dst++ = *src++ ) {};
+	return dst - 1;
+}
+
+void main() {
+	char *t = strcpy(buf, "Example of ");
+	strcpy(t, "concatenation!");
+	print_s(buf);
+	print_i(add16(75));
+	memcpy(buf, t, 10);
+	find_last_node(&first);
+}

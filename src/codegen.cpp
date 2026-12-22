@@ -1,0 +1,8665 @@
+#include "codegen.h"
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <functional>
+
+namespace c8 {
+namespace {
+
+// Tokenized Spectrum BASIC number: ASCII digits, 0x0E marker, then the
+// 5-byte integral form (0, sign, low, high, 0).  Values are 0..65535.
+void appendBasicNumber(std::vector<uint8_t>& out, int value) {
+    std::string digits = std::to_string(value);
+    for (char c : digits) out.push_back((uint8_t)c);
+    out.push_back(0x0E);
+    out.push_back(0x00);
+    out.push_back(0x00);
+    out.push_back((uint8_t)(value & 0xFF));
+    out.push_back((uint8_t)((value >> 8) & 0xFF));
+    out.push_back(0x00);
+}
+
+// One-line BASIC loader for the TAP:
+//   10 CLEAR <origin-1>: LOAD ""CODE: RANDOMIZE USR <origin>
+// Emitted as bytes in the .asm and saved by the SAVETAP directive.
+std::vector<uint8_t> buildBasicLoader(int origin) {
+    if (origin <= 0 || origin > 65535) return {};
+
+    // 48K ROM tokens: CLEAR 0xFD, LOAD 0xEF, CODE 0xAF, RANDOMIZE 0xF9,
+    // USR 0xC0.
+    std::vector<uint8_t> body;
+    body.push_back(0xFD);
+    appendBasicNumber(body, origin - 1);
+    body.push_back(':');
+    body.push_back(0xEF);
+    body.push_back('"');
+    body.push_back('"');
+    body.push_back(0xAF);
+    body.push_back(':');
+    body.push_back(0xF9);
+    body.push_back(0xC0);
+    appendBasicNumber(body, origin);
+
+    std::vector<uint8_t> program;
+    program.push_back(0x00);  // line number 10, big-endian
+    program.push_back(0x0A);
+    uint16_t length = (uint16_t)(body.size() + 1);  // text + ENTER
+    program.push_back((uint8_t)(length & 0xFF));
+    program.push_back((uint8_t)(length >> 8));
+    program.insert(program.end(), body.begin(), body.end());
+    program.push_back(0x0D);
+    return program;
+}
+
+// A parameter loaded from its incoming slot is usually live from function
+// entry to its use.  When it is read once in the entry block, move the load
+// next to that use so it does not keep a register busy across an unrelated
+// call or computation.  Only non-address-taken, non-volatile parameters are
+// represented by such vregs.  Calls cannot modify these private parameter
+// slots (recursive/reentrant calls are outside the supported model), so a
+// load may cross them; inline asm and indirect memory writes stay barriers.
+void sinkSingleUseParamLoads(ir::Function& function,
+                             const std::vector<int>& paramVregs) {
+    for (int v : paramVregs) {
+        if (v < 0 || v >= (int)function.vregs.size()) continue;
+        int defBlock = -1, defIdx = -1;
+        int useBlock = -1, useIdx = -1;
+        int defs = 0, uses = 0;
+        for (int b = 0; b < (int)function.blocks.size(); ++b) {
+            const auto& insts = function.blocks[(size_t)b].insts;
+            for (int i = 0; i < (int)insts.size(); ++i) {
+                for (int d : insts[(size_t)i].defs) {
+                    if (d != v) continue;
+                    ++defs;
+                    defBlock = b;
+                    defIdx = i;
+                }
+                for (int u : insts[(size_t)i].uses) {
+                    if (u != v) continue;
+                    ++uses;
+                    useBlock = b;
+                    useIdx = i;
+                }
+            }
+        }
+        if (defs != 1 || uses != 1 || defBlock != useBlock ||
+            defIdx >= useIdx)
+            continue;
+
+        auto& insts = function.blocks[(size_t)defBlock].insts;
+        const ir::Inst& def = insts[(size_t)defIdx];
+        if (def.op != ir::Op::Init8Operand &&
+            def.op != ir::Op::Init16Operand)
+            continue;
+        const std::string slot = def.operand;
+        if (slot.empty()) continue;
+
+        bool safe = true;
+        for (int i = defIdx + 1; i < useIdx; ++i) {
+            const ir::Inst& in = insts[(size_t)i];
+            switch (in.op) {
+                case ir::Op::AsmBlock:
+                case ir::Op::Store8:
+                case ir::Op::Store8Ptr:
+                case ir::Op::Store16Ptr:
+                case ir::Op::CopyBlock:
+                case ir::Op::CopyBlockAddr:
+                    safe = false;
+                    break;
+                default:
+                    break;
+            }
+            if (!safe) break;
+            if (in.operand == slot &&
+                (in.op == ir::Op::Store8Operand ||
+                 in.op == ir::Op::Store16Operand ||
+                 in.op == ir::Op::Store8OperandImm ||
+                 in.op == ir::Op::Store16OperandImm)) {
+                safe = false;
+                break;
+            }
+        }
+        if (!safe) continue;
+
+        ir::Inst moved = std::move(insts[(size_t)defIdx]);
+        insts.erase(insts.begin() + defIdx);
+        insts.insert(insts.begin() + (useIdx - 1), std::move(moved));
+    }
+}
+
+} // namespace
+
+
+// ---------------------------------------------------------------------------
+// Small type helpers
+// ---------------------------------------------------------------------------
+
+static bool isSignedType(Type* t) {
+    return t && t->isInt() && t->isSigned;
+}
+
+// ---------------------------------------------------------------------------
+// Construction / entry point
+// ---------------------------------------------------------------------------
+
+CodeGen::CodeGen(Sema& sema, Diagnostics& diag, Options opts)
+    : sema_(sema), diag_(diag), opts_(std::move(opts)) {}
+
+bool CodeGen::emit(const std::vector<TopDecl*>& tops, const std::string& asmPath) {
+    asmPath_ = asmPath;
+    size_t slash = asmPath_.find_last_of("/\\");
+    size_t dot = asmPath_.find_last_of('.');
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
+        binName_ = asmPath_.substr(0, dot) + ".bin";
+    } else {
+        binName_ = asmPath_ + ".bin";
+    }
+    for (char& c : binName_) {
+        if (c == '\\') c = '/';
+    }
+    if (dot != std::string::npos && (slash == std::string::npos || dot > slash)) {
+        tapName_ = asmPath_.substr(0, dot) + ".tap";
+    } else {
+        tapName_ = asmPath_ + ".tap";
+    }
+    for (char& c : tapName_) {
+        if (c == '\\') c = '/';
+    }
+
+    out_.clear();
+    emitHeader();
+    std::vector<AsmLine> header = out_;
+    out_.clear();
+
+    if (opts_.dropUnused) reachable_ = sema_.reachableFunctions();
+
+    for (TopDecl* td : tops) {
+        if (td->kind != TopKind::Func) continue;
+        for (Declarator* d : td->decls) {
+            if (!d->symbol || !d->symbol->defined || !td->body) continue;
+            if (opts_.dropUnused && !reachable_.count(d->symbol)) continue;
+            emitFunction(td, d);
+        }
+    }
+    if (diag_.errors() != 0) return false;
+
+    std::vector<AsmLine> code = out_;
+    if (opts_.dropUnused) computeKeptLabels(code);
+    out_ = header;
+    emitEntry();
+    out_.insert(out_.end(), code.begin(), code.end());
+    emitRuntime();
+    emitData();
+    emitBss();
+
+    blank();
+    raw("    savebin \"" + binName_ + "\", " + num((int64_t)opts_.origin) +
+        ", __c8_image_end - " + num((int64_t)opts_.origin));
+    blank();
+    raw("    EMPTYTAP \"" + tapName_ + "\"");
+    raw("    SAVETAP \"" + tapName_ +
+        "\",BASIC,\"C8\",__c8_basic_loader,"
+        "(__c8_basic_loader_end-__c8_basic_loader),10");
+    raw("    SAVETAP \"" + tapName_ + "\",CODE,\"C8CODE\"," +
+        num((int64_t)opts_.origin) + ",(__c8_image_end-" +
+        num((int64_t)opts_.origin) + ")," + num((int64_t)opts_.origin));
+
+    if (opts_.optimize)
+        out_ = optimizeAssembly(std::move(out_), optStats_,
+                                sema_.droppableStoreSlots(),
+                                sema_.foldableStoreSlots());
+
+    coalesceOptimizedTemps();
+    return writeOutput(asmPath_);
+}
+
+// Slot coalescing runs after the assembly optimizer so that sharing a BSS
+// address cannot change which peepholes see a slot as unique.  Only the
+// generated instructions and the BSS definitions are touched.
+void CodeGen::coalesceOptimizedTemps() {
+    if (temps_.size() < 2) return;
+    std::vector<TempSlotInfo> infos;
+    infos.reserve(temps_.size());
+    for (const Temp& t : temps_)
+        infos.push_back({t.label, t.owner, t.size});
+    const size_t before = infos.size();
+    coalesceTempSlots(out_, infos);
+    if (infos.size() == before) return;
+
+    temps_.clear();
+    temps_.reserve(infos.size());
+    for (const TempSlotInfo& t : infos)
+        temps_.push_back({t.label, t.size, t.owner});
+
+    auto trimmed = [](const std::string& s) {
+        size_t b = 0, e = s.size();
+        while (b < e && std::isspace((unsigned char)s[b])) ++b;
+        while (e > b && std::isspace((unsigned char)s[e - 1])) --e;
+        return s.substr(b, e - b);
+    };
+
+    size_t bssStart = out_.size(), bssEnd = out_.size();
+    for (size_t i = 0; i < out_.size(); ++i) {
+        std::string t = trimmed(out_[i].text);
+        if (t == "__c8_bss_start:") bssStart = i;
+        if (t == "__c8_bss_end:") {
+            bssEnd = i;
+            break;
+        }
+    }
+    if (bssStart == out_.size() || bssEnd == out_.size()) return;
+
+    // Coalescing renamed the BSS definitions too.  The first definition of a
+    // representative now owns the storage; drop the later blocks whose label
+    // was folded into it.
+    std::unordered_set<std::string> seenTemp;
+    std::vector<AsmLine> filtered;
+    filtered.reserve(out_.size());
+    size_t removedBytes = 0;
+    bool removedAny = false;
+    for (size_t i = 0; i < out_.size();) {
+        if (i > bssStart && i < bssEnd) {
+            std::string t = trimmed(out_[i].text);
+            if (t.size() >= 2 && t.back() == ':') {
+                std::string name = t.substr(0, t.size() - 1);
+                if (name.rfind("__c8_t_", 0) == 0) {
+                    if (seenTemp.count(name)) {
+                        removedAny = true;
+                        ++i;
+                        while (i < bssEnd) {
+                            std::string b = trimmed(out_[i].text);
+                            if (b.size() >= 2 && b.back() == ':') break;
+                            if (b.rfind("ds", 0) == 0) {
+                                size_t p = 2;
+                                while (p < b.size() &&
+                                       !std::isdigit((unsigned char)b[p]))
+                                    ++p;
+                                unsigned long v = 0;
+                                while (p < b.size() &&
+                                       std::isdigit((unsigned char)b[p])) {
+                                    v = v * 10 +
+                                        (unsigned long)(b[p] - '0');
+                                    ++p;
+                                }
+                                removedBytes += (size_t)v;
+                            }
+                            ++i;
+                        }
+                        continue;
+                    }
+                    seenTemp.insert(name);
+                }
+            }
+        }
+        filtered.push_back(out_[i]);
+        ++i;
+    }
+    if (!removedAny || removedBytes == 0) return;
+    out_.swap(filtered);
+
+    // Keep the BSS clear loop matched to the now-smaller temporary area.
+    bool inStart = false;
+    for (size_t i = 0; i < out_.size(); ++i) {
+        std::string t = trimmed(out_[i].text);
+        if (t == "__c8_start:") {
+            inStart = true;
+            continue;
+        }
+        if (!inStart) continue;
+        if (t.rfind("ld bc,", 0) == 0) {
+            size_t p = 6;
+            while (p < t.size() &&
+                   !std::isdigit((unsigned char)t[p]))
+                ++p;
+            size_t q = p;
+            unsigned long v = 0;
+            while (q < t.size() && std::isdigit((unsigned char)t[q])) {
+                v = v * 10 + (unsigned long)(t[q] - '0');
+                ++q;
+            }
+            if (q > p && v > removedBytes) {
+                out_[i].text =
+                    "        ld bc, " +
+                    std::to_string(v - (unsigned long)removedBytes);
+                break;
+            }
+        }
+        if (t.rfind("call ", 0) == 0 || t == "ret") break;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
+
+void CodeGen::emitHeader() {
+    raw("; generated by c8c");
+    blank();
+    raw("        DEVICE ZXSPECTRUM48");
+    raw("        org " + num((int64_t)opts_.origin));
+    blank();
+}
+
+size_t CodeGen::bssSize() const {
+    size_t n = 2; // __c8_exit_sp
+    for (const auto& o : sema_.objects()) {
+        if (o->isBss && keepObject(o.get())) n += o->size;
+    }
+    for (const Temp& t : temps_) {
+        if (keepLabel(t.label)) n += t.size;
+    }
+    n += 4; // runtime temporaries (mul/div)
+    return n;
+}
+
+bool CodeGen::keepObject(const Object* o) const {
+    return !opts_.dropUnused || keptLabels_.count(o->label) != 0;
+}
+
+bool CodeGen::keepLabel(const std::string& label) const {
+    return !opts_.dropUnused || keptLabels_.count(label) != 0;
+}
+
+// -D: find the labels mentioned by the code that survived the function
+// filtering, then follow relocations of initialised data so that objects
+// referenced only from other data (addresses, string pointers) are kept too.
+void CodeGen::computeKeptLabels(const std::vector<AsmLine>& code) {
+    keptLabels_.clear();
+
+    std::vector<std::string> candidates;
+    for (const auto& o : sema_.objects()) candidates.push_back(o->label);
+    for (const StringLit& s : sema_.strings()) candidates.push_back(s.label);
+    for (const Temp& t : temps_) candidates.push_back(t.label);
+
+    auto mentioned = [](const std::string& text, const std::string& label) {
+        size_t pos = 0;
+        while ((pos = text.find(label, pos)) != std::string::npos) {
+            size_t end = pos + label.size();
+            bool leftOk = pos == 0 ||
+                !(std::isalnum((unsigned char)text[pos - 1]) ||
+                  text[pos - 1] == '_');
+            bool rightOk = end >= text.size() ||
+                !(std::isalnum((unsigned char)text[end]) || text[end] == '_');
+            if (leftOk && rightOk) return true;
+            pos = end;
+        }
+        return false;
+    };
+
+    for (const AsmLine& line : code) {
+        for (const std::string& lab : candidates) {
+            if (mentioned(line.text, lab)) keptLabels_.insert(lab);
+        }
+    }
+
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const auto& o : sema_.objects()) {
+            if (o->isBss || !keptLabels_.count(o->label)) continue;
+            for (const DataReloc& r : o->relocs) {
+                if (keptLabels_.insert(r.label).second) changed = true;
+            }
+        }
+    }
+}
+
+void CodeGen::emitEntry() {
+    size_t size = bssSize();
+    label("__c8_start");
+    ins("; clear BSS");
+    if (size == 0) {
+        // Cannot happen: __c8_exit_sp always belongs to BSS.
+    } else if (size == 1) {
+        ins("xor a");
+        ins("ld (__c8_bss_start), a");
+    } else {
+        ins("ld hl, __c8_bss_start");
+        ins("ld de, __c8_bss_start + 1");
+        ins("ld bc, " + num((int64_t)size - 1));
+        ins("ld (hl), 0");
+        ins("ldir");
+    }
+    ins("ld (__c8_exit_sp), sp");
+    ins("ld sp, $FF00");
+    // BASIC reserves the lower two screen lines as its own input area:
+    // DF_SZ ($5C6B, 23659) is normally 2.  C8 programs may print on all 24
+    // rows through RST $10, so disable the lower screen for the duration of
+    // main and restore the original value before returning to BASIC.
+    ins("ld a, ($5C6B)");
+    ins("push af");
+    ins("xor a");
+    ins("ld ($5C6B), a");
+    ins("call " + (sema_.mainSymbol() ? sema_.mainSymbol()->label
+                                      : std::string("__c8_f_main")));
+    ins("pop af");
+    ins("ld ($5C6B), a");
+    ins("ld sp, (__c8_exit_sp)");
+    ins("ret");
+    blank();
+}
+
+// ---------------------------------------------------------------------------
+// Symbol/use counting
+// ---------------------------------------------------------------------------
+//
+// Counts direct uses of symbols in expressions and statements.  emitFunction
+// uses it to recognize a body that only returns its first parameter; the IR
+// counted-copy/fill backends use the expression walker to check that locals
+// are referenced only where the optimized lowering expects.
+
+void CodeGen::collectSymbolInfoExpr(Expr* e,
+                                    std::unordered_map<Symbol*, int>& counts,
+                                    std::unordered_set<Symbol*>& taken) {
+    if (!e) return;
+    if (e->kind == ExprKind::Ident && e->sym) ++counts[e->sym];
+    // "p++"/"p--" both reads and writes p, so it is worth caching it.
+    if ((e->kind == ExprKind::PostInc || e->kind == ExprKind::PostDec) &&
+        e->a && e->a->kind == ExprKind::Ident && e->a->sym) {
+        ++counts[e->a->sym];
+    }
+    if (e->kind == ExprKind::Unary &&
+        (e->op == Tok::PlusPlus || e->op == Tok::MinusMinus) && e->a &&
+        e->a->kind == ExprKind::Ident && e->a->sym) {
+        ++counts[e->a->sym];
+    }
+    if (e->kind == ExprKind::Unary && e->op == Tok::Amp && e->a &&
+        e->a->kind == ExprKind::Ident && e->a->sym) {
+        taken.insert(e->a->sym);
+    }
+    collectSymbolInfoExpr(e->a, counts, taken);
+    collectSymbolInfoExpr(e->b, counts, taken);
+    collectSymbolInfoExpr(e->c, counts, taken);
+    for (Expr* arg : e->args) collectSymbolInfoExpr(arg, counts, taken);
+}
+
+void CodeGen::collectSymbolInfo(Stmt* s,
+                                std::unordered_map<Symbol*, int>& counts,
+                                std::unordered_set<Symbol*>& taken,
+                                std::vector<Symbol*>& locals,
+                                std::unordered_set<Symbol*>& seenLocals) {
+    if (!s) return;
+    switch (s->kind) {
+        case StmtKind::Decl:
+            for (Declarator* d : s->decls) {
+                if (d->symbol && seenLocals.insert(d->symbol).second)
+                    locals.push_back(d->symbol);
+                collectSymbolInfoExpr(d->init, counts, taken);
+            }
+            break;
+        case StmtKind::Expr:
+            collectSymbolInfoExpr(s->expr, counts, taken);
+            break;
+        case StmtKind::Block:
+            for (Stmt* st : s->stmts)
+                collectSymbolInfo(st, counts, taken, locals, seenLocals);
+            break;
+        case StmtKind::If:
+            collectSymbolInfoExpr(s->cond, counts, taken);
+            collectSymbolInfo(s->then, counts, taken, locals, seenLocals);
+            collectSymbolInfo(s->els, counts, taken, locals, seenLocals);
+            break;
+        case StmtKind::While:
+            collectSymbolInfoExpr(s->cond, counts, taken);
+            collectSymbolInfo(s->body, counts, taken, locals, seenLocals);
+            break;
+        case StmtKind::Do:
+            collectSymbolInfo(s->body, counts, taken, locals, seenLocals);
+            collectSymbolInfoExpr(s->cond, counts, taken);
+            break;
+        case StmtKind::For:
+            collectSymbolInfo(s->init, counts, taken, locals, seenLocals);
+            collectSymbolInfoExpr(s->cond, counts, taken);
+            collectSymbolInfoExpr(s->step, counts, taken);
+            collectSymbolInfo(s->body, counts, taken, locals, seenLocals);
+            break;
+        case StmtKind::Return:
+            collectSymbolInfoExpr(s->expr, counts, taken);
+            break;
+        case StmtKind::Switch:
+            collectSymbolInfoExpr(s->expr, counts, taken);
+            collectSymbolInfo(s->body, counts, taken, locals, seenLocals);
+            break;
+        case StmtKind::Case:
+        case StmtKind::Default:
+            collectSymbolInfoExpr(s->expr, counts, taken);
+            break;
+        default:
+            break;
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Functions
+// ---------------------------------------------------------------------------
+
+static bool returnsOnlyParam(Stmt* body, Symbol* p) {
+    if (!body) return false;
+    Stmt* ret = nullptr;
+    if (body->kind == StmtKind::Return) {
+        ret = body;
+    } else if (body->kind == StmtKind::Block && body->stmts.size() == 1 &&
+               body->stmts[0]->kind == StmtKind::Return) {
+        ret = body->stmts[0];
+    }
+    if (!ret || !ret->expr) return false;
+    return ret->expr->kind == ExprKind::Ident && ret->expr->sym == p;
+}
+
+// ---------------------------------------------------------------------------
+// Conservative side-effect analysis used by the IR backends.
+// ---------------------------------------------------------------------------
+
+static bool exprHasSideEffect(Expr* e) {
+    if (!e) return false;
+    switch (e->kind) {
+        case ExprKind::Call:
+        case ExprKind::Assign:
+        case ExprKind::PostInc:
+        case ExprKind::PostDec:
+            return true;
+        case ExprKind::Unary:
+            if (e->op == Tok::PlusPlus || e->op == Tok::MinusMinus)
+                return true;
+            return exprHasSideEffect(e->a);
+        case ExprKind::Binary:
+            return exprHasSideEffect(e->a) || exprHasSideEffect(e->b);
+        case ExprKind::Cast:
+        case ExprKind::Member:
+            return exprHasSideEffect(e->a);
+        case ExprKind::Index:
+            return exprHasSideEffect(e->a) || exprHasSideEffect(e->b);
+        case ExprKind::Cond:
+            return exprHasSideEffect(e->a) || exprHasSideEffect(e->b) ||
+                   exprHasSideEffect(e->c);
+        case ExprKind::SizeofExpr:
+            return false;
+        default:
+            return false;
+    }
+}
+
+static Expr* unwrapCast(Expr* e) {
+    while (e && e->kind == ExprKind::Cast && e->a) e = e->a;
+    return e;
+}
+
+static bool isZeroConstantExpr(Expr* e) {
+    e = unwrapCast(e);
+    return e && e->isConst && !e->isAddrConst && e->constVal == 0;
+}
+
+
+void CodeGen::emitFunction(TopDecl* td, Declarator* d) {
+    Symbol* fn = d->symbol;
+    if (!fn) return;
+
+    currentFunc_ = fn->name;
+    tempCounter_ = 0;
+    returnParamOnly_ = false;
+    usesIX_ = false;
+
+    // The first parameter always arrives in A (1 byte) or HL (2 bytes); any
+    // remaining parameters use their slots.  Detect a body that only returns
+    // the first parameter so the IR backend can use its compact ReturnParamA/HL
+    // path.
+    if (!fn->params.empty()) {
+        Symbol* p = fn->params[0];
+        Type* pt = p->type;
+        if (pt && (pt->size() == 1 || pt->size() == 2)) {
+            std::unordered_map<Symbol*, int> counts;
+            std::unordered_set<Symbol*> taken;
+            std::vector<Symbol*> locals;
+            std::unordered_set<Symbol*> seen;
+            collectSymbolInfo(td->body, counts, taken, locals, seen);
+            bool used = (counts.count(p) && counts[p] > 0) ||
+                        p->addressTaken;
+            bool retOnly = returnsOnlyParam(td->body, p) && fn->sig &&
+                           fn->sig->ret && !fn->sig->ret->isVoid() &&
+                           fn->sig->ret->size() == pt->size();
+            if (used && retOnly) {
+                returnParamOnly_ = true;
+            }
+        }
+    }
+    asmSymbols_.clear();
+    for (const auto& kv : sema_.globals()) asmSymbols_[kv.first] = kv.second;
+    for (Symbol* p : fn->params) asmSymbols_[p->name] = p;
+    for (ParamAst& p : d->params) {
+        if (p.symbol) asmSymbols_[p.name] = p.symbol;
+    }
+    collectAsmSymbols(td->body, asmSymbols_);
+
+    blank();
+    raw("; ---------------------------------------------------------------");
+    raw("; " + fn->name);
+    raw("; ---------------------------------------------------------------");
+    label(fn->label);
+    size_t fnStart = out_.size();
+
+    if (tryEmitCountedCopyFunction(td, fn)) {
+        ins("ret");
+    } else if (tryEmitCountedFillFunction(td, fn)) {
+        ins("ret");
+    } else if (tryEmitByteFunction(td, fn)) {
+        // Return8 instructions already emit their own RET.
+    } else if (tryEmitWordFunction(td, fn)) {
+        // Return16 instructions already emit their own RET.
+    } else {
+        diag_.error(fn->loc,
+                    "internal error: function '" + fn->name +
+                        "' was not lowered by the IR backend");
+    }
+
+    size_t fnEnd = out_.size();
+    if (opts_.optimize && !fn->hasAsm) {
+        // Optimize the body before choosing the callee-save wrapper.  This
+        // lets dead register writes and save/reload pairs disappear before
+        // deciding whether DE/BC must be saved.  Tail calls and jp->jr
+        // shortening are deferred until after the wrapper has been inserted.
+        std::vector<AsmLine> body(out_.begin() + fnStart,
+                                  out_.begin() + fnEnd);
+        OptimizeStats tmpStats;
+        body = optimizeAssembly(std::move(body), tmpStats, {}, {}, true);
+        out_.erase(out_.begin() + fnStart, out_.begin() + fnEnd);
+        out_.insert(out_.begin() + fnStart, body.begin(), body.end());
+        fnEnd = fnStart + body.size();
+        foldStackTemporaries(out_, fnStart, fnEnd, fn->name != "main");
+    }
+    auto trimmed = [](const std::string& s) {
+        size_t b = 0, e = s.size();
+        while (b < e && std::isspace((unsigned char)s[b])) ++b;
+        while (e > b && std::isspace((unsigned char)s[e - 1])) --e;
+        return s.substr(b, e - b);
+    };
+    auto lower = [](std::string s) {
+        for (char& c : s) c = (char)std::tolower((unsigned char)c);
+        return s;
+    };
+    auto writeMask = [&](std::string t) {
+        t = lower(trimmed(t));
+        auto starts = [&](const char* p) { return t.rfind(p, 0) == 0; };
+        int m = 0;
+        if (starts("ld b,") || starts("ld c,") || starts("ld bc,") ||
+            starts("inc b") || starts("inc c") || starts("inc bc") ||
+            starts("dec b") || starts("dec c") || starts("dec bc") ||
+            starts("pop bc") || starts("djnz") || starts("in b") ||
+            starts("in c") || starts("cpir") || starts("cpdr") ||
+            starts("inir") || starts("otir") || starts("ini") ||
+            starts("ind"))
+            m |= 1;
+        if (starts("ld d,") || starts("ld e,") || starts("ld de,") ||
+            starts("inc d") || starts("inc e") || starts("inc de") ||
+            starts("dec d") || starts("dec e") || starts("dec de") ||
+            starts("pop de") || starts("in d") || starts("in e") ||
+            starts("ex de"))
+            m |= 2;
+        const char* shifts[] = {"sla ", "srl ", "sra ", "sll ",
+                                "rl ",  "rr ",  "rlc ", "rrc "};
+        for (const char* sh : shifts) {
+            if (!starts(sh)) continue;
+            char r = t[std::string(sh).size()];
+            if (r == 'b' || r == 'c') m |= 1;
+            if (r == 'd' || r == 'e') m |= 2;
+        }
+        if (starts("exx") || starts("rst") || starts("ldi") ||
+            starts("ldd"))
+            m |= 3;
+        if (starts("call ")) {
+            std::string op = lower(trimmed(t.substr(5)));
+            // User functions preserve BC/DE by this convention; runtime
+            // helpers and unknown targets may clobber them.  main is the
+            // entry point and is not wrapped.
+            if (op.rfind("__c8_f_", 0) != 0 || op == "__c8_f_main")
+                m |= 3;
+        }
+        return m;
+    };
+    auto isRetLine = [&](const AsmLine& l) {
+        std::string t = lower(trimmed(l.text));
+        if (t.empty() || t[0] == ';') return false;
+        return t == "ret" || t.rfind("ret ", 0) == 0;
+    };
+
+    int saveMask = 0;
+    bool saveA = false;
+    bool saveHL = false;
+    if (fn->name != "main") {
+        Type* ret = fn->sig ? fn->sig->ret : nullptr;
+        bool retA = ret && ret->size() == 1;
+        bool retHL = ret && ret->size() == 2;
+
+        auto startsWith = [](const std::string& s, const char* p) {
+            return s.rfind(p, 0) == 0;
+        };
+        std::unordered_map<std::string, int> retSizes;
+        for (const auto& kv : sema_.globals()) {
+            Symbol* s = kv.second;
+            if (s && s->kind == SymKind::Func && s->sig && s->sig->ret &&
+                !s->label.empty())
+                retSizes[s->label] = (int)s->sig->ret->size();
+        }
+        auto callRetSize = [&](const std::string& t, int& size) {
+            if (!startsWith(t, "call ")) return false;
+            std::string op = lower(trimmed(t.substr(5)));
+            auto it = retSizes.find(op);
+            if (it == retSizes.end()) return false;
+            size = it->second;
+            return true;
+        };
+        auto writesA = [&](std::string t) {
+            t = lower(trimmed(t));
+            int rs = -1;
+            if (startsWith(t, "call ")) {
+                if (callRetSize(t, rs)) return rs == 1;
+                return true;
+            }
+            if (startsWith(t, "rst ")) return true;
+            if (startsWith(t, "ld a,") || startsWith(t, "in a") ||
+                startsWith(t, "pop af") || startsWith(t, "xor a") ||
+                startsWith(t, "add a,") || startsWith(t, "adc a,") ||
+                startsWith(t, "sub ") || startsWith(t, "sbc a,") ||
+                startsWith(t, "and ") || startsWith(t, "or ") ||
+                startsWith(t, "cp ") || startsWith(t, "inc a") ||
+                startsWith(t, "dec a") || startsWith(t, "neg") ||
+                startsWith(t, "cpl") || startsWith(t, "ex af") ||
+                startsWith(t, "rl a") || startsWith(t, "rr a") ||
+                startsWith(t, "rlc a") || startsWith(t, "rrc a") ||
+                startsWith(t, "sla a") || startsWith(t, "sra a") ||
+                startsWith(t, "srl a"))
+                return true;
+            return false;
+        };
+        auto writesHL = [&](std::string t) {
+            t = lower(trimmed(t));
+            int rs = -1;
+            if (startsWith(t, "call ")) {
+                if (callRetSize(t, rs)) return rs == 2;
+                return true;
+            }
+            if (startsWith(t, "rst ")) return true;
+            if (startsWith(t, "ld hl,") || startsWith(t, "ld h,") ||
+                startsWith(t, "ld l,") || startsWith(t, "pop hl") ||
+                startsWith(t, "inc hl") || startsWith(t, "dec hl") ||
+                startsWith(t, "inc h") || startsWith(t, "inc l") ||
+                startsWith(t, "dec h") || startsWith(t, "dec l") ||
+                startsWith(t, "add hl,") || startsWith(t, "adc hl,") ||
+                startsWith(t, "sbc hl,") || startsWith(t, "ex de,hl") ||
+                startsWith(t, "ex (sp),hl") || startsWith(t, "exx") ||
+                startsWith(t, "ldi") || startsWith(t, "ldd"))
+                return true;
+            const char* shifts[] = {"sla ", "srl ", "sra ", "sll ",
+                                    "rl ",  "rr ",  "rlc ", "rrc "};
+            for (const char* sh : shifts) {
+                if (!startsWith(t, sh)) continue;
+                char r = t[std::string(sh).size()];
+                if (r == 'h' || r == 'l') return true;
+            }
+            if (startsWith(t, "set ") || startsWith(t, "res ")) {
+                size_t comma = t.find(',');
+                if (comma != std::string::npos) {
+                    std::string reg = trimmed(t.substr(comma + 1));
+                    if (reg == "h" || reg == "l") return true;
+                }
+            }
+            return false;
+        };
+        bool bodyA = fn->hasAsm;
+        bool bodyHL = fn->hasAsm;
+        if (!fn->hasAsm) {
+            for (size_t i = fnStart; i < fnEnd; ++i) {
+                if (!out_[i].instruction) continue;
+                if (writesA(out_[i].text)) bodyA = true;
+                if (writesHL(out_[i].text)) bodyHL = true;
+            }
+        }
+        saveA = !retA && bodyA;
+        saveHL = !retHL && bodyHL;
+    }
+    if (fn->name != "main") {
+        if (fn->hasAsm) {
+            // Inline asm is opaque: it may use BC/DE or RST/call ROM.
+            saveMask = 3;
+        } else {
+            for (size_t i = fnStart; i < fnEnd; ++i) {
+                if (!out_[i].instruction) continue;
+                saveMask |= writeMask(out_[i].text);
+            }
+        }
+    }
+    bool saveBC = (saveMask & 1) != 0;
+    bool saveDE = (saveMask & 2) != 0;
+    bool saveIX = usesIX_;
+    std::vector<std::string> pushes, pops;
+    if (saveA) { pushes.push_back("        push af"); pops.push_back("        pop af"); }
+    if (saveHL) { pushes.push_back("        push hl"); pops.push_back("        pop hl"); }
+    if (saveDE) { pushes.push_back("        push de"); pops.push_back("        pop de"); }
+    if (saveBC) { pushes.push_back("        push bc"); pops.push_back("        pop bc"); }
+    if (saveIX) { pushes.push_back("        push ix"); pops.push_back("        pop ix"); }
+    std::reverse(pops.begin(), pops.end());
+    if (!pushes.empty()) {
+        for (size_t k = 0; k < pushes.size(); ++k)
+            out_.insert(out_.begin() + fnStart + k, {pushes[k], true});
+        int saves = (int)pushes.size();
+        fnEnd += saves;
+        size_t scanFrom = fnStart + saves;
+        for (size_t i = scanFrom; i < fnEnd;) {
+            if (!isRetLine(out_[i])) { ++i; continue; }
+            size_t at = i;
+            for (const std::string& p : pops) {
+                out_.insert(out_.begin() + at, {p, true});
+                ++at;
+            }
+            i += saves + 1;
+            fnEnd += saves;
+        }
+    }
+
+
+
+}
+
+void CodeGen::collectAsmSymbols(Stmt* s,
+                                std::unordered_map<std::string, Symbol*>& out) {
+    if (!s) return;
+    switch (s->kind) {
+        case StmtKind::Decl:
+            for (Declarator* d : s->decls) {
+                if (d->symbol && !d->name.empty()) out[d->name] = d->symbol;
+            }
+            break;
+        case StmtKind::Block:
+            for (Stmt* st : s->stmts) collectAsmSymbols(st, out);
+            break;
+        case StmtKind::If:
+            collectAsmSymbols(s->then, out);
+            collectAsmSymbols(s->els, out);
+            break;
+        case StmtKind::While:
+        case StmtKind::Do:
+        case StmtKind::Switch:
+            collectAsmSymbols(s->body, out);
+            break;
+        case StmtKind::For:
+            collectAsmSymbols(s->init, out);
+            collectAsmSymbols(s->body, out);
+            break;
+        default:
+            break;
+    }
+}
+
+// Recognise the common fixed-length byte-copy loop:
+//
+//   for (i = 0; i < N; i++) {
+//       *dst = *src;
+//       dst++;
+//       src++;
+//   }
+//
+// The matcher is independent of register placement; the IR callers decide
+// how the pointers and counter are materialized.
+bool CodeGen::matchCountedLoopHeader(Stmt* loop, Symbol*& counter,
+                                     int64_t& count,
+                                     std::vector<Stmt*>& bodyStmts) const {
+    if (!loop || loop->kind != StmtKind::For) return false;
+    auto unwrap = [](Expr* e) {
+        while (e && e->kind == ExprKind::Cast && e->a) e = e->a;
+        return e;
+    };
+    auto identSym = [&](Expr* e) -> Symbol* {
+        e = unwrap(e);
+        return (e && e->kind == ExprKind::Ident) ? e->sym : nullptr;
+    };
+
+    Stmt* init = loop->init;
+    if (!init || init->kind != StmtKind::Expr || !init->expr) return false;
+    Expr* ie = init->expr;
+    if (ie->kind != ExprKind::Assign || ie->op != Tok::Assign) return false;
+    counter = identSym(ie->a);
+    Expr* start = unwrap(ie->b);
+    if (!counter || !start || !start->isConst || start->isAddrConst ||
+        start->constVal != 0) {
+        return false;
+    }
+    if (!counter->type || counter->type->size() != 1 ||
+        counter->type->isSigned || counter->isVolatile ||
+        counter->addressTaken || counter->kind != SymKind::Local ||
+        counter->label.empty()) {
+        return false;
+    }
+
+    Expr* cond = loop->cond;
+    if (!cond || cond->kind != ExprKind::Binary || cond->op != Tok::Lt ||
+        identSym(cond->a) != counter) {
+        return false;
+    }
+    Expr* limit = unwrap(cond->b);
+    if (!limit || !limit->isConst || limit->isAddrConst ||
+        limit->constVal <= 0 || limit->constVal > 255) {
+        return false;
+    }
+
+    Expr* step = loop->step;
+    if (!step) return false;
+    Symbol* stepSym = nullptr;
+    if (step->kind == ExprKind::PostInc) stepSym = identSym(step->a);
+    else if (step->kind == ExprKind::Unary && step->op == Tok::PlusPlus)
+        stepSym = identSym(step->a);
+    if (stepSym != counter) return false;
+
+    Stmt* body = loop->body;
+    if (!body) return false;
+    if (body->kind == StmtKind::Block) bodyStmts = body->stmts;
+    else bodyStmts.push_back(body);
+    count = limit->constVal;
+    return true;
+}
+
+bool CodeGen::matchCountedCopyLoop(Stmt* loop, CountedCopyLoop& out) const {
+    if (!loop) return false;
+    auto unwrap = [](Expr* e) {
+        while (e && e->kind == ExprKind::Cast && e->a) e = e->a;
+        return e;
+    };
+    auto identSym = [&](Expr* e) -> Symbol* {
+        e = unwrap(e);
+        return (e && e->kind == ExprKind::Ident) ? e->sym : nullptr;
+    };
+    auto incSym = [&](Stmt* st) -> Symbol* {
+        if (!st || st->kind != StmtKind::Expr || !st->expr) return nullptr;
+        Expr* e = st->expr;
+        Expr* lv = nullptr;
+        if (e->kind == ExprKind::PostInc) lv = e->a;
+        else if (e->kind == ExprKind::Unary && e->op == Tok::PlusPlus)
+            lv = e->a;
+        else return nullptr;
+        return identSym(lv);
+    };
+
+    Symbol* counter = nullptr;
+    int64_t countValue = 0;
+    std::vector<Stmt*> stmts;
+    if (!matchCountedLoopHeader(loop, counter, countValue, stmts))
+        return false;
+    if (stmts.size() != 3) return false;
+
+    if (!stmts[0] || stmts[0]->kind != StmtKind::Expr || !stmts[0]->expr)
+        return false;
+    Expr* copy = stmts[0]->expr;
+    if (copy->kind != ExprKind::Assign || copy->op != Tok::Assign) return false;
+    Expr* lhs = unwrap(copy->a);
+    Expr* rhs = unwrap(copy->b);
+    if (!lhs || !rhs || lhs->kind != ExprKind::Unary ||
+        lhs->op != Tok::Star || rhs->kind != ExprKind::Unary ||
+        rhs->op != Tok::Star) {
+        return false;
+    }
+    Symbol* dstSym = identSym(lhs->a);
+    Symbol* srcSym = identSym(rhs->a);
+    if (!dstSym || !srcSym || dstSym == srcSym) return false;
+    if (!dstSym->type || !dstSym->type->isPtr() || !dstSym->type->base ||
+        dstSym->type->base->size() != 1 ||
+        !srcSym->type || !srcSym->type->isPtr() || !srcSym->type->base ||
+        srcSym->type->base->size() != 1) {
+        return false;
+    }
+    Type* lt = naturalType(lhs);
+    Type* rt = naturalType(rhs);
+    if (!lt || !rt || lt->size() != 1 || rt->size() != 1) return false;
+
+    Symbol* inc1 = incSym(stmts[1]);
+    Symbol* inc2 = incSym(stmts[2]);
+    if (!((inc1 == dstSym && inc2 == srcSym) ||
+          (inc1 == srcSym && inc2 == dstSym))) {
+        return false;
+    }
+
+    if ((dstSym->kind != SymKind::Local &&
+         dstSym->kind != SymKind::Param) ||
+        (srcSym->kind != SymKind::Local &&
+         srcSym->kind != SymKind::Param)) {
+        return false;
+    }
+    if (dstSym->isVolatile || srcSym->isVolatile ||
+        dstSym->addressTaken || srcSym->addressTaken) {
+        return false;
+    }
+    if (dstSym->label.empty() || srcSym->label.empty()) return false;
+
+    out.dst = dstSym;
+    out.src = srcSym;
+    out.counter = counter;
+    out.count = countValue;
+    return true;
+}
+
+// Emit the first IR backend subset.  The allocator has already assigned
+// physical registers; this method only validates that the selected
+// instruction templates are representable and expands them.
+bool CodeGen::emitIRFunction(const ir::Function& function,
+                             const std::vector<ir::Reg>& assignment) {
+    if (assignment.size() != function.vregs.size()) return false;
+    for (ir::Reg r : assignment) {
+        if (r == ir::Reg::None || r == ir::Reg::IY) return false;
+    }
+    auto pairName = [&](ir::Reg r, std::string& name) {
+        if (r == ir::Reg::BC) name = "bc";
+        else if (r == ir::Reg::DE) name = "de";
+        else if (r == ir::Reg::HL) name = "hl";
+        else if (r == ir::Reg::IX) name = "ix";
+        else return false;
+        return true;
+    };
+    auto pairBytes = [&](ir::Reg r, std::string& hi, std::string& lo) {
+        if (r == ir::Reg::BC) {
+            hi = "b";
+            lo = "c";
+        } else if (r == ir::Reg::DE) {
+            hi = "d";
+            lo = "e";
+        } else if (r == ir::Reg::HL) {
+            hi = "h";
+            lo = "l";
+        } else {
+            return false;
+        }
+        return true;
+    };
+    auto byteReg = [&](ir::Reg r) {
+        return r == ir::Reg::A || r == ir::Reg::B || r == ir::Reg::C ||
+               r == ir::Reg::D || r == ir::Reg::E || r == ir::Reg::H ||
+               r == ir::Reg::L;
+    };
+    auto byteNoA = [&](ir::Reg r) {
+        return byteReg(r) && r != ir::Reg::A;
+    };
+    auto pairNoHL = [&](ir::Reg r) {
+        return r == ir::Reg::BC || r == ir::Reg::DE ||
+               r == ir::Reg::IX;
+    };
+
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            if (in.op != ir::Op::Jump && in.op != ir::Op::Call &&
+                in.op != ir::Op::ReturnVoid && in.op != ir::Op::CopyBlock &&
+                in.op != ir::Op::ReturnParamA &&
+                in.op != ir::Op::ReturnParamHL &&
+                in.op != ir::Op::AsmBlock &&
+                in.op != ir::Op::Store8OperandImm &&
+                in.op != ir::Op::Store16OperandImm &&
+                in.op != ir::Op::SetArgAImm &&
+                in.op != ir::Op::SetArgHLImm &&
+                in.op != ir::Op::Return8Imm &&
+                in.op != ir::Op::Return16Imm &&
+                in.defs.empty() && in.uses.empty())
+                return false;
+            switch (in.op) {
+                case ir::Op::Init16FromHL: {
+                    if (in.defs.size() != 1) return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.defs[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Init16Operand: {
+                    if (in.defs.size() != 1 || in.operand.empty()) return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.defs[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Init16Const: {
+                    if (in.defs.size() != 1) return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.defs[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Init8FromParamA: {
+                    if (in.defs.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Init8Operand: {
+                    if (in.defs.size() != 1 || in.operand.empty() ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Init8Const: {
+                    if (in.defs.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Load8: {
+                    if (in.uses.size() != 1 || in.defs.size() != 1 ||
+                        assignment[(size_t)in.defs[0]] != ir::Reg::A) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Store8: {
+                    if (in.uses.size() != 2 ||
+                        assignment[(size_t)in.uses[1]] != ir::Reg::A) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Load8Ptr: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Store8Ptr: {
+                    if (in.uses.size() != 2 ||
+                        !byteReg(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Load16Ptr: {
+                    std::string name;
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        !pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name)) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Store16Ptr: {
+                    std::string name;
+                    if (in.uses.size() != 2 ||
+                        !pairName(assignment[(size_t)in.uses[0]], name) ||
+                        !pairNoHL(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::CopyBlock: {
+                    if (!in.defs.empty() || !in.uses.empty() ||
+                        in.operand.empty() || in.operand2.empty() ||
+                        in.imm <= 0) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::CopyBlockAddr: {
+                    if (!in.defs.empty() || in.uses.size() != 2 ||
+                        in.imm <= 0) {
+                        return false;
+                    }
+                    for (int v : in.uses) {
+                        if (v < 0 ||
+                            v >= (int)function.vregs.size() ||
+                            function.vregs[(size_t)v].width != 2) {
+                            return false;
+                        }
+                        if (!pairNoHL(assignment[(size_t)v]))
+                            return false;
+                    }
+                    break;
+                }
+                case ir::Op::AsmBlock: {
+                    if (!in.defs.empty() || !in.uses.empty()) return false;
+                    break;
+                }
+                case ir::Op::Store8Operand: {
+                    if (in.uses.size() != 1 || in.operand.empty() ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Store16Operand: {
+                    if (in.uses.size() != 1 || in.operand.empty()) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Call: {
+                    if (!in.defs.empty() || !in.uses.empty() ||
+                        in.operand.empty()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Store8OperandImm:
+                case ir::Op::Store16OperandImm: {
+                    if (!in.uses.empty() || !in.defs.empty() ||
+                        in.operand.empty()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::CallIndirectBC: {
+                    if (!in.defs.empty() || in.uses.size() != 1)
+                        return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::SetArgA: {
+                    if (in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::SetArgHL: {
+                    if (in.uses.size() != 1) return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Capture8Return: {
+                    if (in.defs.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::SetArgAImm:
+                case ir::Op::SetArgHLImm: {
+                    if (!in.uses.empty() || !in.defs.empty())
+                        return false;
+                    break;
+                }
+                case ir::Op::Capture16Return: {
+                    if (in.defs.size() != 1) return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.defs[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Inc16: {
+                    if (in.uses.size() != 1 || in.defs.size() != 1) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name) ||
+                        !pairName(assignment[(size_t)in.defs[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Dec16: {
+                    if (in.uses.size() != 1 || in.defs.size() != 1) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name) ||
+                        !pairName(assignment[(size_t)in.defs[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Inc8:
+                case ir::Op::Dec8: {
+                    if (in.uses.size() != 1 || in.defs.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.uses[0]]) ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Djnz: {
+                    if (in.uses.size() != 1 ||
+                        assignment[(size_t)in.uses[0]] != ir::Reg::B ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Move8: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Add8:
+                case ir::Op::Sub8:
+                case ir::Op::And8:
+                case ir::Op::Or8:
+                case ir::Op::Xor8: {
+                    if (in.defs.size() != 1 || in.uses.size() != 2 ||
+                        !byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !byteReg(assignment[(size_t)in.uses[0]]) ||
+                        !byteNoA(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Add8Imm:
+                case ir::Op::Sub8Imm:
+                case ir::Op::And8Imm:
+                case ir::Op::Or8Imm:
+                case ir::Op::Xor8Imm: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Shl8:
+                case ir::Op::Shr8:
+                case ir::Op::Sar8: {
+                    if (in.defs.size() != 1 ||
+                        (in.uses.size() != 1 && in.uses.size() != 2) ||
+                        !byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    if (in.uses.size() == 2 &&
+                        !byteNoA(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Mul8:
+                case ir::Op::DivU8:
+                case ir::Op::DivS8:
+                case ir::Op::ModU8:
+                case ir::Op::ModS8: {
+                    if (in.defs.size() != 1 || in.uses.size() != 2 ||
+                        !byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !byteReg(assignment[(size_t)in.uses[0]]) ||
+                        !byteNoA(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Neg8:
+                case ir::Op::Not8: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Return8: {
+                    if (in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Return8Imm: {
+                    if (!in.uses.empty() || !in.defs.empty())
+                        return false;
+                    break;
+                }
+                case ir::Op::ReturnVoid: {
+                    if (!in.uses.empty() || !in.defs.empty())
+                        return false;
+                    break;
+                }
+                case ir::Op::ReturnParamA:
+                case ir::Op::ReturnParamHL: {
+                    if (!in.uses.empty() || !in.defs.empty())
+                        return false;
+                    break;
+                }
+                case ir::Op::ZeroExtend8:
+                case ir::Op::SignExtend8: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !byteReg(assignment[(size_t)in.uses[0]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Truncate16To8: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!byteReg(assignment[(size_t)in.defs[0]]) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name)) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Move16: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1)
+                        return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name)) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Add16:
+                case ir::Op::Sub16:
+                case ir::Op::And16:
+                case ir::Op::Or16:
+                case ir::Op::Xor16: {
+                    std::string name;
+                    if (in.defs.size() != 1 || in.uses.size() != 2 ||
+                        !pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name) ||
+                        !pairNoHL(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Shl16:
+                case ir::Op::Shr16:
+                case ir::Op::Sar16: {
+                    std::string name;
+                    if (in.defs.size() != 1 ||
+                        (in.uses.size() != 1 && in.uses.size() != 2) ||
+                        !pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name)) {
+                        return false;
+                    }
+                    if (in.uses.size() == 2 &&
+                        !byteReg(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Mul16:
+                case ir::Op::DivU16:
+                case ir::Op::DivS16:
+                case ir::Op::ModU16:
+                case ir::Op::ModS16: {
+                    std::string name;
+                    if (in.defs.size() != 1 || in.uses.size() != 2 ||
+                        !pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name) ||
+                        !pairNoHL(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Neg16:
+                case ir::Op::Not16: {
+                    std::string name;
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        !pairName(assignment[(size_t)in.defs[0]], name) ||
+                        !pairName(assignment[(size_t)in.uses[0]], name)) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Return16: {
+                    if (in.uses.size() != 1) return false;
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Jump: {
+                    if (in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::Return16Imm: {
+                    if (!in.uses.empty() || !in.defs.empty())
+                        return false;
+                    break;
+                }
+                case ir::Op::CmpBranch8: {
+                    if (in.uses.size() != 2 ||
+                        !byteReg(assignment[(size_t)in.uses[0]]) ||
+                        !byteNoA(assignment[(size_t)in.uses[1]]) ||
+                        in.cond == ir::Cond::Truth ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size() ||
+                        in.altBlock < 0 ||
+                        in.altBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::CmpBranch8Imm: {
+                    if (in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.uses[0]]) ||
+                        in.cond == ir::Cond::Truth ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size() ||
+                        in.altBlock < 0 ||
+                        in.altBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::TruthBranch8: {
+                    if (in.uses.size() != 1 ||
+                        !byteReg(assignment[(size_t)in.uses[0]]) ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size() ||
+                        in.altBlock < 0 ||
+                        in.altBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::CmpBranch16: {
+                    std::string name;
+                    if (in.uses.size() != 2 ||
+                        !pairName(assignment[(size_t)in.uses[0]], name) ||
+                        !pairNoHL(assignment[(size_t)in.uses[1]]) ||
+                        in.cond == ir::Cond::Truth ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size() ||
+                        in.altBlock < 0 ||
+                        in.altBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::SignBranch16: {
+                    std::string hi, lo;
+                    if (in.uses.size() != 1 ||
+                        !pairBytes(assignment[(size_t)in.uses[0]], hi, lo) ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size() ||
+                        in.altBlock < 0 ||
+                        in.altBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+                case ir::Op::TruthBranch16: {
+                    std::string hi, lo;
+                    if (in.uses.size() != 1 ||
+                        !pairBytes(assignment[(size_t)in.uses[0]], hi, lo) ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size() ||
+                        in.altBlock < 0 ||
+                        in.altBlock >= (int)function.blocks.size()) {
+                        return false;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    for (ir::Reg r : assignment)
+        if (r == ir::Reg::IX) usesIX_ = true;
+
+    std::vector<std::string> labels;
+    labels.reserve(function.blocks.size());
+    for (size_t b = 0; b < function.blocks.size(); ++b)
+        labels.push_back(newLabel("ir"));
+
+    // Put a true successor that was created after its false successor (the
+    // continuation of a short-circuit condition) immediately after the
+    // testing block.  This lets the assembler peephole invert the branch and
+    // drop the extra jump without reordering unrelated if/else blocks.
+    std::vector<size_t> order(function.blocks.size());
+    for (size_t b = 0; b < order.size(); ++b) order[b] = b;
+    if (opts_.optimize) {
+        for (size_t pos = 0; pos < order.size(); ++pos) {
+            size_t b = order[pos];
+            const auto& succ = function.blocks[b].succ;
+            if (succ.size() < 2) continue;
+            int t = succ[0], f = succ[1];
+            if (t < 0 || f < 0 || t >= (int)order.size() ||
+                f >= (int)order.size())
+                continue;
+            if (t <= f) continue;
+            auto it = std::find(order.begin(), order.end(), (size_t)t);
+            if (it == order.end()) continue;
+            size_t tpos = (size_t)(it - order.begin());
+            if (tpos <= pos + 1) continue;
+            order.erase(it);
+            order.insert(order.begin() + (pos + 1), (size_t)t);
+        }
+    }
+
+    auto memOperand = [&](ir::Reg r) -> std::string {
+        if (r == ir::Reg::BC) return "(bc)";
+        if (r == ir::Reg::DE) return "(de)";
+        if (r == ir::Reg::HL) return "(hl)";
+        if (r == ir::Reg::IX) return "(ix+0)";
+        return "";
+    };
+    auto loadPairToHL = [&](ir::Reg src) {
+        if (src == ir::Reg::HL) return;
+        if (src == ir::Reg::BC) {
+            ins("ld h, b");
+            ins("ld l, c");
+        } else if (src == ir::Reg::DE) {
+            ins("ld h, d");
+            ins("ld l, e");
+        } else if (src == ir::Reg::IX) {
+            ins("push ix");
+            ins("pop hl");
+        }
+    };
+    auto storeHLToPair = [&](ir::Reg dst) {
+        if (dst == ir::Reg::HL) return;
+        if (dst == ir::Reg::BC) {
+            ins("ld b, h");
+            ins("ld c, l");
+        } else if (dst == ir::Reg::DE) {
+            ins("ld d, h");
+            ins("ld e, l");
+        } else if (dst == ir::Reg::IX) {
+            ins("push hl");
+            ins("pop ix");
+        }
+    };
+    auto movePair = [&](ir::Reg dst, ir::Reg src) {
+        if (dst == src) return;
+        if (dst == ir::Reg::HL) {
+            loadPairToHL(src);
+            return;
+        }
+        if (src == ir::Reg::HL) {
+            storeHLToPair(dst);
+            return;
+        }
+        if (dst == ir::Reg::BC && src == ir::Reg::DE) {
+            ins("ld b, d");
+            ins("ld c, e");
+            return;
+        }
+        if (dst == ir::Reg::DE && src == ir::Reg::BC) {
+            ins("ld d, b");
+            ins("ld e, c");
+            return;
+        }
+        std::string dn, sn;
+        if (pairName(dst, dn) && pairName(src, sn)) {
+            ins("push " + sn);
+            ins("pop " + dn);
+        }
+    };
+    auto lowByteToReg = [&](ir::Reg dst, ir::Reg pair) {
+        std::string dstName = ir::regName(dst);
+        if (pair == ir::Reg::BC) {
+            if (dst != ir::Reg::C) ins("ld " + dstName + ", c");
+        } else if (pair == ir::Reg::DE) {
+            if (dst != ir::Reg::E) ins("ld " + dstName + ", e");
+        } else if (pair == ir::Reg::HL) {
+            if (dst != ir::Reg::L) ins("ld " + dstName + ", l");
+        } else if (pair == ir::Reg::IX) {
+            // Read the low byte of IX directly.  Some byte vregs may live in
+            // H/L, so do not bounce the value through HL.  For an H/L
+            // destination, push/pop BC keeps A free for a live vreg.
+            if (dst == ir::Reg::H || dst == ir::Reg::L) {
+                ins("push bc");
+                ins("push ix");
+                ins("pop bc");
+                ins("ld " + dstName + ", c");
+                ins("pop bc");
+            } else {
+                ins("ld " + dstName + ", ixl");
+            }
+        }
+    };
+    auto emitConditionBranch = [&](ir::Cond cond, bool signedCmp,
+                                   const std::string& yes,
+                                   const std::string& no) -> bool {
+        if (cond == ir::Cond::Eq) {
+            ins("jp z, " + yes);
+            ins("jp " + no);
+            return true;
+        }
+        if (cond == ir::Cond::Ne) {
+            ins("jp nz, " + yes);
+            ins("jp " + no);
+            return true;
+        }
+        if (!signedCmp) {
+            switch (cond) {
+                case ir::Cond::Lt:
+                    ins("jp c, " + yes);
+                    ins("jp " + no);
+                    return true;
+                case ir::Cond::Ge:
+                    ins("jp nc, " + yes);
+                    ins("jp " + no);
+                    return true;
+                case ir::Cond::Le:
+                    ins("jp c, " + yes);
+                    ins("jp z, " + yes);
+                    ins("jp " + no);
+                    return true;
+                case ir::Cond::Gt:
+                    ins("jp c, " + no);
+                    ins("jp z, " + no);
+                    ins("jp " + yes);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        // Signed compare: S != V for less-than.  The conditional jumps
+        // preserve the flags produced by the comparison.
+        std::string signSet = newLabel("sgn");
+        switch (cond) {
+            case ir::Cond::Lt:
+                ins("jp m, " + signSet);
+                ins("jp pe, " + yes);
+                ins("jp " + no);
+                label(signSet);
+                ins("jp po, " + yes);
+                ins("jp " + no);
+                return true;
+            case ir::Cond::Le:
+                ins("jp z, " + yes);
+                ins("jp m, " + signSet);
+                ins("jp pe, " + yes);
+                ins("jp " + no);
+                label(signSet);
+                ins("jp po, " + yes);
+                ins("jp " + no);
+                return true;
+            case ir::Cond::Gt:
+                ins("jp z, " + no);
+                ins("jp m, " + signSet);
+                ins("jp po, " + yes);
+                ins("jp " + no);
+                label(signSet);
+                ins("jp pe, " + yes);
+                ins("jp " + no);
+                return true;
+            case ir::Cond::Ge:
+                ins("jp m, " + signSet);
+                ins("jp po, " + yes);
+                ins("jp " + no);
+                label(signSet);
+                ins("jp pe, " + yes);
+                ins("jp " + no);
+                return true;
+            default:
+                return false;
+        }
+    };
+
+    // A byte load into A followed by a zero extension into a pair can load
+    // directly into the low byte of that pair when the pointer is HL/IX.
+    // This removes the intermediate A value and the move into the pair.
+    struct FusedZeroExtend {
+        bool active = false;
+        bool lowFirst = false;
+        std::string highName;
+        std::string lowName;
+        std::string mem;
+    };
+    std::vector<std::vector<char>> skipLoad(function.blocks.size());
+    std::vector<std::vector<FusedZeroExtend>> fusedZE(function.blocks.size());
+    {
+        const size_t nv = function.vregs.size();
+        std::vector<int> useCount(nv, 0);
+        std::vector<int> defCount(nv, 0);
+        for (const ir::Block& b : function.blocks) {
+            for (const ir::Inst& in : b.insts) {
+                for (int u : in.uses)
+                    if (u >= 0 && (size_t)u < nv) ++useCount[(size_t)u];
+                for (int d : in.defs)
+                    if (d >= 0 && (size_t)d < nv) ++defCount[(size_t)d];
+            }
+        }
+        for (size_t b = 0; b < function.blocks.size(); ++b) {
+            const auto& insts = function.blocks[b].insts;
+            skipLoad[b].assign(insts.size(), 0);
+            fusedZE[b].resize(insts.size());
+            for (size_t i = 1; i < insts.size(); ++i) {
+                const ir::Inst& prev = insts[i - 1];
+                const ir::Inst& ze = insts[i];
+                if (ze.op != ir::Op::ZeroExtend8) continue;
+                if (prev.op != ir::Op::Load8 &&
+                    prev.op != ir::Op::Load8Ptr)
+                    continue;
+                if (prev.defs.size() != 1 || prev.uses.size() != 1 ||
+                    ze.defs.size() != 1 || ze.uses.size() != 1)
+                    continue;
+                int v = prev.defs[0];
+                if (v < 0 || (size_t)v >= nv || v != ze.uses[0] ||
+                    defCount[(size_t)v] != 1 ||
+                    useCount[(size_t)v] != 1)
+                    continue;
+                ir::Reg ptr = assignment[(size_t)prev.uses[0]];
+                ir::Reg dst = assignment[(size_t)ze.defs[0]];
+                if (ptr != ir::Reg::HL && ptr != ir::Reg::IX) continue;
+                std::string dhi, dlo;
+                if (!pairBytes(dst, dhi, dlo)) continue;
+                std::string mem = memOperand(ptr);
+                if (mem.empty()) continue;
+                fusedZE[b][i].active = true;
+                fusedZE[b][i].lowFirst =
+                    ptr == ir::Reg::HL && dst == ir::Reg::HL;
+                fusedZE[b][i].highName = dhi;
+                fusedZE[b][i].lowName = dlo;
+                fusedZE[b][i].mem = mem;
+                skipLoad[b][i - 1] = 1;
+            }
+        }
+    }
+
+    for (size_t bi : order) {
+        label(labels[bi]);
+        const ir::Block& block = function.blocks[bi];
+        for (size_t ii = 0; ii < block.insts.size(); ++ii) {
+            const ir::Inst& in = block.insts[ii];
+            if (skipLoad[bi][ii]) continue;
+            switch (in.op) {
+                case ir::Op::Init16FromHL:
+                    movePair(assignment[(size_t)in.defs[0]],
+                             ir::Reg::HL);
+                    break;
+                case ir::Op::Init16Operand: {
+                    std::string name;
+                    pairName(assignment[(size_t)in.defs[0]], name);
+                    ins("ld " + name + ", " + in.operand);
+                    break;
+                }
+                case ir::Op::Init16Const: {
+                    std::string name;
+                    pairName(assignment[(size_t)in.defs[0]], name);
+                    ins("ld " + name + ", " + u16num(in.imm));
+                    break;
+                }
+                case ir::Op::Init8FromParamA:
+                    if (assignment[(size_t)in.defs[0]] != ir::Reg::A)
+                        ins("ld " +
+                            ir::regName(assignment[(size_t)in.defs[0]]) +
+                            ", a");
+                    break;
+                case ir::Op::Init8Operand: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    // Only A can read a direct address on the Z80; load via A
+                    // for every other byte register.
+                    ins("ld a, " + in.operand);
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Init8Const: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (dst == ir::Reg::A && (in.imm & 0xFF) == 0)
+                        ins("xor a");
+                    else
+                        ins("ld " + ir::regName(dst) + ", " +
+                            u8num(in.imm));
+                    break;
+                }
+                case ir::Op::Load8: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ins("ld a, " + memOperand(ptr));
+                    break;
+                }
+                case ir::Op::Store8: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ins("ld " + memOperand(ptr) + ", a");
+                    break;
+                }
+                case ir::Op::Load8Ptr: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ins("ld a, " + memOperand(ptr));
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Add8Imm:
+                case ir::Op::Sub8Imm:
+                case ir::Op::And8Imm:
+                case ir::Op::Or8Imm:
+                case ir::Op::Xor8Imm: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (left != ir::Reg::A)
+                        ins("ld a, " + ir::regName(left));
+                    if (in.op == ir::Op::Add8Imm)
+                        ins("add a, " + u8num(in.imm));
+                    else if (in.op == ir::Op::Sub8Imm)
+                        ins("sub " + u8num(in.imm));
+                    else if (in.op == ir::Op::And8Imm)
+                        ins("and " + u8num(in.imm));
+                    else if (in.op == ir::Op::Or8Imm)
+                        ins("or " + u8num(in.imm));
+                    else
+                        ins("xor " + u8num(in.imm));
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Store8Ptr: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[1]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins("ld " + memOperand(ptr) + ", a");
+                    break;
+                }
+                case ir::Op::Load16Ptr: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    std::string phi, plo, dhi, dlo;
+                    bool pPair = pairBytes(ptr, phi, plo);
+                    bool dPair = pairBytes(dst, dhi, dlo);
+                    if (pPair && dPair) {
+                        if (ptr != ir::Reg::HL) loadPairToHL(ptr);
+                        if (dst == ir::Reg::HL) {
+                            ins("ld a, (hl)");
+                            ins("inc hl");
+                            ins("ld h, (hl)");
+                            ins("ld l, a");
+                        } else {
+                            ins("ld " + dlo + ", (hl)");
+                            ins("inc hl");
+                            ins("ld " + dhi + ", (hl)");
+                        }
+                    } else {
+                        loadPairToHL(ptr);
+                        bool saveDe = dst != ir::Reg::DE;
+                        if (saveDe) ins("push de");
+                        ins("ld e, (hl)");
+                        ins("inc hl");
+                        ins("ld d, (hl)");
+                        if (dst != ir::Reg::DE) {
+                            movePair(dst, ir::Reg::DE);
+                            ins("pop de");
+                        }
+                    }
+                    break;
+                }
+                case ir::Op::Store16Ptr: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[1]];
+                    std::string phi, plo, shi, slo;
+                    bool pPair = pairBytes(ptr, phi, plo);
+                    bool sPair = pairBytes(src, shi, slo);
+                    if (pPair && sPair && src != ir::Reg::HL) {
+                        if (ptr != ir::Reg::HL) loadPairToHL(ptr);
+                        ins("ld (hl), " + slo);
+                        ins("inc hl");
+                        ins("ld (hl), " + shi);
+                    } else {
+                        loadPairToHL(ptr);
+                        bool saveDe = src != ir::Reg::DE;
+                        if (saveDe) ins("push de");
+                        if (src != ir::Reg::DE)
+                            movePair(ir::Reg::DE, src);
+                        ins("ld (hl), e");
+                        ins("inc hl");
+                        ins("ld (hl), d");
+                        if (saveDe) ins("pop de");
+                    }
+                    break;
+                }
+                case ir::Op::CopyBlock: {
+                    ins("push bc");
+                    ins("push de");
+                    ins("ld hl, " + in.operand);
+                    ins("ld de, " + in.operand2);
+                    ins("ld bc, " + num(in.imm));
+                    ins("ldir");
+                    ins("pop de");
+                    ins("pop bc");
+                    break;
+                }
+                case ir::Op::CopyBlockAddr: {
+                    ir::Reg dreg = assignment[(size_t)in.uses[0]];
+                    ir::Reg sreg = assignment[(size_t)in.uses[1]];
+                    ins("push bc");
+                    ins("push de");
+                    // LDIR copies from (HL) to (DE): load the source into HL
+                    // and the destination into DE.
+                    if (sreg == ir::Reg::BC) {
+                        ins("ld h, b");
+                        ins("ld l, c");
+                    } else if (sreg == ir::Reg::DE) {
+                        ins("ld h, d");
+                        ins("ld l, e");
+                    } else if (sreg == ir::Reg::IX) {
+                        ins("push ix");
+                        ins("pop hl");
+                    } else {
+                        return false;
+                    }
+                    if (dreg == ir::Reg::BC) {
+                        ins("ld d, b");
+                        ins("ld e, c");
+                    } else if (dreg == ir::Reg::DE) {
+                        // The destination address is already in DE.
+                    } else if (dreg == ir::Reg::IX) {
+                        ins("push ix");
+                        ins("pop de");
+                    } else {
+                        return false;
+                    }
+                    ins("ld bc, " + num(in.imm));
+                    ins("ldir");
+                    ins("pop de");
+                    ins("pop bc");
+                    break;
+                }
+                case ir::Op::AsmBlock: {
+                    std::string text = in.operand;
+                    size_t pos = 0;
+                    while (true) {
+                        size_t nl = text.find('\n', pos);
+                        std::string line = text.substr(
+                            pos, nl == std::string::npos
+                                     ? std::string::npos
+                                     : nl - pos);
+                        if (!line.empty() && line.back() == '\r')
+                            line.pop_back();
+                        raw(line);
+                        if (nl == std::string::npos) break;
+                        pos = nl + 1;
+                    }
+                    break;
+                }
+                case ir::Op::Store8Operand: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins("ld " + in.operand + ", a");
+                    break;
+                }
+                case ir::Op::Store16Operand: {
+                    std::string name;
+                    pairName(assignment[(size_t)in.uses[0]], name);
+                    ins("ld " + in.operand + ", " + name);
+                    break;
+                }
+                case ir::Op::Store8OperandImm: {
+                    if ((in.imm & 0xFF) == 0)
+                        ins("xor a");
+                    else
+                        ins("ld a, " + u8num(in.imm));
+                    ins("ld " + in.operand + ", a");
+                    break;
+                }
+                case ir::Op::Store16OperandImm: {
+                    ins("ld hl, " + u16num(in.imm));
+                    ins("ld " + in.operand + ", hl");
+                    break;
+                }
+                case ir::Op::Call:
+                    ins("call " + in.operand);
+                    break;
+                case ir::Op::CallIndirectBC: {
+                    ir::Reg target = assignment[(size_t)in.uses[0]];
+                    ins("push bc");
+                    movePair(ir::Reg::BC, target);
+                    ins("call __c8_call_bc");
+                    ins("pop bc");
+                    break;
+                }
+                case ir::Op::SetArgA: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    break;
+                }
+                case ir::Op::SetArgHL: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    movePair(ir::Reg::HL, src);
+                    break;
+                }
+                case ir::Op::SetArgAImm: {
+                    if ((in.imm & 0xFF) == 0)
+                        ins("xor a");
+                    else
+                        ins("ld a, " + u8num(in.imm));
+                    break;
+                }
+                case ir::Op::SetArgHLImm: {
+                    ins("ld hl, " + u16num(in.imm));
+                    break;
+                }
+                case ir::Op::Capture8Return: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Capture16Return: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    movePair(dst, ir::Reg::HL);
+                    break;
+                }
+                case ir::Op::Inc16:
+                case ir::Op::Dec16: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    movePair(dst, src);
+                    std::string name;
+                    pairName(dst, name);
+                    ins((in.op == ir::Op::Inc16 ? "inc " : "dec ") + name);
+                    break;
+                }
+                case ir::Op::Inc8:
+                case ir::Op::Dec8: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (dst != src)
+                        ins("ld " + ir::regName(dst) + ", " +
+                            ir::regName(src));
+                    ins(std::string(in.op == ir::Op::Inc8 ? "inc " : "dec ") +
+                        ir::regName(dst));
+                    break;
+                }
+                case ir::Op::Djnz:
+                    ins("djnz " + labels[(size_t)in.targetBlock]);
+                    break;
+                case ir::Op::Move8: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (dst != src)
+                        ins("ld " + ir::regName(dst) + ", " +
+                            ir::regName(src));
+                    break;
+                }
+                case ir::Op::Add8:
+                case ir::Op::Sub8:
+                case ir::Op::And8:
+                case ir::Op::Or8:
+                case ir::Op::Xor8: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (left != ir::Reg::A)
+                        ins("ld a, " + ir::regName(left));
+                    if (in.op == ir::Op::Add8)
+                        ins("add a, " + ir::regName(right));
+                    else if (in.op == ir::Op::Sub8)
+                        ins("sub " + ir::regName(right));
+                    else if (in.op == ir::Op::And8)
+                        ins("and " + ir::regName(right));
+                    else if (in.op == ir::Op::Or8)
+                        ins("or " + ir::regName(right));
+                    else
+                        ins("xor " + ir::regName(right));
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Shl8:
+                case ir::Op::Shr8:
+                case ir::Op::Sar8: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    auto shiftOne = [&]() {
+                        if (in.op == ir::Op::Shl8) ins("add a, a");
+                        else if (in.op == ir::Op::Shr8) ins("srl a");
+                        else ins("sra a");
+                    };
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    if (in.uses.size() == 1) {
+                        int64_t n = in.imm;
+                        if (n > 0) {
+                            if (n >= 8) {
+                                if (in.op == ir::Op::Sar8) {
+                                    ins("rlca");
+                                    ins("sbc a, a");
+                                } else {
+                                    ins("xor a");
+                                }
+                            } else {
+                                for (int64_t i = 0; i < n; ++i) shiftOne();
+                            }
+                        }
+                    } else {
+                        ir::Reg count = assignment[(size_t)in.uses[1]];
+                        ins("push bc");
+                        if (count != ir::Reg::B)
+                            ins("ld b, " + ir::regName(count));
+                        std::string loop = newLabel("shl");
+                        std::string check = newLabel("shlc");
+                        ins("inc b");
+                        ins("jr " + check);
+                        label(loop);
+                        shiftOne();
+                        label(check);
+                        ins("djnz " + loop);
+                        ins("pop bc");
+                    }
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Mul8:
+                case ir::Op::DivU8:
+                case ir::Op::DivS8:
+                case ir::Op::ModU8:
+                case ir::Op::ModS8: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    const char* helper = "__c8_mul8";
+                    if (in.op == ir::Op::DivU8) helper = "__c8_divu8";
+                    else if (in.op == ir::Op::DivS8) helper = "__c8_divs8";
+                    else if (in.op == ir::Op::ModU8) helper = "__c8_modu8";
+                    else if (in.op == ir::Op::ModS8) helper = "__c8_mods8";
+                    ins("push bc");
+                    ins("push de");
+                    if (left != ir::Reg::A)
+                        ins("ld a, " + ir::regName(left));
+                    if (right != ir::Reg::E)
+                        ins("ld e, " + ir::regName(right));
+                    ins(std::string("call ") + helper);
+                    ins("pop de");
+                    ins("pop bc");
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Neg8:
+                case ir::Op::Not8: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins(in.op == ir::Op::Neg8 ? "neg" : "cpl");
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Return8: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins("ret");
+                    break;
+                }
+                case ir::Op::Return8Imm: {
+                    if ((in.imm & 0xFF) == 0)
+                        ins("xor a");
+                    else
+                        ins("ld a, " + u8num(in.imm));
+                    ins("ret");
+                    break;
+                }
+                case ir::Op::ReturnVoid:
+                    ins("ret");
+                    break;
+                case ir::Op::ReturnParamA:
+                case ir::Op::ReturnParamHL:
+                    ins("ret");
+                    break;
+                case ir::Op::ZeroExtend8: {
+                    const FusedZeroExtend& fused = fusedZE[bi][ii];
+                    if (fused.active) {
+                        if (fused.lowFirst) {
+                            ins("ld " + fused.lowName + ", " + fused.mem);
+                            ins("ld " + fused.highName + ", 0");
+                        } else {
+                            ins("ld " + fused.highName + ", 0");
+                            ins("ld " + fused.lowName + ", " + fused.mem);
+                        }
+                        break;
+                    }
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (dst == ir::Reg::IX) {
+                        // IX has no documented byte registers.  Build the
+                        // zero-extended value in a scratch pair and restore
+                        // that pair from the stack, leaving HL untouched.
+                        bool srcInBC =
+                            src == ir::Reg::B || src == ir::Reg::C;
+                        std::string scratch = srcInBC ? "de" : "bc";
+                        std::string hi = srcInBC ? "d" : "b";
+                        std::string lo = srcInBC ? "e" : "c";
+                        ins("push " + scratch);
+                        ins("ld " + hi + ", 0");
+                        ins("ld " + lo + ", " + ir::regName(src));
+                        ins("push " + scratch);
+                        ins("pop ix");
+                        ins("pop " + scratch);
+                        break;
+                    }
+                    std::string dhi, dlo;
+                    if (!pairBytes(dst, dhi, dlo)) return false;
+                    std::string sname = ir::regName(src);
+                    if (sname == dhi) {
+                        ins("ld " + dlo + ", " + dhi);
+                        ins("ld " + dhi + ", 0");
+                    } else if (sname == dlo) {
+                        ins("ld " + dhi + ", 0");
+                    } else {
+                        ins("ld " + dhi + ", 0");
+                        ins("ld " + dlo + ", " + sname);
+                    }
+                    break;
+                }
+                case ir::Op::SignExtend8: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins("ld l, a");
+                    ins("rlca");
+                    ins("sbc a, a");
+                    ins("ld h, a");
+                    storeHLToPair(dst);
+                    break;
+                }
+                case ir::Op::Truncate16To8: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    lowByteToReg(dst, src);
+                    break;
+                }
+                case ir::Op::Move16: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    movePair(dst, src);
+                    break;
+                }
+                case ir::Op::Add16:
+                case ir::Op::Sub16: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    loadPairToHL(left);
+                    bool saveDe = false;
+                    if (right == ir::Reg::IX) {
+                        saveDe = dst != ir::Reg::DE;
+                        if (saveDe) ins("push de");
+                        ins("push ix");
+                        ins("pop de");
+                    }
+                    if (in.op == ir::Op::Add16) {
+                        if (right == ir::Reg::IX)
+                            ins("add hl, de");
+                        else {
+                            std::string rn;
+                            pairName(right, rn);
+                            ins("add hl, " + rn);
+                        }
+                    } else {
+                        ins("or a");
+                        if (right == ir::Reg::IX)
+                            ins("sbc hl, de");
+                        else {
+                            std::string rn;
+                            pairName(right, rn);
+                            ins("sbc hl, " + rn);
+                        }
+                    }
+                    if (saveDe) ins("pop de");
+                    storeHLToPair(dst);
+                    break;
+                }
+                case ir::Op::Shl16:
+                case ir::Op::Shr16:
+                case ir::Op::Sar16: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    auto shiftOne = [&]() {
+                        if (in.op == ir::Op::Shl16) {
+                            ins("add hl, hl");
+                        } else {
+                            ins(in.op == ir::Op::Shr16 ? "srl h" : "sra h");
+                            ins("rr l");
+                        }
+                    };
+                    loadPairToHL(src);
+                    if (in.uses.size() == 1) {
+                        int64_t n = in.imm;
+                        if (n > 0) {
+                            if (n >= 16) {
+                                if (in.op == ir::Op::Sar16) {
+                                    ins("ld a, h");
+                                    ins("rlca");
+                                    ins("sbc a, a");
+                                    ins("ld h, a");
+                                    ins("ld l, a");
+                                } else {
+                                    ins("xor a");
+                                    ins("ld h, a");
+                                    ins("ld l, a");
+                                }
+                            } else if (n >= 8 && in.op != ir::Op::Sar16) {
+                                if (in.op == ir::Op::Shl16) {
+                                    ins("ld h, l");
+                                    ins("ld l, 0");
+                                    for (int64_t i = 8; i < n; ++i)
+                                        ins("add hl, hl");
+                                } else {
+                                    ins("ld l, h");
+                                    ins("ld h, 0");
+                                    for (int64_t i = 8; i < n; ++i)
+                                        ins("srl l");
+                                }
+                            } else {
+                                for (int64_t i = 0; i < n; ++i) shiftOne();
+                            }
+                        }
+                    } else {
+                        ir::Reg count = assignment[(size_t)in.uses[1]];
+                        ins("push bc");
+                        if (count != ir::Reg::B)
+                            ins("ld b, " + ir::regName(count));
+                        std::string loop = newLabel("shl");
+                        std::string check = newLabel("shlc");
+                        ins("inc b");
+                        ins("jr " + check);
+                        label(loop);
+                        shiftOne();
+                        label(check);
+                        ins("djnz " + loop);
+                        ins("pop bc");
+                    }
+                    storeHLToPair(dst);
+                    break;
+                }
+                case ir::Op::Mul16:
+                case ir::Op::DivU16:
+                case ir::Op::DivS16:
+                case ir::Op::ModU16:
+                case ir::Op::ModS16: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    const char* helper = "__c8_mul16";
+                    if (in.op == ir::Op::DivU16) helper = "__c8_divu16";
+                    else if (in.op == ir::Op::DivS16) helper = "__c8_divs16";
+                    else if (in.op == ir::Op::ModU16) helper = "__c8_modu16";
+                    else if (in.op == ir::Op::ModS16) helper = "__c8_mods16";
+                    ins("push bc");
+                    ins("push de");
+                    loadPairToHL(left);
+                    if (right == ir::Reg::BC) {
+                        ins("ld d, b");
+                        ins("ld e, c");
+                    } else if (right == ir::Reg::IX) {
+                        ins("push ix");
+                        ins("pop de");
+                    }
+                    ins(std::string("call ") + helper);
+                    ins("pop de");
+                    ins("pop bc");
+                    storeHLToPair(dst);
+                    break;
+                }
+                case ir::Op::And16:
+                case ir::Op::Or16:
+                case ir::Op::Xor16: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    loadPairToHL(left);
+                    bool saveDe = false;
+                    if (right != ir::Reg::DE) {
+                        saveDe = dst != ir::Reg::DE;
+                        if (saveDe) ins("push de");
+                        if (right == ir::Reg::BC) {
+                            ins("ld d, b");
+                            ins("ld e, c");
+                        } else if (right == ir::Reg::IX) {
+                            ins("push ix");
+                            ins("pop de");
+                        }
+                    }
+                    const char* mnemonic = "and";
+                    if (in.op == ir::Op::Or16) mnemonic = "or";
+                    else if (in.op == ir::Op::Xor16) mnemonic = "xor";
+                    ins("ld a, h");
+                    ins(std::string(mnemonic) + " d");
+                    ins("ld h, a");
+                    ins("ld a, l");
+                    ins(std::string(mnemonic) + " e");
+                    ins("ld l, a");
+                    if (saveDe) ins("pop de");
+                    storeHLToPair(dst);
+                    break;
+                }
+                case ir::Op::Neg16:
+                case ir::Op::Not16: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    std::string sh, sl, dh, dl;
+                    if (pairBytes(src, sh, sl) && pairBytes(dst, dh, dl)) {
+                        ins("ld a, " + sh);
+                        ins("cpl");
+                        ins("ld " + dh + ", a");
+                        ins("ld a, " + sl);
+                        ins("cpl");
+                        ins("ld " + dl + ", a");
+                        if (in.op == ir::Op::Neg16) {
+                            std::string name;
+                            pairName(dst, name);
+                            ins("inc " + name);
+                        }
+                    } else {
+                        loadPairToHL(src);
+                        ins("ld a, h");
+                        ins("cpl");
+                        ins("ld h, a");
+                        ins("ld a, l");
+                        ins("cpl");
+                        ins("ld l, a");
+                        if (in.op == ir::Op::Neg16) ins("inc hl");
+                        storeHLToPair(dst);
+                    }
+                    break;
+                }
+                case ir::Op::Return16: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (src == ir::Reg::DE)
+                        ins("ex de, hl");
+                    else
+                        loadPairToHL(src);
+                    ins("ret");
+                    break;
+                }
+                case ir::Op::Return16Imm: {
+                    ins("ld hl, " + u16num(in.imm));
+                    ins("ret");
+                    break;
+                }
+                case ir::Op::Jump:
+                    ins("jp " + labels[(size_t)in.targetBlock]);
+                    break;
+                case ir::Op::CmpBranch8: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    std::string yes = labels[(size_t)in.targetBlock];
+                    std::string no = labels[(size_t)in.altBlock];
+                    if (left != ir::Reg::A)
+                        ins("ld a, " + ir::regName(left));
+                    ins("cp " + ir::regName(right));
+                    if (!emitConditionBranch(in.cond, in.signedCmp, yes, no))
+                        return false;
+                    break;
+                }
+                case ir::Op::CmpBranch8Imm: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    std::string yes = labels[(size_t)in.targetBlock];
+                    std::string no = labels[(size_t)in.altBlock];
+                    ir::Cond cond = in.cond;
+                    int imm = (int)(in.imm & 0xFF);
+                    if (cond == ir::Cond::Le || cond == ir::Cond::Gt) {
+                        int c = in.signedCmp
+                                    ? (int)(int8_t)(imm & 0xFF)
+                                    : imm;
+                        int maxVal = in.signedCmp ? 127 : 255;
+                        if (c == maxVal) {
+                            ins("jp " +
+                                (cond == ir::Cond::Le ? yes : no));
+                            break;
+                        }
+                        imm = (imm + 1) & 0xFF;
+                        cond = cond == ir::Cond::Le ? ir::Cond::Lt
+                                                    : ir::Cond::Ge;
+                    }
+                    if (in.signedCmp && imm == 0 &&
+                        (cond == ir::Cond::Lt || cond == ir::Cond::Ge)) {
+                        ins("bit 7, " + ir::regName(left));
+                        if (cond == ir::Cond::Lt) {
+                            ins("jp nz, " + yes);
+                            ins("jp " + no);
+                        } else {
+                            ins("jp z, " + yes);
+                            ins("jp " + no);
+                        }
+                        break;
+                    }
+                    if (left != ir::Reg::A)
+                        ins("ld a, " + ir::regName(left));
+                    if ((cond == ir::Cond::Eq ||
+                         cond == ir::Cond::Ne) &&
+                        imm == 0)
+                        ins("or a");
+                    else
+                        ins("cp " + u8num(imm));
+                    if (in.signedCmp &&
+                        (cond == ir::Cond::Lt || cond == ir::Cond::Ge)) {
+                        int c = (int)(int8_t)(imm & 0xFF);
+                        if (c > 0) {
+                            if (cond == ir::Cond::Lt) {
+                                ins("jp m, " + yes);
+                                ins("jp pe, " + yes);
+                                ins("jp " + no);
+                            } else {
+                                ins("jp m, " + no);
+                                ins("jp pe, " + no);
+                                ins("jp " + yes);
+                            }
+                        } else {
+                            std::string signSet = newLabel("sgn");
+                            if (cond == ir::Cond::Lt) {
+                                ins("jp m, " + signSet);
+                                ins("jp " + no);
+                                label(signSet);
+                                ins("jp po, " + yes);
+                                ins("jp " + no);
+                            } else {
+                                ins("jp m, " + signSet);
+                                ins("jp " + yes);
+                                label(signSet);
+                                ins("jp pe, " + yes);
+                                ins("jp " + no);
+                            }
+                        }
+                        break;
+                    }
+                    if (!emitConditionBranch(cond, in.signedCmp, yes, no))
+                        return false;
+                    break;
+                }
+                case ir::Op::TruthBranch8: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins("or a");
+                    ins("jp nz, " + labels[(size_t)in.targetBlock]);
+                    ins("jp " + labels[(size_t)in.altBlock]);
+                    break;
+                }
+                case ir::Op::CmpBranch16: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    std::string yes = labels[(size_t)in.targetBlock];
+                    std::string no = labels[(size_t)in.altBlock];
+                    loadPairToHL(left);
+                    if (right == ir::Reg::IX) {
+                        ins("push de");
+                        ins("push ix");
+                        ins("pop de");
+                        ins("or a");
+                        ins("sbc hl, de");
+                        ins("pop de");
+                    } else {
+                        std::string rn;
+                        pairName(right, rn);
+                        ins("or a");
+                        ins("sbc hl, " + rn);
+                    }
+                    if (in.signedCmp && in.cmpConst &&
+                        (in.cond == ir::Cond::Lt ||
+                         in.cond == ir::Cond::Ge)) {
+                        int c = (int)(int16_t)(in.imm & 0xFFFF);
+                        if (c > 0) {
+                            if (in.cond == ir::Cond::Lt) {
+                                ins("jp m, " + yes);
+                                ins("jp pe, " + yes);
+                                ins("jp " + no);
+                            } else {
+                                ins("jp m, " + no);
+                                ins("jp pe, " + no);
+                                ins("jp " + yes);
+                            }
+                            break;
+                        }
+                        if (c < 0) {
+                            std::string signSet = newLabel("sgn");
+                            if (in.cond == ir::Cond::Lt) {
+                                ins("jp m, " + signSet);
+                                ins("jp " + no);
+                                label(signSet);
+                                ins("jp po, " + yes);
+                                ins("jp " + no);
+                            } else {
+                                ins("jp m, " + signSet);
+                                ins("jp " + yes);
+                                label(signSet);
+                                ins("jp pe, " + yes);
+                                ins("jp " + no);
+                            }
+                            break;
+                        }
+                    }
+                    if (!emitConditionBranch(in.cond, in.signedCmp, yes, no))
+                        return false;
+                    break;
+                }
+                case ir::Op::SignBranch16: {
+                    ir::Reg value = assignment[(size_t)in.uses[0]];
+                    std::string hi, lo;
+                    if (!pairBytes(value, hi, lo)) return false;
+                    ins("bit 7, " + hi);
+                    ins("jp nz, " + labels[(size_t)in.targetBlock]);
+                    ins("jp " + labels[(size_t)in.altBlock]);
+                    break;
+                }
+                case ir::Op::TruthBranch16: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    std::string hi, lo;
+                    if (pairBytes(src, hi, lo)) {
+                        ins("ld a, " + hi);
+                        ins("or " + lo);
+                    } else {
+                        loadPairToHL(src);
+                        ins("ld a, h");
+                        ins("or l");
+                    }
+                    ins("jp nz, " + labels[(size_t)in.targetBlock]);
+                    ins("jp " + labels[(size_t)in.altBlock]);
+                    break;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool CodeGen::spillLiveAroundAsm(ir::Function& function) {
+    std::vector<ir::AsmPoint> points;
+    if (!ir::liveVRegsAtAsm(function, points)) return false;
+    if (points.empty()) return true;
+    std::unordered_map<long long, std::vector<int>> liveMap;
+    for (ir::AsmPoint& p : points) {
+        long long key = ((long long)p.block << 32) |
+                        (unsigned int)p.inst;
+        liveMap[key] = std::move(p.vregs);
+    }
+    for (int b = 0; b < (int)function.blocks.size(); ++b) {
+        std::vector<ir::Inst>& pre = function.blocks[(size_t)b].insts;
+        std::vector<ir::Inst> out;
+        out.reserve(pre.size() * 3);
+        for (int i = 0; i < (int)pre.size(); ++i) {
+            long long key = ((long long)b << 32) | (unsigned int)i;
+            auto it = liveMap.find(key);
+            if (it == liveMap.end()) {
+                out.push_back(std::move(pre[(size_t)i]));
+                continue;
+            }
+            std::vector<std::pair<int, std::string>> slots;
+            slots.reserve(it->second.size());
+            for (int v : it->second) {
+                if (v < 0 || v >= (int)function.vregs.size())
+                    return false;
+                int width = function.vregs[(size_t)v].width;
+                std::string label = allocTemp((size_t)width);
+                slots.push_back({v, label});
+                ir::Inst st;
+                st.op = width == 1 ? ir::Op::Store8Operand
+                                   : ir::Op::Store16Operand;
+                st.uses.push_back(v);
+                st.operand = "(" + label + ")";
+                out.push_back(std::move(st));
+            }
+            out.push_back(std::move(pre[(size_t)i]));
+            for (const auto& slot : slots) {
+                int width = function.vregs[(size_t)slot.first].width;
+                ir::Inst ld;
+                ld.op = width == 1 ? ir::Op::Init8Operand
+                                   : ir::Op::Init16Operand;
+                ld.defs.push_back(slot.first);
+                ld.operand = "(" + slot.second + ")";
+                out.push_back(std::move(ld));
+            }
+        }
+        function.blocks[(size_t)b].insts = std::move(out);
+    }
+    return true;
+}
+
+bool CodeGen::foldIRConstants(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    std::vector<int> defCount((size_t)nv, 0);
+    std::vector<int> byteUseCount((size_t)nv, 0);
+    std::vector<char> forced((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int v : in.defs) {
+                if (v >= 0 && v < nv) defCount[(size_t)v]++;
+            }
+            for (int v : in.uses) {
+                if (v >= 0 && v < nv) byteUseCount[(size_t)v]++;
+            }
+            for (const auto& f : in.forced) {
+                if (f.first >= 0 && f.first < nv)
+                    forced[(size_t)f.first] = 1;
+            }
+        }
+    }
+    std::vector<char> isConst8((size_t)nv, 0);
+    std::vector<char> isConst16((size_t)nv, 0);
+    std::vector<int64_t> constVal((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            if (in.defs.size() != 1) continue;
+            int v = in.defs[0];
+            if (v < 0 || v >= nv) continue;
+            if (forced[(size_t)v] || defCount[(size_t)v] != 1) continue;
+            int width = function.vregs[(size_t)v].width;
+            if (in.op == ir::Op::Init8Const && width == 1) {
+                isConst8[(size_t)v] = 1;
+                constVal[(size_t)v] = in.imm & 0xFF;
+            } else if (in.op == ir::Op::Init16Const && width == 2) {
+                isConst16[(size_t)v] = 1;
+                constVal[(size_t)v] = in.imm & 0xFFFF;
+            }
+        }
+    }
+    // Direct-address constants.  An Init16Operand with a bare label/number
+    // is the address value itself; a parenthesised operand is a memory load.
+    // Remember the former so single-use pointer accesses can use the Z80
+    // absolute-memory forms instead of first materialising the address in a
+    // register pair.
+    std::vector<char> isAddress16((size_t)nv, 0);
+    std::vector<std::string> address16Operand((size_t)nv);
+    auto isRegisterOperand = [](const std::string& s) {
+        for (const char* r : {"a", "b", "c", "d", "e", "h", "l",
+                              "af", "bc", "de", "hl", "ix", "iy", "sp"}) {
+            if (s == r) return true;
+        }
+        return false;
+    };
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            if (in.op != ir::Op::Init16Operand || in.defs.size() != 1 ||
+                !in.uses.empty())
+                continue;
+            int v = in.defs[0];
+            if (v < 0 || v >= nv || function.vregs[(size_t)v].width != 2 ||
+                defCount[(size_t)v] != 1 ||
+                byteUseCount[(size_t)v] != 1)
+                continue;
+            const std::string& op = in.operand;
+            if (op.empty() || op.find('(') != std::string::npos ||
+                op.find(')') != std::string::npos ||
+                op.find(',') != std::string::npos || isRegisterOperand(op))
+                continue;
+            isAddress16[(size_t)v] = 1;
+            address16Operand[(size_t)v] = op;
+        }
+    }
+    std::vector<char> foldedAddress((size_t)nv, 0);
+    std::vector<std::vector<std::string>> loadedByte((size_t)nv);
+    std::vector<std::vector<std::string>> storedByte((size_t)nv);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            if (in.op == ir::Op::Init8Operand && in.defs.size() == 1) {
+                int v = in.defs[0];
+                if (v >= 0 && v < nv)
+                    loadedByte[(size_t)v].push_back(in.operand);
+            } else if (in.op == ir::Op::Store8Operand &&
+                       in.uses.size() == 1) {
+                int v = in.uses[0];
+                if (v >= 0 && v < nv)
+                    storedByte[(size_t)v].push_back(in.operand);
+            }
+        }
+    }
+    // A byte operation whose source is loaded from and whose result is stored
+    // back to the same direct memory is left as Add8Imm/Sub8Imm so the
+    // assembler peephole can turn the read-modify-write sequence into
+    // inc/dec (hl).  This is only useful for a simple sequence: if the loaded
+    // value is also needed as an old value (post-increment), a register
+    // Inc8/Dec8 is better and the memory peephole could not preserve it.
+    auto byteMemoryRoundTrip = [&](int src, int dst) {
+        if (src < 0 || src >= nv || dst < 0 || dst >= nv)
+            return false;
+        for (const std::string& mem : loadedByte[(size_t)src]) {
+            for (const std::string& stored : storedByte[(size_t)dst]) {
+                if (mem == stored) return true;
+            }
+        }
+        return false;
+    };
+    auto byteMemoryPeephole = [&](const ir::Block& blk,
+                                  const ir::Inst& target, int src, int dst) {
+        if (!byteMemoryRoundTrip(src, dst)) return false;
+        // For an out-of-place increment the loaded value survives as the
+        // result of the other uses.  The simple memory peephole cannot keep
+        // that old value, so do not give up Inc8/Dec8 for it.
+        if (src != dst && byteUseCount[(size_t)src] > 1) return false;
+        const ir::Inst* lastDef = nullptr;
+        for (const ir::Inst& x : blk.insts) {
+            if (&x == &target) break;
+            for (int d : x.defs)
+                if (d == src) lastDef = &x;
+        }
+        if (!lastDef || lastDef->op != ir::Op::Init8Operand) return false;
+        bool stored = false;
+        for (const std::string& mem : storedByte[(size_t)dst])
+            if (mem == lastDef->operand) stored = true;
+        if (!stored) return false;
+        bool afterDef = false;
+        for (const ir::Inst& x : blk.insts) {
+            if (&x == &target) break;
+            if (&x == lastDef) {
+                afterDef = true;
+                continue;
+            }
+            if (!afterDef) continue;
+            for (int u : x.uses)
+                if (u == src) return false;
+        }
+        return true;
+    };
+    auto invert = [](ir::Cond c) {
+        switch (c) {
+            case ir::Cond::Eq: return ir::Cond::Eq;
+            case ir::Cond::Ne: return ir::Cond::Ne;
+            case ir::Cond::Lt: return ir::Cond::Gt;
+            case ir::Cond::Le: return ir::Cond::Ge;
+            case ir::Cond::Gt: return ir::Cond::Lt;
+            case ir::Cond::Ge: return ir::Cond::Le;
+            default: return c;
+        }
+    };
+    auto widthOf = [&](int v) {
+        return (v >= 0 && v < nv)
+                   ? function.vregs[(size_t)v].width
+                   : 0;
+    };
+    bool changed = false;
+    for (ir::Block& b : function.blocks) {
+        for (ir::Inst& in : b.insts) {
+            if ((in.op == ir::Op::Add8Imm ||
+                 in.op == ir::Op::Sub8Imm) &&
+                in.imm == 1 && in.defs.size() == 1 &&
+                in.uses.size() == 1 &&
+                !byteMemoryPeephole(b, in, in.uses[0], in.defs[0]) &&
+                widthOf(in.uses[0]) == 1 &&
+                widthOf(in.defs[0]) == 1) {
+                in.op = in.op == ir::Op::Add8Imm ? ir::Op::Inc8
+                                                 : ir::Op::Dec8;
+                in.imm = 0;
+                changed = true;
+                continue;
+            }
+            bool byteArith =
+                in.op == ir::Op::Add8 || in.op == ir::Op::Sub8 ||
+                in.op == ir::Op::And8 || in.op == ir::Op::Or8 ||
+                in.op == ir::Op::Xor8;
+            if (byteArith) {
+                if (in.defs.size() != 1 || in.uses.size() != 2) continue;
+                int left = in.uses[0];
+                int right = in.uses[1];
+                if (widthOf(left) != 1 || widthOf(right) != 1 ||
+                    widthOf(in.defs[0]) != 1) {
+                    continue;
+                }
+                bool leftConst = isConst8[(size_t)left] != 0;
+                bool rightConst = isConst8[(size_t)right] != 0;
+                if (in.op == ir::Op::Sub8 && leftConst && !rightConst &&
+                    constVal[(size_t)left] == 0) {
+                    in.op = ir::Op::Neg8;
+                    in.uses = {right};
+                    changed = true;
+                    continue;
+                }
+                if (leftConst == rightConst) continue;
+                if (leftConst && in.op == ir::Op::Sub8) continue;
+                ir::Op immOp = in.op;
+                if (in.op == ir::Op::Add8) immOp = ir::Op::Add8Imm;
+                else if (in.op == ir::Op::Sub8)
+                    immOp = ir::Op::Sub8Imm;
+                else if (in.op == ir::Op::And8)
+                    immOp = ir::Op::And8Imm;
+                else if (in.op == ir::Op::Or8)
+                    immOp = ir::Op::Or8Imm;
+                else if (in.op == ir::Op::Xor8)
+                    immOp = ir::Op::Xor8Imm;
+                if (rightConst) {
+                    in.op = immOp;
+                    in.uses = {left};
+                    in.imm = constVal[(size_t)right];
+                } else {
+                    in.op = immOp;
+                    in.uses = {right};
+                    in.imm = constVal[(size_t)left];
+                }
+                if ((in.op == ir::Op::Add8Imm ||
+                     in.op == ir::Op::Sub8Imm) &&
+                    (in.imm & 0xFF) == 1 &&
+                    !byteMemoryPeephole(b, in, in.uses[0],
+                                        in.defs[0])) {
+                    in.op = in.op == ir::Op::Add8Imm ? ir::Op::Inc8
+                                                     : ir::Op::Dec8;
+                    in.imm = 0;
+                }
+                changed = true;
+            } else if (in.op == ir::Op::Add16) {
+                if (in.defs.size() != 1 || in.uses.size() != 2) continue;
+                int left = in.uses[0];
+                int right = in.uses[1];
+                if (widthOf(left) != 2 || widthOf(right) != 2 ||
+                    widthOf(in.defs[0]) != 2) {
+                    continue;
+                }
+                if (!isConst16[(size_t)left] && isConst16[(size_t)right] &&
+                    constVal[(size_t)right] == 1) {
+                    in.op = ir::Op::Inc16;
+                    in.uses = {left};
+                    changed = true;
+                } else if (isConst16[(size_t)left] &&
+                           !isConst16[(size_t)right] &&
+                           constVal[(size_t)left] == 1) {
+                    in.op = ir::Op::Inc16;
+                    in.uses = {right};
+                    changed = true;
+                }
+            } else if (in.op == ir::Op::Sub16) {
+                if (in.defs.size() != 1 || in.uses.size() != 2) continue;
+                int left = in.uses[0];
+                int right = in.uses[1];
+                if (widthOf(left) != 2 || widthOf(right) != 2 ||
+                    widthOf(in.defs[0]) != 2) {
+                    continue;
+                }
+                if (!isConst16[(size_t)left] && isConst16[(size_t)right] &&
+                    constVal[(size_t)right] == 1) {
+                    in.op = ir::Op::Dec16;
+                    in.uses = {left};
+                    changed = true;
+                } else if (!isConst16[(size_t)left] ||
+                    isConst16[(size_t)right] ||
+                    constVal[(size_t)left] != 0) {
+                    continue;
+                } else {
+                    in.op = ir::Op::Neg16;
+                    in.uses = {right};
+                    changed = true;
+                }
+            } else if (in.op == ir::Op::CmpBranch8) {
+                if (in.uses.size() != 2 ||
+                    in.cond == ir::Cond::Truth) {
+                    continue;
+                }
+                int left = in.uses[0];
+                int right = in.uses[1];
+                if (widthOf(left) != 1 || widthOf(right) != 1)
+                    continue;
+                bool leftConst = isConst8[(size_t)left] != 0;
+                bool rightConst = isConst8[(size_t)right] != 0;
+                if (leftConst == rightConst) continue;
+                in.op = ir::Op::CmpBranch8Imm;
+                if (rightConst) {
+                    in.uses = {left};
+                    in.imm = constVal[(size_t)right];
+                } else {
+                    in.uses = {right};
+                    in.imm = constVal[(size_t)left];
+                    in.cond = invert(in.cond);
+                }
+                changed = true;
+            } else if (in.op == ir::Op::Move8) {
+                if (in.defs.size() != 1 || in.uses.size() != 1)
+                    continue;
+                int src = in.uses[0];
+                if (widthOf(in.defs[0]) != 1 ||
+                    widthOf(src) != 1 || !isConst8[(size_t)src]) {
+                    continue;
+                }
+                in.op = ir::Op::Init8Const;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::Move16) {
+                if (in.defs.size() != 1 || in.uses.size() != 1)
+                    continue;
+                int src = in.uses[0];
+                if (widthOf(in.defs[0]) != 2 ||
+                    widthOf(src) != 2 || !isConst16[(size_t)src]) {
+                    continue;
+                }
+                in.op = ir::Op::Init16Const;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::SetArgA) {
+                if (in.uses.size() != 1) continue;
+                int src = in.uses[0];
+                if (widthOf(src) != 1 || !isConst8[(size_t)src])
+                    continue;
+                in.op = ir::Op::SetArgAImm;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::SetArgHL) {
+                if (in.uses.size() != 1) continue;
+                int src = in.uses[0];
+                if (widthOf(src) != 2 || !isConst16[(size_t)src])
+                    continue;
+                in.op = ir::Op::SetArgHLImm;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::Return8) {
+                if (in.uses.size() != 1) continue;
+                int src = in.uses[0];
+                if (widthOf(src) != 1 || !isConst8[(size_t)src])
+                    continue;
+                in.op = ir::Op::Return8Imm;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::Return16) {
+                if (in.uses.size() != 1) continue;
+                int src = in.uses[0];
+                if (widthOf(src) != 2 || !isConst16[(size_t)src])
+                    continue;
+                in.op = ir::Op::Return16Imm;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::Load8 ||
+                       in.op == ir::Op::Load8Ptr ||
+                       in.op == ir::Op::Load16Ptr) {
+                if (in.uses.size() != 1) continue;
+                int ptr = in.uses[0];
+                if (ptr < 0 || ptr >= nv || !isAddress16[(size_t)ptr])
+                    continue;
+                in.op = in.op == ir::Op::Load16Ptr ? ir::Op::Init16Operand
+                                                   : ir::Op::Init8Operand;
+                in.operand = "(" + address16Operand[(size_t)ptr] + ")";
+                in.uses.clear();
+                foldedAddress[(size_t)ptr] = 1;
+                changed = true;
+            } else if (in.op == ir::Op::Store8 ||
+                       in.op == ir::Op::Store8Ptr ||
+                       in.op == ir::Op::Store16Ptr) {
+                if (in.uses.size() != 2) continue;
+                int ptr = in.uses[0];
+                if (ptr < 0 || ptr >= nv || !isAddress16[(size_t)ptr])
+                    continue;
+                in.op = in.op == ir::Op::Store16Ptr ? ir::Op::Store16Operand
+                                                    : ir::Op::Store8Operand;
+                in.uses.erase(in.uses.begin());
+                in.operand = "(" + address16Operand[(size_t)ptr] + ")";
+                foldedAddress[(size_t)ptr] = 1;
+                changed = true;
+            } else if (in.op == ir::Op::Store8Operand) {
+                if (in.uses.size() != 1) continue;
+                int src = in.uses[0];
+                if (widthOf(src) != 1 || !isConst8[(size_t)src])
+                    continue;
+                in.op = ir::Op::Store8OperandImm;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            } else if (in.op == ir::Op::Store16Operand) {
+                if (in.uses.size() != 1) continue;
+                int src = in.uses[0];
+                if (widthOf(src) != 2 || !isConst16[(size_t)src])
+                    continue;
+                in.op = ir::Op::Store16OperandImm;
+                in.uses.clear();
+                in.imm = constVal[(size_t)src];
+                changed = true;
+            }
+        }
+    }
+    if (!changed) return true;
+    std::vector<int> useCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int v : in.uses) {
+                if (v >= 0 && v < nv) useCount[(size_t)v]++;
+            }
+        }
+    }
+    for (ir::Block& b : function.blocks) {
+        std::vector<ir::Inst> out;
+        out.reserve(b.insts.size());
+        for (ir::Inst& in : b.insts) {
+            if (in.defs.size() == 1) {
+                int v = in.defs[0];
+                bool deadConst = false;
+                if (v >= 0 && v < nv &&
+                    defCount[(size_t)v] == 1 &&
+                    useCount[(size_t)v] == 0) {
+                    if (in.op == ir::Op::Init8Const &&
+                        isConst8[(size_t)v]) {
+                        deadConst = true;
+                    } else if (in.op == ir::Op::Init16Const &&
+                               isConst16[(size_t)v]) {
+                        deadConst = true;
+                    } else if (in.op == ir::Op::Init16Operand &&
+                               foldedAddress[(size_t)v]) {
+                        deadConst = true;
+                    }
+                }
+                if (deadConst) continue;
+            }
+            out.push_back(std::move(in));
+        }
+        b.insts = std::move(out);
+    }
+    return true;
+}
+
+// Eliminate redundant pure computations and pointer loads.  Availability is
+// propagated through edges whose destination block has exactly one
+// predecessor; blocks with several predecessors start from an empty set.
+// That is deliberately conservative (it never claims a value is available at
+// a join), but it catches the common "condition + body" pattern where the body
+// recomputes the expression already loaded by the condition.
+bool CodeGen::foldIRExpressions(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    const int nb = (int)function.blocks.size();
+    if (nv == 0 || nb == 0) return true;
+
+    int totalInsts = 0;
+    for (const ir::Block& b : function.blocks)
+        totalInsts += (int)b.insts.size();
+
+    auto isCSEOp = [](ir::Op op) {
+        switch (op) {
+            case ir::Op::Add8:
+            case ir::Op::Sub8:
+            case ir::Op::And8:
+            case ir::Op::Or8:
+            case ir::Op::Xor8:
+            case ir::Op::Shl8:
+            case ir::Op::Shr8:
+            case ir::Op::Sar8:
+            case ir::Op::Mul8:
+            case ir::Op::DivU8:
+            case ir::Op::DivS8:
+            case ir::Op::ModU8:
+            case ir::Op::ModS8:
+            case ir::Op::Neg8:
+            case ir::Op::Not8:
+            case ir::Op::Add8Imm:
+            case ir::Op::Sub8Imm:
+            case ir::Op::And8Imm:
+            case ir::Op::Or8Imm:
+            case ir::Op::Xor8Imm:
+            case ir::Op::Inc8:
+            case ir::Op::Dec8:
+            case ir::Op::Inc16:
+            case ir::Op::Dec16:
+            case ir::Op::ZeroExtend8:
+            case ir::Op::SignExtend8:
+            case ir::Op::Truncate16To8:
+            case ir::Op::Add16:
+            case ir::Op::Sub16:
+            case ir::Op::And16:
+            case ir::Op::Or16:
+            case ir::Op::Xor16:
+            case ir::Op::Shl16:
+            case ir::Op::Shr16:
+            case ir::Op::Sar16:
+            case ir::Op::Mul16:
+            case ir::Op::DivU16:
+            case ir::Op::DivS16:
+            case ir::Op::ModU16:
+            case ir::Op::ModS16:
+            case ir::Op::Neg16:
+            case ir::Op::Not16:
+            case ir::Op::Load8Ptr:
+            case ir::Op::Load16Ptr:
+                return true;
+            default:
+                return false;
+        }
+    };
+
+    auto isLoad = [](ir::Op op) {
+        return op == ir::Op::Load8Ptr || op == ir::Op::Load16Ptr;
+    };
+
+    auto writesMemory = [](const ir::Inst& in) {
+        switch (in.op) {
+            case ir::Op::Store8:
+            case ir::Op::Store8Ptr:
+            case ir::Op::Store16Ptr:
+            case ir::Op::Store8Operand:
+            case ir::Op::Store16Operand:
+            case ir::Op::Store8OperandImm:
+            case ir::Op::Store16OperandImm:
+            case ir::Op::CopyBlock:
+            case ir::Op::CopyBlockAddr:
+            case ir::Op::Call:
+            case ir::Op::CallIndirectBC:
+                return true;
+            case ir::Op::AsmBlock:
+                return !in.asmPure;
+            default:
+                return false;
+        }
+    };
+
+    auto commutative = [](ir::Op op) {
+        switch (op) {
+            case ir::Op::Add8:
+            case ir::Op::And8:
+            case ir::Op::Or8:
+            case ir::Op::Xor8:
+            case ir::Op::Mul8:
+            case ir::Op::Add16:
+            case ir::Op::And16:
+            case ir::Op::Or16:
+            case ir::Op::Xor16:
+            case ir::Op::Mul16:
+                return true;
+            default:
+                return false;
+        }
+    };
+
+    struct CandInfo {
+        bool candidate = false;
+        bool memory = false;
+        int result = -1;
+        std::string key;
+        std::vector<int> operands;
+    };
+
+    for (int round = 0; round <= totalInsts; ++round) {
+        std::vector<int> defCount((size_t)nv, 0);
+        std::vector<char> forcedVReg((size_t)nv, 0);
+        for (const ir::Block& b : function.blocks) {
+            for (const ir::Inst& in : b.insts) {
+                for (int d : in.defs)
+                    if (d >= 0 && d < nv) defCount[(size_t)d]++;
+                for (const auto& f : in.forced)
+                    if (f.first >= 0 && f.first < nv)
+                        forcedVReg[(size_t)f.first] = 1;
+            }
+        }
+
+        std::vector<char> isConst((size_t)nv, 0);
+        std::vector<int> constWidth((size_t)nv, 0);
+        std::vector<int64_t> constVal((size_t)nv, 0);
+        for (const ir::Block& b : function.blocks) {
+            for (const ir::Inst& in : b.insts) {
+                if (in.defs.size() != 1) continue;
+                int v = in.defs[0];
+                if (v < 0 || v >= nv || forcedVReg[(size_t)v] ||
+                    defCount[(size_t)v] != 1)
+                    continue;
+                int width = function.vregs[(size_t)v].width;
+                if (in.op == ir::Op::Init8Const && width == 1) {
+                    isConst[(size_t)v] = 1;
+                    constWidth[(size_t)v] = 1;
+                    constVal[(size_t)v] = in.imm & 0xFF;
+                } else if (in.op == ir::Op::Init16Const && width == 2) {
+                    isConst[(size_t)v] = 1;
+                    constWidth[(size_t)v] = 2;
+                    constVal[(size_t)v] = in.imm & 0xFFFF;
+                }
+            }
+        }
+
+        auto token = [&](int v) {
+            if (v >= 0 && v < nv && isConst[(size_t)v]) {
+                return std::string("c") + std::to_string(constWidth[(size_t)v]) +
+                       ":" + std::to_string(constVal[(size_t)v]);
+            }
+            return std::string("v") + std::to_string(v);
+        };
+
+        std::vector<std::vector<CandInfo>> infos((size_t)nb);
+        std::vector<CandInfo> byVReg((size_t)nv);
+        for (int b = 0; b < nb; ++b) {
+            infos[(size_t)b].resize(function.blocks[(size_t)b].insts.size());
+            for (size_t i = 0; i < function.blocks[(size_t)b].insts.size();
+                 ++i) {
+                const ir::Inst& in = function.blocks[(size_t)b].insts[i];
+                CandInfo ci;
+                if (in.defs.size() == 1 && isCSEOp(in.op)) {
+                    int d = in.defs[0];
+                    bool bad = d < 0 || d >= nv ||
+                               defCount[(size_t)d] != 1 ||
+                               forcedVReg[(size_t)d] || !in.forced.empty();
+                    if (!bad) {
+                        for (int u : in.uses) {
+                            if (u == d || (u >= 0 && u < nv &&
+                                           forcedVReg[(size_t)u])) {
+                                bad = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!bad) {
+                        ci.candidate = true;
+                        ci.memory = isLoad(in.op);
+                        ci.result = d;
+                        ci.operands = in.uses;
+                        std::vector<std::string> toks;
+                        for (int u : in.uses) toks.push_back(token(u));
+                        if (commutative(in.op) && toks.size() == 2)
+                            std::sort(toks.begin(), toks.end());
+                        std::string key = std::to_string((int)in.op) + "|" +
+                                          std::to_string(
+                                              function.vregs[(size_t)d].width) +
+                                          "|";
+                        for (const std::string& t : toks) key += t + ",";
+                        key += "|i" + std::to_string(in.imm);
+                        key += "|o" + std::to_string(in.operand.size()) + ":" +
+                               in.operand;
+                        key += "|p" + std::to_string(in.operand2.size()) + ":" +
+                               in.operand2;
+                        key += "|c" + std::to_string((int)in.cond) +
+                               (in.signedCmp ? "s1" : "s0");
+                        ci.key = key;
+                    }
+                }
+                infos[(size_t)b][i] = ci;
+                if (ci.candidate) byVReg[(size_t)ci.result] = ci;
+            }
+        }
+
+        std::vector<std::vector<int>> preds((size_t)nb);
+        for (int b = 0; b < nb; ++b) {
+            for (int s : function.blocks[(size_t)b].succ)
+                if (s >= 0 && s < nb) preds[(size_t)s].push_back(b);
+        }
+        std::vector<char> reachable((size_t)nb, 0);
+        {
+            std::vector<int> stack;
+            stack.push_back(0);
+            reachable[0] = 1;
+            while (!stack.empty()) {
+                int b = stack.back();
+                stack.pop_back();
+                for (int s : function.blocks[(size_t)b].succ) {
+                    if (s >= 0 && s < nb && !reachable[(size_t)s]) {
+                        reachable[(size_t)s] = 1;
+                        stack.push_back(s);
+                    }
+                }
+            }
+        }
+
+        using Avail = std::unordered_map<std::string, int>;
+        std::vector<Avail> in((size_t)nb), out((size_t)nb);
+        std::vector<std::unordered_set<int>> blockUsed((size_t)nb);
+        for (int b = 0; b < nb; ++b) {
+            for (const ir::Inst& in : function.blocks[(size_t)b].insts)
+                for (int u : in.uses)
+                    if (u >= 0 && u < nv) blockUsed[(size_t)b].insert(u);
+        }
+        auto killVReg = [&](Avail& a, int v) {
+            for (auto it = a.begin(); it != a.end();) {
+                int r = it->second;
+                bool kill = (r == v);
+                if (!kill && r >= 0 && r < nv) {
+                    const CandInfo& ci = byVReg[(size_t)r];
+                    for (int u : ci.operands) {
+                        if (u == v) {
+                            kill = true;
+                            break;
+                        }
+                    }
+                }
+                if (kill)
+                    it = a.erase(it);
+                else
+                    ++it;
+            }
+        };
+        auto killMemory = [&](Avail& a) {
+            for (auto it = a.begin(); it != a.end();) {
+                int r = it->second;
+                if (r >= 0 && r < nv && byVReg[(size_t)r].memory)
+                    it = a.erase(it);
+                else
+                    ++it;
+            }
+        };
+        auto transfer = [&](const Avail& start, int b) {
+            Avail a = start;
+            for (size_t i = 0; i < function.blocks[(size_t)b].insts.size();
+                 ++i) {
+                const ir::Inst& in = function.blocks[(size_t)b].insts[i];
+                for (int d : in.defs) killVReg(a, d);
+                if (writesMemory(in)) killMemory(a);
+                const CandInfo& ci = infos[(size_t)b][i];
+                if (ci.candidate) a[ci.key] = ci.result;
+            }
+            // Carrying a loaded value through an intervening conditional
+            // block that does not use it forces the allocator to preserve it
+            // across the other branch (or to spill it).  Reloading in the
+            // later block is cheaper for this pattern; keep the candidate
+            // when the block itself uses it.
+            if (function.blocks[(size_t)b].succ.size() > 1) {
+                for (auto it = a.begin(); it != a.end();) {
+                    int r = it->second;
+                    auto old = start.find(it->first);
+                    if (r >= 0 && r < nv &&
+                        byVReg[(size_t)r].memory &&
+                        old != start.end() && old->second == r &&
+                        blockUsed[(size_t)b].count(r) == 0) {
+                        it = a.erase(it);
+                    } else {
+                        ++it;
+                    }
+                }
+            }
+            return a;
+        };
+
+        for (int pass = 0; pass < nb + 2; ++pass) {
+            bool changed = false;
+            for (int b = 0; b < nb; ++b) {
+                Avail nextIn;
+                if (b != 0 && reachable[(size_t)b] &&
+                    preds[(size_t)b].size() == 1) {
+                    int p = preds[(size_t)b][0];
+                    if (reachable[(size_t)p]) nextIn = out[(size_t)p];
+                }
+                Avail nextOut = transfer(nextIn, b);
+                if (nextIn != in[(size_t)b] ||
+                    nextOut != out[(size_t)b]) {
+                    in[(size_t)b] = std::move(nextIn);
+                    out[(size_t)b] = std::move(nextOut);
+                    changed = true;
+                }
+            }
+            if (!changed) break;
+        }
+
+        bool found = false;
+        int matchBlock = -1, matchInst = -1, matchDef = -1, matchValue = -1;
+        for (int b = 0; b < nb && !found; ++b) {
+            if (!reachable[(size_t)b]) continue;
+            Avail avail = in[(size_t)b];
+            for (size_t i = 0; i < function.blocks[(size_t)b].insts.size();
+                 ++i) {
+                const ir::Inst& in = function.blocks[(size_t)b].insts[i];
+                for (int d : in.defs) killVReg(avail, d);
+                if (writesMemory(in)) killMemory(avail);
+                const CandInfo& ci = infos[(size_t)b][i];
+                if (!ci.candidate) continue;
+                auto it = avail.find(ci.key);
+                if (it != avail.end() && it->second != ci.result) {
+                    int v = it->second;
+                    if (v >= 0 && v < nv && defCount[(size_t)v] == 1 &&
+                        byVReg[(size_t)v].candidate &&
+                        function.vregs[(size_t)v].width ==
+                            function.vregs[(size_t)ci.result].width) {
+                        found = true;
+                        matchBlock = b;
+                        matchInst = (int)i;
+                        matchDef = ci.result;
+                        matchValue = v;
+                        break;
+                    }
+                }
+                avail[ci.key] = ci.result;
+            }
+        }
+        if (!found) return true;
+
+        for (ir::Block& b : function.blocks) {
+            for (ir::Inst& in : b.insts) {
+                for (int& u : in.uses)
+                    if (u == matchDef) u = matchValue;
+            }
+        }
+        auto& list = function.blocks[(size_t)matchBlock].insts;
+        if (matchInst < 0 || matchInst >= (int)list.size() ||
+            list[(size_t)matchInst].defs.size() != 1 ||
+            list[(size_t)matchInst].defs[0] != matchDef) {
+            return true;
+        }
+        list.erase(list.begin() + matchInst);
+    }
+    return true;
+}
+
+// The byte/word arithmetic templates load the left operand into the
+// accumulator (A or HL) and leave the result there; the right operand is
+// forbidden in that register.  If the right operand is defined by an
+// instruction that clobbers the accumulator, the left operand is also
+// forced out of it, so neither operand can use the accumulator.  For a
+// commutative operation, swap the operands in that case.
+bool CodeGen::foldIRCommutative(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    auto commutative = [](ir::Op op) {
+        switch (op) {
+            case ir::Op::Add8:
+            case ir::Op::And8:
+            case ir::Op::Or8:
+            case ir::Op::Xor8:
+            case ir::Op::Mul8:
+            case ir::Op::Add16:
+            case ir::Op::And16:
+            case ir::Op::Or16:
+            case ir::Op::Xor16:
+            case ir::Op::Mul16:
+                return true;
+            default:
+                return false;
+        }
+    };
+    for (ir::Block& b : function.blocks) {
+        const int n = (int)b.insts.size();
+        // The latest definition before the current instruction is what matters
+        // here.  A variable can be assigned several times in the same block;
+        // the earlier implementation skipped every such operand, even though
+        // the definition that reaches this operation is known.
+        std::vector<int> lastDef((size_t)nv, -1);
+        for (int i = 0; i < n; ++i) {
+            ir::Inst& in = b.insts[(size_t)i];
+            int left = -1, right = -1;
+            if (commutative(in.op) && in.uses.size() == 2) {
+                left = in.uses[0];
+                right = in.uses[1];
+            }
+            int width = 0;
+            bool swap = false;
+            if (left != right && left >= 0 && right >= 0 && left < nv &&
+                right < nv) {
+                width = function.vregs[(size_t)left].width;
+                if ((width == 1 || width == 2) &&
+                    function.vregs[(size_t)right].width == width) {
+                    bool definesOperand = false;
+                    for (int d : in.defs) {
+                        if (d == left || d == right) {
+                            definesOperand = true;
+                            break;
+                        }
+                    }
+                    int leftDef = lastDef[(size_t)left];
+                    int rightDef = lastDef[(size_t)right];
+                    bool rightLater = rightDef >= 0 &&
+                                      (leftDef < 0 || rightDef > leftDef);
+                    if (!definesOperand && rightLater) {
+                        const ir::Inst& defIn = b.insts[(size_t)rightDef];
+                        if (width == 2 ? ir::clobbersHL(defIn)
+                                       : ir::clobbersA(defIn)) {
+                            swap = true;
+                        }
+                    }
+                }
+            }
+            if (swap) std::swap(in.uses[0], in.uses[1]);
+            for (int d : in.defs) {
+                if (d >= 0 && d < nv) lastDef[(size_t)d] = i;
+            }
+        }
+    }
+    return true;
+}
+
+// A local copy of a still-available vreg is usually an artifact of assignment
+// lowering.  When the destination has no uses outside this block, replace the
+// uses that see this copy with the source and delete the Move.  Unlike a
+// defCount==1 copy fold this also handles mutable locals whose earlier value
+// was used before this assignment.
+bool CodeGen::foldIRMoves(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    auto contains = [](const std::vector<int>& v, int x) {
+        for (int u : v)
+            if (u == x) return true;
+        return false;
+    };
+    std::vector<char> forcedVReg((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (const auto& f : in.forced)
+                if (f.first >= 0 && f.first < nv)
+                    forcedVReg[(size_t)f.first] = 1;
+        }
+    }
+
+    for (;;) {
+        bool removed = false;
+        for (int bi = 0;
+             bi < (int)function.blocks.size() && !removed; ++bi) {
+            auto& insts = function.blocks[(size_t)bi].insts;
+            for (int i = 0; i < (int)insts.size() && !removed; ++i) {
+                const ir::Inst& mv = insts[(size_t)i];
+                if ((mv.op != ir::Op::Move8 && mv.op != ir::Op::Move16) ||
+                    mv.defs.size() != 1 || mv.uses.size() != 1 ||
+                    !mv.forced.empty())
+                    continue;
+                int t = mv.defs[0];
+                int s = mv.uses[0];
+                if (t < 0 || t >= nv || s < 0 || s >= nv || t == s)
+                    continue;
+                int width = function.vregs[(size_t)t].width;
+                if ((width != 1 && width != 2) ||
+                    function.vregs[(size_t)s].width != width)
+                    continue;
+                if (forcedVReg[(size_t)t] || forcedVReg[(size_t)s])
+                    continue;
+
+                bool usedElsewhere = false;
+                for (int b2 = 0;
+                     b2 < (int)function.blocks.size() && !usedElsewhere;
+                     ++b2) {
+                    if (b2 == bi) continue;
+                    for (const ir::Inst& in :
+                         function.blocks[(size_t)b2].insts) {
+                        if (contains(in.uses, t)) {
+                            usedElsewhere = true;
+                            break;
+                        }
+                    }
+                }
+                if (usedElsewhere) continue;
+
+                struct UseSite { int inst; int use; };
+                std::vector<UseSite> sites;
+                bool ok = true;
+                for (int j = i + 1; j < (int)insts.size(); ++j) {
+                    const ir::Inst& in = insts[(size_t)j];
+                    if (contains(in.defs, s)) {
+                        ok = false;
+                        break;
+                    }
+                    if (contains(in.defs, t)) {
+                        if (contains(in.uses, t)) ok = false;
+                        break;
+                    }
+                    for (int ui = 0; ui < (int)in.uses.size(); ++ui) {
+                        if (in.uses[(size_t)ui] == t)
+                            sites.push_back({j, ui});
+                    }
+                }
+                if (!ok) continue;
+
+                for (const UseSite& site : sites)
+                    insts[(size_t)site.inst].uses[(size_t)site.use] = s;
+                insts.erase(insts.begin() + i);
+                removed = true;
+            }
+        }
+        if (!removed) break;
+    }
+    return true;
+}
+
+// Move an in-place pointer update after the uses of the copy that was made
+// for a post-increment expression.  For
+//
+//     t = p; p++; ... load/store through t ...
+//
+// the load/store can use p directly before the increment, so t disappears.
+// This is what lets a loop such as *dst++ = *src++ keep both pointers, the
+// count and the byte in HL/DE/BC/A without spilling.
+bool CodeGen::foldPostIncrements(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    int totalInsts = 0;
+    for (const ir::Block& b : function.blocks)
+        totalInsts += (int)b.insts.size();
+
+    auto contains = [](const std::vector<int>& v, int x) {
+        for (int y : v)
+            if (y == x) return true;
+        return false;
+    };
+
+    for (int round = 0; round <= totalInsts; ++round) {
+        std::vector<int> defCount((size_t)nv, 0);
+        std::vector<char> forcedVReg((size_t)nv, 0);
+        for (const ir::Block& b : function.blocks) {
+            for (const ir::Inst& in : b.insts) {
+                for (int d : in.defs)
+                    if (d >= 0 && d < nv) defCount[(size_t)d]++;
+                for (const auto& f : in.forced)
+                    if (f.first >= 0 && f.first < nv)
+                        forcedVReg[(size_t)f.first] = 1;
+            }
+        }
+
+        bool changed = false;
+        for (int bi = 0; bi < (int)function.blocks.size() && !changed; ++bi) {
+            auto& insts = function.blocks[(size_t)bi].insts;
+            for (int i = 0; i < (int)insts.size() && !changed; ++i) {
+                const ir::Inst& mv = insts[(size_t)i];
+                if (mv.op != ir::Op::Move16 || mv.defs.size() != 1 ||
+                    mv.uses.size() != 1 || !mv.forced.empty())
+                    continue;
+                int t = mv.defs[0];
+                int p = mv.uses[0];
+                if (t < 0 || t >= nv || p < 0 || p >= nv || t == p)
+                    continue;
+                if (defCount[(size_t)t] != 1 || forcedVReg[(size_t)t] ||
+                    forcedVReg[(size_t)p])
+                    continue;
+                if (function.vregs[(size_t)t].width != 2 ||
+                    function.vregs[(size_t)p].width != 2)
+                    continue;
+
+                // The dead-after-value copy must only be used in this block.
+                int lastT = -1;
+                bool allUsesHere = true;
+                for (int b2 = 0;
+                     b2 < (int)function.blocks.size() && allUsesHere; ++b2) {
+                    const auto& other = function.blocks[(size_t)b2].insts;
+                    for (int k = 0; k < (int)other.size(); ++k) {
+                        if (!contains(other[(size_t)k].uses, t)) continue;
+                        if (b2 != bi) {
+                            allUsesHere = false;
+                            break;
+                        }
+                        if (k > lastT) lastT = k;
+                    }
+                }
+                if (!allUsesHere || lastT < 0) continue;
+                // A terminator cannot be crossed.  The last instruction of a
+                // valid block is its terminator.
+                if (lastT >= (int)insts.size() - 1) continue;
+
+                int j = -1;
+                for (int k = i + 1; k < (int)insts.size(); ++k) {
+                    if (contains(insts[(size_t)k].defs, p)) {
+                        j = k;
+                        break;
+                    }
+                }
+                if (j < 0) continue;
+                const ir::Inst& upd = insts[(size_t)j];
+                if (upd.defs.size() != 1 || upd.uses.size() != 1 ||
+                    upd.defs[0] != p || upd.uses[0] != p ||
+                    !upd.forced.empty())
+                    continue;
+                if (upd.op != ir::Op::Inc16 && upd.op != ir::Op::Dec16)
+                    continue;
+
+                if (lastT > j) {
+                    bool conflict = false;
+                    for (int k = j + 1; k <= lastT; ++k) {
+                        if (contains(insts[(size_t)k].uses, p) ||
+                            contains(insts[(size_t)k].defs, p)) {
+                            conflict = true;
+                            break;
+                        }
+                    }
+                    if (conflict) continue;
+                    ir::Inst moved = std::move(insts[(size_t)j]);
+                    insts.erase(insts.begin() + j);
+                    insts.insert(insts.begin() + lastT, std::move(moved));
+                }
+
+                for (ir::Block& b2 : function.blocks) {
+                    for (ir::Inst& in2 : b2.insts) {
+                        for (int& u : in2.uses)
+                            if (u == t) u = p;
+                    }
+                }
+                insts.erase(insts.begin() + i);
+                changed = true;
+            }
+        }
+        if (!changed) return true;
+    }
+    return true;
+}
+
+bool CodeGen::allocateIRWithSpills(ir::Function& function,
+                                   std::vector<ir::Reg>& assignment) {
+    size_t tempsBefore = temps_.size();
+    if (opts_.optimize) {
+        if (!foldIRConstants(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldPostIncrements(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRExpressions(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRConstants(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRCommutative(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRMoves(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+    }
+    if (!spillLiveAroundAsm(function)) {
+        temps_.resize(tempsBefore);
+        return false;
+    }
+    // IX is an extra register, not part of the normal -O allocation.  At -O2
+    // try the ordinary pairs first and only allow IX if that cannot colour a
+    // function.  This keeps -O2 output identical to -O unless the extra pair
+    // is actually needed.
+    const uint32_t ixBit = 1u << (int)ir::Reg::IX;
+    bool ixWasReserved = (function.reserved & ixBit) != 0;
+    bool tryWithoutIX = opts_.optimize2 && !ixWasReserved;
+    if (tryWithoutIX) function.reserved |= ixBit;
+    if (ir::allocate(function, assignment, opts_.optimize)) return true;
+    if (tryWithoutIX) {
+        function.reserved &= ~ixBit;
+        if (ir::allocate(function, assignment, opts_.optimize)) return true;
+    }
+    std::unordered_set<int> forced;
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (const auto& f : in.forced) forced.insert(f.first);
+        }
+    }
+    std::unordered_set<int> spilled;
+    std::unordered_set<int> spillTemps;
+    auto addVReg = [&](int width) {
+        int id = (int)function.vregs.size();
+        ir::VReg v;
+        v.width = width;
+        function.vregs.push_back(v);
+        return id;
+    };
+    while (true) {
+        if (ir::allocate(function, assignment, opts_.optimize)) return true;
+        std::vector<int> score(function.vregs.size(), 0);
+        for (const ir::Block& b : function.blocks) {
+            for (const ir::Inst& in : b.insts) {
+                for (int v : in.uses) {
+                    if (v < 0 || v >= (int)score.size()) continue;
+                    if (spilled.count(v) || spillTemps.count(v) ||
+                        forced.count(v)) {
+                        continue;
+                    }
+                    score[(size_t)v]++;
+                }
+                for (int v : in.defs) {
+                    if (v < 0 || v >= (int)score.size()) continue;
+                    if (spilled.count(v) || spillTemps.count(v) ||
+                        forced.count(v)) {
+                        continue;
+                    }
+                    score[(size_t)v]++;
+                }
+            }
+        }
+        int best = -1;
+        for (int passWidth = 2; passWidth >= 1 && best < 0; --passWidth) {
+            for (int v = 0; v < (int)function.vregs.size(); ++v) {
+                if (function.vregs[(size_t)v].width != passWidth) continue;
+                if (spilled.count(v) || spillTemps.count(v) ||
+                    forced.count(v)) {
+                    continue;
+                }
+                if (score[(size_t)v] <= 0) continue;
+                if (best < 0 || score[(size_t)v] > score[(size_t)best])
+                    best = v;
+            }
+        }
+        if (best < 0) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        int width = function.vregs[(size_t)best].width;
+        std::string label = allocTemp((size_t)width);
+        spilled.insert(best);
+        for (ir::Block& b : function.blocks) {
+            std::vector<ir::Inst> out;
+            out.reserve(b.insts.size() * 3);
+            for (ir::Inst& in : b.insts) {
+                bool hasUse = false;
+                bool hasDef = false;
+                for (int v : in.uses)
+                    if (v == best) hasUse = true;
+                for (int v : in.defs)
+                    if (v == best) hasDef = true;
+                int temp = -1;
+                if (hasUse || hasDef) {
+                    temp = addVReg(width);
+                    spillTemps.insert(temp);
+                }
+                if (hasUse) {
+                    ir::Inst ld;
+                    ld.op = width == 1 ? ir::Op::Init8Operand
+                                       : ir::Op::Init16Operand;
+                    ld.defs.push_back(temp);
+                    ld.operand = "(" + label + ")";
+                    // A 16-bit indirect call keeps its target in a virtual
+                    // register until the call, after SetArgHL has placed the
+                    // argument in HL.  If that target is reloaded directly
+                    // before CallIndirectBC, the reload could use HL and
+                    // destroy the argument.  Hoist the reload above the
+                    // argument setup so the target is live across SetArgHL
+                    // and the allocator's clobber rule keeps it out of HL.
+                    bool beforeArgSetup = false;
+                    if (in.op == ir::Op::CallIndirectBC && !out.empty() &&
+                        (out.back().op == ir::Op::SetArgHL ||
+                         out.back().op == ir::Op::SetArgHLImm)) {
+                        beforeArgSetup = true;
+                    }
+                    if (beforeArgSetup) {
+                        ir::Inst setup = std::move(out.back());
+                        out.pop_back();
+                        out.push_back(std::move(ld));
+                        out.push_back(std::move(setup));
+                    } else {
+                        out.push_back(std::move(ld));
+                    }
+                }
+                for (int& v : in.uses)
+                    if (v == best) v = temp;
+                for (int& v : in.defs)
+                    if (v == best) v = temp;
+                out.push_back(std::move(in));
+                if (hasDef) {
+                    ir::Inst st;
+                    st.op = width == 1 ? ir::Op::Store8Operand
+                                       : ir::Op::Store16Operand;
+                    st.uses.push_back(temp);
+                    st.operand = "(" + label + ")";
+                    out.push_back(std::move(st));
+                }
+            }
+            b.insts = std::move(out);
+        }
+    }
+}
+
+// Recognize the common "copy N bytes" helper and lower it to a dedicated IR
+// loop: block 0 initializes the two pointers and the counter, block 1 copies
+// and loops with DJNZ, and block 2 is the exit the caller closes with RET.
+// If the pattern does not match or the IR cannot be coloured/emitted, return
+// false and let the general IR backend handle the function.
+bool CodeGen::tryEmitCountedCopyFunction(TopDecl* td, Symbol* fn) {
+    if (!opts_.optimize || !td || !td->body || !fn || fn->name == "main" ||
+        fn->hasAsm || !fn->sig || !fn->sig->ret ||
+        !fn->sig->ret->isVoid()) {
+        return false;
+    }
+
+    std::vector<Stmt*> stmts;
+    if (td->body->kind == StmtKind::Block) stmts = td->body->stmts;
+    else stmts.push_back(td->body);
+
+    auto unwrap = [](Expr* e) {
+        while (e && e->kind == ExprKind::Cast && e->a) e = e->a;
+        return e;
+    };
+    auto identSym = [&](Expr* e) -> Symbol* {
+        e = unwrap(e);
+        return (e && e->kind == ExprKind::Ident) ? e->sym : nullptr;
+    };
+
+    Stmt* loopStmt = nullptr;
+    CountedCopyLoop info;
+    std::vector<Stmt*> preAssigns;
+    bool sawReturn = false;
+    for (Stmt* st : stmts) {
+        if (!st) continue;
+        if (st->kind == StmtKind::Decl) {
+            for (Declarator* d : st->decls) {
+                if (!d) continue;
+                if (d->init || (d->symbol && d->symbol->hasInit)) return false;
+            }
+            continue;
+        }
+        if (loopStmt) {
+            if (st->kind == StmtKind::Return && !st->expr && !sawReturn) {
+                sawReturn = true;
+                continue;
+            }
+            return false;
+        }
+        if (st->kind == StmtKind::For) {
+            if (!matchCountedCopyLoop(st, info)) return false;
+            loopStmt = st;
+            continue;
+        }
+        if (st->kind == StmtKind::Expr) {
+            preAssigns.push_back(st);
+            continue;
+        }
+        return false;
+    }
+    if (!loopStmt) return false;
+
+    struct PtrSource {
+        Symbol* param = nullptr;
+        int paramIdx = -1;
+        std::string simple;
+    };
+    Symbol* pointers[2] = { info.dst, info.src };
+    PtrSource sources[2];
+    bool haveInit[2] = { false, false };
+
+    auto referencesLocal = [&](Expr* e) -> bool {
+        std::unordered_map<Symbol*, int> counts;
+        std::unordered_set<Symbol*> taken;
+        collectSymbolInfoExpr(e, counts, taken);
+        for (const auto& kv : counts)
+            if (kv.first && kv.first->kind == SymKind::Local) return true;
+        for (Symbol* sym : taken)
+            if (sym && sym->kind == SymKind::Local) return true;
+        return false;
+    };
+    auto addressOperand = [&](Expr* expr, std::string& op) -> bool {
+        Expr* e = unwrap(expr);
+        if (!e) return false;
+        if (e->isAddrConst && !e->constLabel.empty()) {
+            op = reloc(e->constLabel, e->constVal);
+            return true;
+        }
+        Type* t = e->type;
+        if ((!t || !t->isArray()) && e->sym) t = e->sym->type;
+        std::string lbl;
+        int64_t off = 0;
+        if (t && t->isArray() && lvalueAddrConst(e, lbl, off)) {
+            op = reloc(lbl, off);
+            return true;
+        }
+        if (e->kind == ExprKind::Unary && e->op == Tok::Amp) {
+            Expr* base = unwrap(e->a);
+            if (base && lvalueAddrConst(base, lbl, off)) {
+                op = reloc(lbl, off);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    for (Stmt* st : preAssigns) {
+        if (!st || st->kind != StmtKind::Expr || !st->expr) return false;
+        Expr* e = st->expr;
+        if (e->kind != ExprKind::Assign || e->op != Tok::Assign) return false;
+        Symbol* lhs = identSym(e->a);
+        if (!lhs) return false;
+        int idx = -1;
+        if (lhs == pointers[0]) idx = 0;
+        else if (lhs == pointers[1]) idx = 1;
+        else return false;
+        if (lhs->kind != SymKind::Local || haveInit[idx]) return false;
+        Symbol* rhsParam = identSym(e->b);
+        if (rhsParam && rhsParam->kind == SymKind::Param) {
+            sources[idx].param = rhsParam;
+        } else {
+            if (referencesLocal(e->b)) return false;
+            std::string op;
+            if (!addressOperand(e->b, op)) {
+                op = simple16(e->b);
+                if (op.empty()) {
+                    Expr* ur = unwrap(e->b);
+                    if (ur != e->b) op = simple16(ur);
+                }
+            }
+            if (op.empty()) return false;
+            sources[idx].simple = op;
+        }
+        haveInit[idx] = true;
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        if (!pointers[i]) return false;
+        if (pointers[i]->kind == SymKind::Param) {
+            sources[i].param = pointers[i];
+        } else if (pointers[i]->kind == SymKind::Local) {
+            if (pointers[i]->isStatic || pointers[i]->isVolatile ||
+                pointers[i]->addressTaken || !haveInit[i]) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        if (sources[i].param) {
+            if (!sources[i].param->type ||
+                sources[i].param->type->size() != 2) {
+                return false;
+            }
+        } else if (sources[i].simple.empty()) {
+            return false;
+        }
+    }
+
+    Symbol* counter = info.counter;
+    if (!counter || counter->kind != SymKind::Local || counter->isStatic ||
+        counter->isVolatile || counter->addressTaken) {
+        return false;
+    }
+
+    auto paramIndex = [&](Symbol* p) -> int {
+        for (size_t i = 0; i < fn->params.size(); ++i)
+            if (fn->params[i] == p) return (int)i;
+        return -1;
+    };
+    for (int i = 0; i < 2; ++i) {
+        if (!sources[i].param) continue;
+        sources[i].paramIdx = paramIndex(sources[i].param);
+        if (sources[i].paramIdx < 0) return false;
+        if (sources[i].paramIdx > 0 && sources[i].param->label.empty())
+            return false;
+    }
+
+    bool dstFromHL = sources[0].paramIdx == 0;
+    bool srcFromHL = sources[1].paramIdx == 0;
+    if (dstFromHL && srcFromHL) return false;
+    bool dstInHL = dstFromHL || !srcFromHL;
+    if ((dstFromHL && !dstInHL) || (srcFromHL && dstInHL)) return false;
+
+    // Build the loop as IR and let the graph allocator place the virtual
+    // registers.  If this subset cannot be coloured, the general IR backends
+    // handle the function.
+    {
+        ir::Function function;
+        function.vregs.resize(4);
+        function.vregs[0].width = 2;  // destination pointer
+        function.vregs[1].width = 2;  // source pointer
+        function.vregs[2].width = 1;  // byte counter
+        function.vregs[3].width = 1;  // copied byte
+        function.blocks.resize(3);
+
+        auto addInit = [&](int v, const PtrSource& s) {
+            ir::Inst in;
+            in.defs.push_back(v);
+            if (s.param && s.paramIdx == 0) {
+                in.op = ir::Op::Init16FromHL;
+                in.forced.push_back({v, ir::Reg::HL});
+            } else {
+                in.op = ir::Op::Init16Operand;
+                in.operand =
+                    s.param ? ("(" + s.param->label + ")") : s.simple;
+            }
+            function.blocks[0].insts.push_back(in);
+        };
+        addInit(0, sources[0]);
+        addInit(1, sources[1]);
+        {
+            ir::Inst in;
+            in.op = ir::Op::Init8Const;
+            in.defs.push_back(2);
+            in.imm = info.count;
+            function.blocks[0].insts.push_back(in);
+        }
+        {
+            ir::Inst in;
+            in.op = ir::Op::Load8;
+            in.defs.push_back(3);
+            in.uses.push_back(1);
+            in.forced.push_back({3, ir::Reg::A});
+            function.blocks[1].insts.push_back(in);
+        }
+        {
+            ir::Inst in;
+            in.op = ir::Op::Store8;
+            in.uses.push_back(0);
+            in.uses.push_back(3);
+            in.forced.push_back({3, ir::Reg::A});
+            function.blocks[1].insts.push_back(in);
+        }
+        for (int i = 0; i < 2; ++i) {
+            ir::Inst in;
+            in.op = ir::Op::Inc16;
+            in.uses.push_back(i);
+            in.defs.push_back(i);
+            function.blocks[1].insts.push_back(in);
+        }
+        {
+            ir::Inst in;
+            in.op = ir::Op::Djnz;
+            in.uses.push_back(2);
+            in.forced.push_back({2, ir::Reg::B});
+            in.targetBlock = 1;
+            function.blocks[1].insts.push_back(in);
+        }
+        function.blocks[0].succ = {1};
+        function.blocks[1].succ = {1, 2};
+
+        std::vector<ir::Reg> regs;
+        if (ir::allocate(function, regs, opts_.optimize) &&
+            emitIRFunction(function, regs)) {
+            return true;
+        }
+    }
+
+    // The specialized IR path above is the only direct lowering for this
+    // kernel.  If it cannot be coloured or emitted, the caller falls back to
+    // the general IR path for the same function.
+    return false;
+}
+
+// Second migrated loop kernel: fill N bytes with one constant or direct byte
+// parameter.  The pointer may be a parameter or a local initialised before the
+// loop; the loop variable is a local byte counter.
+bool CodeGen::tryEmitCountedFillFunction(TopDecl* td, Symbol* fn) {
+    if (!opts_.optimize || !td || !td->body || !fn || fn->name == "main" ||
+        fn->hasAsm || !fn->sig || !fn->sig->ret ||
+        !fn->sig->ret->isVoid()) {
+        return false;
+    }
+
+    std::vector<Stmt*> stmts;
+    if (td->body->kind == StmtKind::Block) stmts = td->body->stmts;
+    else stmts.push_back(td->body);
+
+    auto unwrap = [](Expr* e) {
+        while (e && e->kind == ExprKind::Cast && e->a) e = e->a;
+        return e;
+    };
+    auto identSym = [&](Expr* e) -> Symbol* {
+        e = unwrap(e);
+        return (e && e->kind == ExprKind::Ident) ? e->sym : nullptr;
+    };
+    auto incSym = [&](Stmt* st) -> Symbol* {
+        if (!st || st->kind != StmtKind::Expr || !st->expr) return nullptr;
+        Expr* e = st->expr;
+        Expr* lv = nullptr;
+        if (e->kind == ExprKind::PostInc) lv = e->a;
+        else if (e->kind == ExprKind::Unary && e->op == Tok::PlusPlus)
+            lv = e->a;
+        else return nullptr;
+        return identSym(lv);
+    };
+    auto referencesLocal = [&](Expr* e) -> bool {
+        std::unordered_map<Symbol*, int> counts;
+        std::unordered_set<Symbol*> taken;
+        collectSymbolInfoExpr(e, counts, taken);
+        for (const auto& kv : counts)
+            if (kv.first && kv.first->kind == SymKind::Local) return true;
+        for (Symbol* sym : taken)
+            if (sym && sym->kind == SymKind::Local) return true;
+        return false;
+    };
+    auto addressOperand = [&](Expr* expr, std::string& op) -> bool {
+        Expr* e = unwrap(expr);
+        if (!e) return false;
+        if (e->isAddrConst && !e->constLabel.empty()) {
+            op = reloc(e->constLabel, e->constVal);
+            return true;
+        }
+        Type* t = e->type;
+        if ((!t || !t->isArray()) && e->sym) t = e->sym->type;
+        std::string lbl;
+        int64_t off = 0;
+        if (t && t->isArray() && lvalueAddrConst(e, lbl, off)) {
+            op = reloc(lbl, off);
+            return true;
+        }
+        if (e->kind == ExprKind::Unary && e->op == Tok::Amp) {
+            Expr* base = unwrap(e->a);
+            if (base && lvalueAddrConst(base, lbl, off)) {
+                op = reloc(lbl, off);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    Stmt* loopStmt = nullptr;
+    std::vector<Stmt*> preAssigns;
+    bool sawReturn = false;
+    for (Stmt* st : stmts) {
+        if (!st) continue;
+        if (st->kind == StmtKind::Decl) {
+            for (Declarator* d : st->decls) {
+                if (!d) continue;
+                if (d->init || (d->symbol && d->symbol->hasInit)) return false;
+            }
+            continue;
+        }
+        if (loopStmt) {
+            if (st->kind == StmtKind::Return && !st->expr && !sawReturn) {
+                sawReturn = true;
+                continue;
+            }
+            return false;
+        }
+        if (st->kind == StmtKind::For) {
+            if (loopStmt) return false;
+            loopStmt = st;
+            continue;
+        }
+        if (st->kind == StmtKind::Expr) {
+            preAssigns.push_back(st);
+            continue;
+        }
+        return false;
+    }
+    if (!loopStmt) return false;
+
+    Symbol* counter = nullptr;
+    int64_t count = 0;
+    std::vector<Stmt*> bodyStmts;
+    if (!matchCountedLoopHeader(loopStmt, counter, count, bodyStmts))
+        return false;
+    if (bodyStmts.size() != 2) return false;
+    if (!bodyStmts[0] || bodyStmts[0]->kind != StmtKind::Expr ||
+        !bodyStmts[0]->expr) {
+        return false;
+    }
+    Expr* store = bodyStmts[0]->expr;
+    if (store->kind != ExprKind::Assign || store->op != Tok::Assign)
+        return false;
+    Expr* lhs = unwrap(store->a);
+    if (!lhs || lhs->kind != ExprKind::Unary || lhs->op != Tok::Star)
+        return false;
+    Symbol* ptrSym = identSym(lhs->a);
+    if (!ptrSym || !ptrSym->type || !ptrSym->type->isPtr() ||
+        !ptrSym->type->base || ptrSym->type->base->size() != 1) {
+        return false;
+    }
+    if (ptrSym->isVolatile || ptrSym->addressTaken) return false;
+    Type* storeType = naturalType(lhs);
+    if (!storeType || storeType->size() != 1) return false;
+    if (incSym(bodyStmts[1]) != ptrSym) return false;
+
+    Expr* valueExpr = unwrap(store->b);
+    if (!valueExpr) return false;
+    bool valueIsConst = false;
+    int64_t valueConst = 0;
+    Symbol* valueParam = nullptr;
+    if (valueExpr->isConst && !valueExpr->isAddrConst) {
+        valueIsConst = true;
+        valueConst = valueExpr->constVal & 0xFF;
+    } else {
+        valueParam = identSym(store->b);
+        if (!valueParam || valueParam->kind != SymKind::Param ||
+            !valueParam->type || valueParam->type->size() != 1) {
+            return false;
+        }
+        if (valueParam->isVolatile || valueParam->addressTaken) return false;
+    }
+
+    struct PtrSource {
+        Symbol* param = nullptr;
+        int paramIdx = -1;
+        std::string simple;
+    };
+    PtrSource psrc;
+    if (ptrSym->kind == SymKind::Local) {
+        if (ptrSym->isStatic || ptrSym->isVolatile ||
+            ptrSym->addressTaken) {
+            return false;
+        }
+        if (preAssigns.size() != 1) return false;
+        Stmt* initStmt = preAssigns[0];
+        if (!initStmt || initStmt->kind != StmtKind::Expr ||
+            !initStmt->expr) {
+            return false;
+        }
+        Expr* e = initStmt->expr;
+        if (e->kind != ExprKind::Assign || e->op != Tok::Assign) return false;
+        Symbol* lhsSym = identSym(e->a);
+        if (!lhsSym || lhsSym != ptrSym ||
+            lhsSym->kind != SymKind::Local) {
+            return false;
+        }
+        Symbol* rhsParam = identSym(e->b);
+        if (rhsParam && rhsParam->kind == SymKind::Param) {
+            psrc.param = rhsParam;
+        } else {
+            if (referencesLocal(e->b)) return false;
+            std::string op;
+            if (!addressOperand(e->b, op)) {
+                op = simple16(e->b);
+                if (op.empty()) {
+                    Expr* ur = unwrap(e->b);
+                    if (ur != e->b) op = simple16(ur);
+                }
+            }
+            if (op.empty()) return false;
+            psrc.simple = op;
+        }
+    } else if (ptrSym->kind == SymKind::Param) {
+        if (!preAssigns.empty()) return false;
+        psrc.param = ptrSym;
+    } else {
+        return false;
+    }
+    if (psrc.param) {
+        if (!psrc.param->type || psrc.param->type->size() != 2) return false;
+        if (psrc.param->isVolatile || psrc.param->addressTaken) return false;
+    } else if (psrc.simple.empty()) {
+        return false;
+    }
+
+    auto paramIndex = [&](Symbol* p) -> int {
+        for (size_t i = 0; i < fn->params.size(); ++i)
+            if (fn->params[i] == p) return (int)i;
+        return -1;
+    };
+    if (psrc.param) {
+        psrc.paramIdx = paramIndex(psrc.param);
+        if (psrc.paramIdx < 0) return false;
+        if (psrc.paramIdx > 0 && psrc.param->label.empty()) return false;
+    }
+    int valueParamIdx = -1;
+    if (valueParam) {
+        valueParamIdx = paramIndex(valueParam);
+        if (valueParamIdx < 0) return false;
+        if (valueParamIdx > 0 && valueParam->label.empty()) return false;
+    }
+
+    ir::Function function;
+    function.vregs.resize(3);
+    function.vregs[0].width = 2;
+    function.vregs[1].width = 1;
+    function.vregs[2].width = 1;
+    function.blocks.resize(3);
+
+    {
+        ir::Inst in;
+        in.defs.push_back(0);
+        if (psrc.param && psrc.paramIdx == 0) {
+            in.op = ir::Op::Init16FromHL;
+            in.forced.push_back({0, ir::Reg::HL});
+        } else {
+            in.op = ir::Op::Init16Operand;
+            in.operand = psrc.param ? ("(" + psrc.param->label + ")")
+                                    : psrc.simple;
+        }
+        function.blocks[0].insts.push_back(in);
+    }
+    {
+        ir::Inst in;
+        in.op = ir::Op::Init8Const;
+        in.defs.push_back(1);
+        in.imm = count;
+        function.blocks[0].insts.push_back(in);
+    }
+    {
+        ir::Inst in;
+        in.defs.push_back(2);
+        if (valueIsConst) {
+            in.op = ir::Op::Init8Const;
+            in.imm = valueConst;
+        } else if (valueParamIdx == 0) {
+            in.op = ir::Op::Init8FromParamA;
+            in.forced.push_back({2, ir::Reg::A});
+        } else {
+            in.op = ir::Op::Init8Operand;
+            in.operand = "(" + valueParam->label + ")";
+        }
+        function.blocks[0].insts.push_back(in);
+    }
+    {
+        ir::Inst in;
+        in.op = ir::Op::Store8;
+        in.uses.push_back(0);
+        in.uses.push_back(2);
+        in.forced.push_back({2, ir::Reg::A});
+        function.blocks[1].insts.push_back(in);
+    }
+    {
+        ir::Inst in;
+        in.op = ir::Op::Inc16;
+        in.uses.push_back(0);
+        in.defs.push_back(0);
+        function.blocks[1].insts.push_back(in);
+    }
+    {
+        ir::Inst in;
+        in.op = ir::Op::Djnz;
+        in.uses.push_back(1);
+        in.forced.push_back({1, ir::Reg::B});
+        in.targetBlock = 1;
+        function.blocks[1].insts.push_back(in);
+    }
+    function.blocks[0].succ = {1};
+    function.blocks[1].succ = {1, 2};
+
+    std::vector<ir::Reg> regs;
+    if (!ir::allocate(function, regs, opts_.optimize)) return false;
+    if (!emitIRFunction(function, regs)) return false;
+
+    return true;
+}
+
+// Specialized IR backend for functions whose values are all bytes.  It may
+// decline functions with features it does not model; tryEmitWordFunction
+// handles the remaining 8/16-bit functions.
+bool CodeGen::tryEmitByteFunction(TopDecl* td, Symbol* fn) {
+    if (!td || !td->body || !fn || fn->hasAsm ||
+        !fn->sig || !fn->sig->ret) {
+        return false;
+    }
+    Type* retType = fn->sig->ret;
+    if (!retType->isVoid() &&
+        (!retType->isInt() || retType->size() != 1)) {
+        return false;
+    }
+    if (td->body->kind != StmtKind::Block) return false;
+    std::vector<Stmt*> stmts = td->body->stmts;
+    if (stmts.empty() && !retType->isVoid()) return false;
+    auto byteType = [](Type* t) {
+        return t && t->isInt() && t->size() == 1;
+    };
+    for (Symbol* p : fn->params) {
+        if (!p || !byteType(p->type) || p->isVolatile ||
+            p->addressTaken) {
+            return false;
+        }
+    }
+    if (returnParamOnly_) {
+        ir::Function function;
+        function.blocks.resize(1);
+        ir::Inst in;
+        in.op = ir::Op::ReturnParamA;
+        function.blocks[0].insts.push_back(std::move(in));
+        function.reserved = 1u << (int)ir::Reg::A;
+        std::vector<ir::Reg> regs;
+        if (!allocateIRWithSpills(function, regs)) return false;
+        if (!emitIRFunction(function, regs)) return false;
+        return true;
+    }
+
+    ir::Function function;
+    function.blocks.resize(1);
+    int currentBlock = 0;
+    std::vector<int> breakBlocks;
+    std::vector<int> continueBlocks;
+    std::vector<char> deadBlocks(1, 0);
+    std::unordered_map<Symbol*, int> varVreg;
+    auto newVReg = [&](int width) {
+        int id = (int)function.vregs.size();
+        ir::VReg v;
+        v.width = width;
+        function.vregs.push_back(v);
+        return id;
+    };
+    auto newBlock = [&]() {
+        int b = (int)function.blocks.size();
+        function.blocks.emplace_back();
+        deadBlocks.push_back(0);
+        return b;
+    };
+    auto markDead = [&](int block) {
+        if (block >= 0 && block < (int)deadBlocks.size())
+            deadBlocks[(size_t)block] = 1;
+    };
+    auto emit = [&](ir::Inst in) {
+        function.blocks[(size_t)currentBlock].insts.push_back(std::move(in));
+    };
+    auto emitJump = [&](int target) {
+        ir::Inst in;
+        in.op = ir::Op::Jump;
+        in.targetBlock = target;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(target);
+    };
+    auto emitCmpBranch = [&](int left, int right, ir::Cond cond, int t,
+                             int f, bool signedCmp) {
+        ir::Inst in;
+        in.op = ir::Op::CmpBranch8;
+        in.uses.push_back(left);
+        in.uses.push_back(right);
+        in.cond = cond;
+        in.targetBlock = t;
+        in.altBlock = f;
+        in.signedCmp = signedCmp;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto emitCmpBranchImm = [&](int value, int64_t imm, ir::Cond cond, int t,
+                                int f, bool signedCmp) {
+        ir::Inst in;
+        in.op = ir::Op::CmpBranch8Imm;
+        in.uses.push_back(value);
+        in.imm = imm;
+        in.cond = cond;
+        in.targetBlock = t;
+        in.altBlock = f;
+        in.signedCmp = signedCmp;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto blockTerminated = [&](int block) {
+        if (block < 0 || block >= (int)function.blocks.size())
+            return false;
+        if (block < (int)deadBlocks.size() && deadBlocks[(size_t)block])
+            return true;
+        const auto& insts = function.blocks[(size_t)block].insts;
+        if (insts.empty()) return false;
+        ir::Op op = insts.back().op;
+        return op == ir::Op::Jump || op == ir::Op::CmpBranch8 ||
+               op == ir::Op::CmpBranch8Imm ||
+               op == ir::Op::TruthBranch8 || op == ir::Op::Return8 ||
+               op == ir::Op::Return8Imm || op == ir::Op::Return16Imm ||
+               op == ir::Op::ReturnVoid ||
+               op == ir::Op::ReturnParamA ||
+               op == ir::Op::ReturnParamHL;
+    };
+    auto emitBinary = [&](ir::Op op, int dst, int left, int right) {
+        ir::Inst in;
+        in.op = op;
+        in.defs.push_back(dst);
+        in.uses.push_back(left);
+        in.uses.push_back(right);
+        emit(std::move(in));
+    };
+    auto emitUnary = [&](ir::Op op, int dst, int src) {
+        ir::Inst in;
+        in.op = op;
+        in.defs.push_back(dst);
+        in.uses.push_back(src);
+        emit(std::move(in));
+    };
+    auto newConst = [&](int64_t value) {
+        int v = newVReg(1);
+        ir::Inst in;
+        in.op = ir::Op::Init8Const;
+        in.defs.push_back(v);
+        in.imm = value & 0xFF;
+        emit(std::move(in));
+        return v;
+    };
+    auto memoryByte = [&](Symbol* sym) {
+        if (!sym || sym->label.empty() || !byteType(sym->type))
+            return false;
+        return sym->kind == SymKind::Global ||
+               (sym->kind == SymKind::Local && sym->isStatic);
+    };
+    auto loadGlobal = [&](Symbol* sym) {
+        int v = newVReg(1);
+        ir::Inst in;
+        in.op = ir::Op::Init8Operand;
+        in.defs.push_back(v);
+        in.operand = "(" + sym->label + ")";
+        emit(std::move(in));
+        return v;
+    };
+    auto storeGlobal = [&](Symbol* sym, int value) {
+        ir::Inst in;
+        in.op = ir::Op::Store8Operand;
+        in.uses.push_back(value);
+        in.operand = "(" + sym->label + ")";
+        emit(std::move(in));
+    };
+    auto lvalueSymbol = [&](Expr* e, int& localVReg, Symbol*& globalSym) {
+        localVReg = -1;
+        globalSym = nullptr;
+        if (!e || e->kind != ExprKind::Ident || !e->sym) return false;
+        Symbol* sym = e->sym;
+        auto it = varVreg.find(sym);
+        if (it != varVreg.end()) {
+            localVReg = it->second;
+            return true;
+        }
+        if (memoryByte(sym)) {
+            globalSym = sym;
+            return true;
+        }
+        return false;
+    };
+    auto binaryFor = [](Tok op, ir::Op& out) -> bool {
+        switch (op) {
+            case Tok::Plus: out = ir::Op::Add8; return true;
+            case Tok::Minus: out = ir::Op::Sub8; return true;
+            case Tok::Amp: out = ir::Op::And8; return true;
+            case Tok::Pipe: out = ir::Op::Or8; return true;
+            case Tok::Caret: out = ir::Op::Xor8; return true;
+            default: return false;
+        }
+    };
+    auto compoundFor = [](Tok op, ir::Op& out) -> bool {
+        switch (op) {
+            case Tok::PlusEq: out = ir::Op::Add8; return true;
+            case Tok::MinusEq: out = ir::Op::Sub8; return true;
+            case Tok::AmpEq: out = ir::Op::And8; return true;
+            case Tok::PipeEq: out = ir::Op::Or8; return true;
+            case Tok::CaretEq: out = ir::Op::Xor8; return true;
+            default: return false;
+        }
+    };
+
+    std::vector<int> paramVregs;
+    for (size_t i = 0; i < fn->params.size(); ++i) {
+        Symbol* p = fn->params[i];
+        int v = newVReg(1);
+        varVreg[p] = v;
+        paramVregs.push_back(v);
+        function.vregs[(size_t)v].parameter = true;
+        ir::Inst in;
+        in.defs.push_back(v);
+        if (i == 0) {
+            in.op = ir::Op::Init8FromParamA;
+        } else {
+            if (p->label.empty()) return false;
+            in.op = ir::Op::Init8Operand;
+            in.operand = "(" + p->label + ")";
+        }
+        emit(std::move(in));
+    }
+
+    std::function<bool(Expr*, int&)> lowerExpr;
+    std::function<bool(Expr*)> lowerDiscard;
+    std::function<bool(Expr*, int, int)> lowerCondition;
+    std::function<bool(Expr*, bool, int&)> lowerCall;
+    std::function<bool(Stmt*)> lowerStmt;
+
+    auto lowerBoolValue = [&](Expr* e, int& out) -> bool {
+        int v = newVReg(1);
+        int trueBlock = newBlock();
+        int falseBlock = newBlock();
+        int endBlock = newBlock();
+        if (!lowerCondition(e, trueBlock, falseBlock)) return false;
+        currentBlock = trueBlock;
+        ir::Inst one;
+        one.op = ir::Op::Init8Const;
+        one.defs.push_back(v);
+        one.imm = 1;
+        emit(std::move(one));
+        emitJump(endBlock);
+        currentBlock = falseBlock;
+        ir::Inst zero;
+        zero.op = ir::Op::Init8Const;
+        zero.defs.push_back(v);
+        zero.imm = 0;
+        emit(std::move(zero));
+        emitJump(endBlock);
+        currentBlock = endBlock;
+        out = v;
+        return true;
+    };
+
+    lowerExpr = [&](Expr* e, int& out) -> bool {
+        if (!e) return false;
+        Type* et = naturalType(e);
+        if (e->isConst && !e->isAddrConst) {
+            if (!byteType(et)) return false;
+            out = newConst(e->constVal);
+            return true;
+        }
+        if (!byteType(et)) return false;
+        switch (e->kind) {
+            case ExprKind::Ident: {
+                if (!e->sym) return false;
+                auto it = varVreg.find(e->sym);
+                if (it != varVreg.end()) {
+                    out = it->second;
+                    return true;
+                }
+                if (memoryByte(e->sym)) {
+                    out = loadGlobal(e->sym);
+                    return true;
+                }
+                return false;
+            }
+            case ExprKind::Cast: {
+                if (!e->a || !byteType(naturalType(e->a))) return false;
+                return lowerExpr(e->a, out);
+            }
+            case ExprKind::Unary: {
+                if (!e->a) return false;
+                switch (e->op) {
+                    case Tok::Bang:
+                        return lowerBoolValue(e, out);
+                    case Tok::Plus:
+                        return lowerExpr(e->a, out);
+                    case Tok::Minus: {
+                        int src;
+                        if (!lowerExpr(e->a, src)) return false;
+                        int v = newVReg(1);
+                        emitUnary(ir::Op::Neg8, v, src);
+                        out = v;
+                        return true;
+                    }
+                    case Tok::Tilde: {
+                        int src;
+                        if (!lowerExpr(e->a, src)) return false;
+                        int v = newVReg(1);
+                        emitUnary(ir::Op::Not8, v, src);
+                        out = v;
+                        return true;
+                    }
+                    case Tok::PlusPlus:
+                    case Tok::MinusMinus: {
+                        if (e->a->kind != ExprKind::Ident || !e->a->sym)
+                            return false;
+                        int local = -1;
+                        Symbol* global = nullptr;
+                        if (!lvalueSymbol(e->a, local, global)) return false;
+                        int one = newConst(1);
+                        ir::Op op = e->op == Tok::PlusPlus ? ir::Op::Add8
+                                                           : ir::Op::Sub8;
+                        if (local >= 0) {
+                            emitBinary(op, local, local, one);
+                            out = local;
+                        } else {
+                            int v = loadGlobal(global);
+                            emitBinary(op, v, v, one);
+                            storeGlobal(global, v);
+                            out = v;
+                        }
+                        return true;
+                    }
+                    default:
+                        return false;
+                }
+            }
+            case ExprKind::PostInc:
+            case ExprKind::PostDec: {
+                if (!e->a || e->a->kind != ExprKind::Ident ||
+                    !e->a->sym) {
+                    return false;
+                }
+                int local = -1;
+                Symbol* global = nullptr;
+                if (!lvalueSymbol(e->a, local, global)) return false;
+                int one = newConst(1);
+                ir::Op op = e->kind == ExprKind::PostInc ? ir::Op::Add8
+                                                         : ir::Op::Sub8;
+                if (local >= 0) {
+                    int old = newVReg(1);
+                    ir::Inst mv;
+                    mv.op = ir::Op::Move8;
+                    mv.defs.push_back(old);
+                    mv.uses.push_back(local);
+                    emit(std::move(mv));
+                    emitBinary(op, local, local, one);
+                    out = old;
+                } else {
+                    int old = loadGlobal(global);
+                    int v = newVReg(1);
+                    emitBinary(op, v, old, one);
+                    storeGlobal(global, v);
+                    out = old;
+                }
+                return true;
+            }
+            case ExprKind::Binary: {
+                if (e->op == Tok::Eq || e->op == Tok::Ne ||
+                    e->op == Tok::Lt || e->op == Tok::Le ||
+                    e->op == Tok::Gt || e->op == Tok::Ge ||
+                    e->op == Tok::AmpAmp || e->op == Tok::PipePipe) {
+                    return lowerBoolValue(e, out);
+                }
+                ir::Op op;
+                if (!binaryFor(e->op, op)) return false;
+                if (e->op == Tok::Minus && isZeroConstantExpr(e->a)) {
+                    int right;
+                    if (!lowerExpr(e->b, right)) return false;
+                    int v = newVReg(1);
+                    emitUnary(ir::Op::Neg8, v, right);
+                    out = v;
+                    return true;
+                }
+                int left, right;
+                if (!lowerExpr(e->a, left) || !lowerExpr(e->b, right))
+                    return false;
+                int v = newVReg(1);
+                emitBinary(op, v, left, right);
+                out = v;
+                return true;
+            }
+            case ExprKind::Assign: {
+                if (!e->a || e->a->kind != ExprKind::Ident ||
+                    !e->a->sym) {
+                    return false;
+                }
+                int local = -1;
+                Symbol* global = nullptr;
+                if (!lvalueSymbol(e->a, local, global)) return false;
+                if (e->op == Tok::Assign) {
+                    Expr* negExpr = unwrapCast(e->b);
+                    bool negSelf = false;
+                    if (e->a->kind == ExprKind::Ident && e->a->sym) {
+                        if (negExpr && negExpr->kind == ExprKind::Unary &&
+                            negExpr->op == Tok::Minus) {
+                            Expr* opnd = negExpr->a;
+                            negSelf = opnd &&
+                                      opnd->kind == ExprKind::Ident &&
+                                      opnd->sym == e->a->sym;
+                        } else if (negExpr &&
+                                   negExpr->kind == ExprKind::Binary &&
+                                   negExpr->op == Tok::Minus &&
+                                   isZeroConstantExpr(negExpr->a)) {
+                            Expr* opnd = negExpr->b;
+                            negSelf = opnd &&
+                                      opnd->kind == ExprKind::Ident &&
+                                      opnd->sym == e->a->sym;
+                        }
+                    }
+                    if (negSelf && local >= 0 && e->a->sym->type &&
+                        e->a->sym->type->isInt() &&
+                        e->a->sym->type->size() == 1) {
+                        ir::Inst in;
+                        in.op = ir::Op::Neg8;
+                        in.uses.push_back(local);
+                        in.defs.push_back(local);
+                        emit(std::move(in));
+                        out = local;
+                        return true;
+                    }
+                    int rhs;
+                    if (!lowerExpr(e->b, rhs)) return false;
+                    if (local >= 0) {
+                        ir::Inst mv;
+                        mv.op = ir::Op::Move8;
+                        mv.defs.push_back(local);
+                        mv.uses.push_back(rhs);
+                        emit(std::move(mv));
+                        out = local;
+                    } else {
+                        storeGlobal(global, rhs);
+                        out = rhs;
+                    }
+                } else {
+                    ir::Op op;
+                    if (!compoundFor(e->op, op)) return false;
+                    if (local >= 0) {
+                        bool side = exprHasSideEffect(e->b);
+                        int old = -1;
+                        if (side) {
+                            old = newVReg(1);
+                            ir::Inst mv;
+                            mv.op = ir::Op::Move8;
+                            mv.defs.push_back(old);
+                            mv.uses.push_back(local);
+                            emit(std::move(mv));
+                        }
+                        int rhs;
+                        if (!lowerExpr(e->b, rhs)) return false;
+                        emitBinary(op, local, side ? old : local, rhs);
+                        out = local;
+                    } else {
+                        int old = loadGlobal(global);
+                        int rhs;
+                        if (!lowerExpr(e->b, rhs)) return false;
+                        int result = newVReg(1);
+                        emitBinary(op, result, old, rhs);
+                        storeGlobal(global, result);
+                        out = result;
+                    }
+                }
+                return true;
+            }
+            case ExprKind::Cond: {
+                int result = newVReg(1);
+                int trueBlock = newBlock();
+                int falseBlock = newBlock();
+                int endBlock = newBlock();
+                if (!lowerCondition(e->a, trueBlock, falseBlock))
+                    return false;
+                currentBlock = trueBlock;
+                int trueValue;
+                if (!lowerExpr(e->b, trueValue)) return false;
+                {
+                    ir::Inst mv;
+                    mv.op = ir::Op::Move8;
+                    mv.defs.push_back(result);
+                    mv.uses.push_back(trueValue);
+                    emit(std::move(mv));
+                }
+                emitJump(endBlock);
+                currentBlock = falseBlock;
+                int falseValue;
+                if (!lowerExpr(e->c, falseValue)) return false;
+                {
+                    ir::Inst mv;
+                    mv.op = ir::Op::Move8;
+                    mv.defs.push_back(result);
+                    mv.uses.push_back(falseValue);
+                    emit(std::move(mv));
+                }
+                emitJump(endBlock);
+                currentBlock = endBlock;
+                out = result;
+                return true;
+            }
+            case ExprKind::Call: {
+                return lowerCall(e, true, out);
+            }
+            default:
+                return false;
+        }
+    };
+
+    lowerCall = [&](Expr* e, bool wantValue, int& out) -> bool {
+        if (!e || e->kind != ExprKind::Call) return false;
+        Symbol* callee = nullptr;
+        if (e->a && e->a->kind == ExprKind::Ident && e->a->sym &&
+            e->a->sym->kind == SymKind::Func) {
+            callee = e->a->sym;
+        }
+        if (!callee || !callee->defined || !callee->sig ||
+            !callee->sig->ret || callee->label.empty()) {
+            return false;
+        }
+        if (e->args.size() != callee->params.size()) return false;
+        Type* ret = callee->sig->ret;
+        bool retVoid = ret->isVoid();
+        if (!retVoid && (!ret->isInt() || ret->size() != 1))
+            return false;
+        if (wantValue && retVoid) return false;
+        for (Symbol* p : callee->params) {
+            if (!p || !p->type || !p->type->isInt() ||
+                p->type->size() != 1) {
+                return false;
+            }
+        }
+
+        for (size_t i = e->args.size(); i-- > 1;) {
+            int value;
+            if (!lowerExpr(e->args[i], value)) return false;
+            Symbol* p = callee->params[i];
+            if (p->label.empty()) return false;
+            ir::Inst store;
+            store.op = ir::Op::Store8Operand;
+            store.uses.push_back(value);
+            store.operand = "(" + p->label + ")";
+            emit(std::move(store));
+        }
+        if (!e->args.empty()) {
+            int value;
+            if (!lowerExpr(e->args[0], value)) return false;
+            ir::Inst set;
+            set.op = ir::Op::SetArgA;
+            set.uses.push_back(value);
+            emit(std::move(set));
+        }
+        {
+            ir::Inst call;
+            call.op = ir::Op::Call;
+            call.operand = callee->label;
+            call.clobbersA = !retVoid && ret->size() == 1;
+            emit(std::move(call));
+        }
+        if (retVoid) {
+            out = -1;
+            return true;
+        }
+        if (!wantValue) {
+            out = -1;
+            return true;
+        }
+        int result = newVReg(1);
+        ir::Inst capture;
+        capture.op = ir::Op::Capture8Return;
+        capture.defs.push_back(result);
+        emit(std::move(capture));
+        out = result;
+        return true;
+    };
+
+    lowerDiscard = [&](Expr* e) -> bool {
+        if (!e) return false;
+        if (e->kind == ExprKind::Call) {
+            int unused;
+            return lowerCall(e, false, unused);
+        }
+        if ((e->kind == ExprKind::PostInc ||
+             e->kind == ExprKind::PostDec) &&
+            e->a && e->a->kind == ExprKind::Ident && e->a->sym) {
+            auto it = varVreg.find(e->a->sym);
+            if (it != varVreg.end()) {
+                int one = newConst(1);
+                emitBinary(e->kind == ExprKind::PostInc ? ir::Op::Add8
+                                                        : ir::Op::Sub8,
+                           it->second, it->second, one);
+                return true;
+            }
+        }
+        int unused;
+        return lowerExpr(e, unused);
+    };
+
+    lowerCondition = [&](Expr* e, int trueBlock, int falseBlock) -> bool {
+        if (!e) return false;
+        if (e->kind == ExprKind::Unary && e->op == Tok::Bang) {
+            if (!e->a) return false;
+            return lowerCondition(e->a, falseBlock, trueBlock);
+        }
+        if (e->kind == ExprKind::Binary && e->op == Tok::AmpAmp) {
+            int mid = newBlock();
+            if (!lowerCondition(e->a, mid, falseBlock)) return false;
+            currentBlock = mid;
+            return lowerCondition(e->b, trueBlock, falseBlock);
+        }
+        if (e->kind == ExprKind::Binary && e->op == Tok::PipePipe) {
+            int mid = newBlock();
+            if (!lowerCondition(e->a, trueBlock, mid)) return false;
+            currentBlock = mid;
+            return lowerCondition(e->b, trueBlock, falseBlock);
+        }
+        if (e->kind == ExprKind::Binary) {
+            ir::Cond cond = ir::Cond::Truth;
+            bool comparison = true;
+            bool relational = false;
+            switch (e->op) {
+                case Tok::Eq: cond = ir::Cond::Eq; break;
+                case Tok::Ne: cond = ir::Cond::Ne; break;
+                case Tok::Lt: cond = ir::Cond::Lt; relational = true; break;
+                case Tok::Le: cond = ir::Cond::Le; relational = true; break;
+                case Tok::Gt: cond = ir::Cond::Gt; relational = true; break;
+                case Tok::Ge: cond = ir::Cond::Ge; relational = true; break;
+                default: comparison = false; break;
+            }
+            if (comparison) {
+                Type* lt = naturalType(e->a);
+                Type* rt = naturalType(e->b);
+                if (!byteType(lt) || !byteType(rt)) return false;
+                bool signedCmp = false;
+                if (relational) {
+                    bool lSigned = isSignedType(lt);
+                    bool rSigned = isSignedType(rt);
+                    if (lSigned != rSigned) return false;
+                    signedCmp = lSigned;
+                }
+                if (cond == ir::Cond::Eq || cond == ir::Cond::Ne) {
+                    bool leftZero = isZeroConstantExpr(e->a);
+                    bool rightZero = isZeroConstantExpr(e->b);
+                    if (leftZero != rightZero) {
+                        Expr* valueExpr = rightZero ? e->a : e->b;
+                        int value;
+                        if (!lowerExpr(valueExpr, value)) return false;
+                        ir::Inst in;
+                        in.op = ir::Op::TruthBranch8;
+                        in.uses.push_back(value);
+                        if (cond == ir::Cond::Ne) {
+                            in.targetBlock = trueBlock;
+                            in.altBlock = falseBlock;
+                        } else {
+                            in.targetBlock = falseBlock;
+                            in.altBlock = trueBlock;
+                        }
+                        emit(std::move(in));
+                        function.blocks[(size_t)currentBlock].succ.push_back(
+                            trueBlock);
+                        function.blocks[(size_t)currentBlock].succ.push_back(
+                            falseBlock);
+                        return true;
+                    }
+                }
+                bool lConst = e->a && e->a->isConst &&
+                              !e->a->isAddrConst;
+                bool rConst = e->b && e->b->isConst &&
+                              !e->b->isAddrConst;
+                if (lConst != rConst) {
+                    bool cOnLeft = lConst;
+                    Expr* cExpr = cOnLeft ? e->a : e->b;
+                    Expr* vExpr = cOnLeft ? e->b : e->a;
+                    uint64_t cBits =
+                        (uint64_t)(cExpr->constVal & 0xFF);
+                    int64_t cVal = signedCmp
+                                       ? (int64_t)(int8_t)(cBits & 0xFF)
+                                       : (int64_t)cBits;
+                    ir::Cond nc = cond;
+                    int64_t nVal = cVal;
+                    bool alwaysTrue = false;
+                    bool alwaysFalse = false;
+                    if (relational) {
+                        if (cOnLeft) {
+                            switch (nc) {
+                                case ir::Cond::Lt:
+                                    nc = ir::Cond::Gt;
+                                    break;
+                                case ir::Cond::Le:
+                                    nc = ir::Cond::Ge;
+                                    break;
+                                case ir::Cond::Gt:
+                                    nc = ir::Cond::Lt;
+                                    break;
+                                case ir::Cond::Ge:
+                                    nc = ir::Cond::Le;
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        int64_t maxVal = signedCmp ? 127 : 255;
+                        if (nc == ir::Cond::Le || nc == ir::Cond::Gt) {
+                            if (cVal == maxVal) {
+                                alwaysTrue = nc == ir::Cond::Le;
+                                alwaysFalse = nc == ir::Cond::Gt;
+                            } else {
+                                nc = nc == ir::Cond::Le
+                                         ? ir::Cond::Lt
+                                         : ir::Cond::Ge;
+                                nVal = cVal + 1;
+                            }
+                        }
+                    }
+                    int var;
+                    if (!lowerExpr(vExpr, var)) return false;
+                    if (alwaysTrue || alwaysFalse) {
+                        emitJump(alwaysTrue ? trueBlock : falseBlock);
+                        return true;
+                    }
+                    emitCmpBranchImm(var, (int64_t)(nVal & 0xFF), nc,
+                                     trueBlock, falseBlock, signedCmp);
+                    return true;
+                }
+                int left, right;
+                if (!lowerExpr(e->a, left) ||
+                    !lowerExpr(e->b, right)) {
+                    return false;
+                }
+                emitCmpBranch(left, right, cond, trueBlock, falseBlock,
+                              signedCmp);
+                return true;
+            }
+        }
+        int value;
+        if (!lowerExpr(e, value)) return false;
+        ir::Inst in;
+        in.op = ir::Op::TruthBranch8;
+        in.uses.push_back(value);
+        in.targetBlock = trueBlock;
+        in.altBlock = falseBlock;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(trueBlock);
+        function.blocks[(size_t)currentBlock].succ.push_back(falseBlock);
+        return true;
+    };
+
+    lowerStmt = [&](Stmt* s) -> bool {
+        if (!s) return false;
+        switch (s->kind) {
+            case StmtKind::Empty:
+                return true;
+            case StmtKind::Block:
+                for (Stmt* child : s->stmts) {
+                    if (!lowerStmt(child)) return false;
+                    if (blockTerminated(currentBlock)) break;
+                }
+                return true;
+            case StmtKind::Decl: {
+                for (Declarator* d : s->decls) {
+                    if (!d || !d->symbol) return false;
+                    Symbol* sym = d->symbol;
+                    if (sym->kind != SymKind::Local ||
+                        !byteType(sym->type) ||
+                        !sym->initTemplate.empty()) {
+                        return false;
+                    }
+                    if (sym->isStatic) {
+                        // Static locals live in their data/BSS slot and
+                        // are initialised at load time by sema's object.
+                        if (sym->label.empty()) return false;
+                        continue;
+                    }
+                    if (sym->isVolatile || sym->addressTaken) return false;
+                    int v = newVReg(1);
+                    varVreg[sym] = v;
+                    if (d->init) {
+                        int r;
+                        if (!lowerExpr(d->init, r)) return false;
+                        ir::Inst mv;
+                        mv.op = ir::Op::Move8;
+                        mv.defs.push_back(v);
+                        mv.uses.push_back(r);
+                        emit(std::move(mv));
+                    } else if (sym->hasInit) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            case StmtKind::Expr: {
+                if (!s->expr) return false;
+                return lowerDiscard(s->expr);
+            }
+            case StmtKind::If: {
+                int thenBlock = newBlock();
+                int endBlock = newBlock();
+                int elseBlock = s->els ? newBlock() : endBlock;
+                if (!lowerCondition(s->cond, thenBlock, elseBlock))
+                    return false;
+                currentBlock = thenBlock;
+                if (!lowerStmt(s->then)) return false;
+                bool thenTerminated = blockTerminated(currentBlock);
+                if (!thenTerminated) emitJump(endBlock);
+                bool elseTerminated = false;
+                if (s->els) {
+                    currentBlock = elseBlock;
+                    if (!lowerStmt(s->els)) return false;
+                    elseTerminated = blockTerminated(currentBlock);
+                    if (!elseTerminated) emitJump(endBlock);
+                }
+                if (s->els && thenTerminated && elseTerminated)
+                    markDead(endBlock);
+                currentBlock = endBlock;
+                return true;
+            }
+            case StmtKind::While: {
+                int condBlock = newBlock();
+                int bodyBlock = newBlock();
+                int exitBlock = newBlock();
+                emitJump(condBlock);
+                currentBlock = condBlock;
+                if (!lowerCondition(s->cond, bodyBlock, exitBlock))
+                    return false;
+                currentBlock = bodyBlock;
+                breakBlocks.push_back(exitBlock);
+                continueBlocks.push_back(condBlock);
+                bool ok = lowerStmt(s->body);
+                breakBlocks.pop_back();
+                continueBlocks.pop_back();
+                if (!ok) return false;
+                if (!blockTerminated(currentBlock)) emitJump(condBlock);
+                currentBlock = exitBlock;
+                return true;
+            }
+            case StmtKind::Do: {
+                int bodyBlock = newBlock();
+                int condBlock = newBlock();
+                int exitBlock = newBlock();
+                emitJump(bodyBlock);
+                currentBlock = bodyBlock;
+                breakBlocks.push_back(exitBlock);
+                continueBlocks.push_back(condBlock);
+                bool ok = lowerStmt(s->body);
+                breakBlocks.pop_back();
+                continueBlocks.pop_back();
+                if (!ok) return false;
+                if (!blockTerminated(currentBlock)) emitJump(condBlock);
+                currentBlock = condBlock;
+                if (!lowerCondition(s->cond, bodyBlock, exitBlock))
+                    return false;
+                currentBlock = exitBlock;
+                return true;
+            }
+            case StmtKind::For: {
+                if (s->init && !lowerStmt(s->init)) return false;
+                if (blockTerminated(currentBlock)) return true;
+                int condBlock = s->cond ? newBlock() : -1;
+                int bodyBlock = newBlock();
+                int stepBlock = newBlock();
+                int exitBlock = newBlock();
+                if (s->cond) {
+                    emitJump(condBlock);
+                    currentBlock = condBlock;
+                    if (!lowerCondition(s->cond, bodyBlock, exitBlock))
+                        return false;
+                } else {
+                    emitJump(bodyBlock);
+                }
+                currentBlock = bodyBlock;
+                breakBlocks.push_back(exitBlock);
+                continueBlocks.push_back(stepBlock);
+                bool ok = lowerStmt(s->body);
+                breakBlocks.pop_back();
+                continueBlocks.pop_back();
+                if (!ok) return false;
+                if (!blockTerminated(currentBlock)) emitJump(stepBlock);
+                currentBlock = stepBlock;
+                if (s->step && !lowerDiscard(s->step)) return false;
+                emitJump(s->cond ? condBlock : bodyBlock);
+                currentBlock = exitBlock;
+                return true;
+            }
+            case StmtKind::Return: {
+                if (retType->isVoid()) {
+                    if (s->expr) return false;
+                    ir::Inst in;
+                    in.op = ir::Op::ReturnVoid;
+                    emit(std::move(in));
+                    return true;
+                }
+                if (!s->expr) return false;
+                int value;
+                if (!lowerExpr(s->expr, value)) return false;
+                ir::Inst ret;
+                ret.op = ir::Op::Return8;
+                ret.uses.push_back(value);
+                emit(std::move(ret));
+                return true;
+            }
+            case StmtKind::Break:
+                if (breakBlocks.empty()) return false;
+                emitJump(breakBlocks.back());
+                return true;
+            case StmtKind::Continue:
+                if (continueBlocks.empty()) return false;
+                emitJump(continueBlocks.back());
+                return true;
+            default:
+                return false;
+        }
+    };
+
+    for (Stmt* st : stmts) {
+        if (!lowerStmt(st)) return false;
+        if (blockTerminated(currentBlock)) break;
+    }
+    if (!blockTerminated(currentBlock)) {
+        if (!retType->isVoid()) return false;
+        ir::Inst in;
+        in.op = ir::Op::ReturnVoid;
+        emit(std::move(in));
+    }
+
+    if (opts_.optimize)
+        sinkSingleUseParamLoads(function, paramVregs);
+    std::vector<ir::Reg> regs;
+    if (!allocateIRWithSpills(function, regs)) return false;
+    if (!emitIRFunction(function, regs)) return false;
+
+    return true;
+}
+
+// General IR backend for 8/16-bit functions.  A function with only byte
+// values is usually handled by tryEmitByteFunction first; this backend handles
+// word-only and mixed-width functions, including pointers, aggregates,
+// shifts, calls and void returns.  The graph allocator chooses A/B/C/D/E for
+// byte vregs and BC/DE/HL/IX for word vregs, subject to per-instruction
+// clobber constraints.
+bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
+    if (!td || !td->body || !fn ||
+        !fn->sig || !fn->sig->ret) {
+        return false;
+    }
+    Type* retType = fn->sig->ret;
+    auto valueType = [](Type* t) {
+        return t && ((t->isInt() && (t->size() == 1 || t->size() == 2)) ||
+                     t->isPtr());
+    };
+    if (!retType->isVoid() && !valueType(retType)) {
+        return false;
+    }
+    if (td->body->kind != StmtKind::Block) return false;
+    auto scalarType = [](Type* t) {
+        return t && t->isInt() && (t->size() == 1 || t->size() == 2);
+    };
+    auto pointerElemSize = [](Type* t) -> int {
+        if (!t || !t->isPtr() || !t->base) return 0;
+        return (int)t->base->size();
+    };
+    auto isMemoryLocal = [&](Symbol* sym) {
+        if (!sym || sym->kind != SymKind::Local) return false;
+        if (sym->isStatic) return true;
+        if (!valueType(sym->type)) return true;
+        return sym->addressTaken || sym->isVolatile;
+    };
+    for (Symbol* p : fn->params) {
+        if (!p || !valueType(p->type)) {
+            return false;
+        }
+    }
+    if (returnParamOnly_) {
+        ir::Function function;
+        function.blocks.resize(1);
+        ir::Inst in;
+        in.op = retType->size() == 1 ? ir::Op::ReturnParamA
+                                    : ir::Op::ReturnParamHL;
+        function.blocks[0].insts.push_back(std::move(in));
+        function.reserved = (1u << (int)ir::Reg::A) |
+                            (1u << (int)ir::Reg::H) |
+                            (1u << (int)ir::Reg::L) |
+                            (1u << (int)ir::Reg::HL);
+        std::vector<ir::Reg> regs;
+        if (!allocateIRWithSpills(function, regs)) return false;
+        if (!emitIRFunction(function, regs)) return false;
+        return true;
+    }
+
+    ir::Function function;
+    function.blocks.resize(1);
+    int currentBlock = 0;
+    std::vector<int> breakBlocks;
+    std::vector<int> continueBlocks;
+    std::vector<char> deadBlocks(1, 0);
+    std::unordered_map<Symbol*, int> varVreg;
+    std::unordered_map<std::string, int> labelBlocks;
+    std::unordered_set<std::string> seenLabels;
+    struct IRSwitch {
+        std::unordered_map<Stmt*, int> blocks;
+        int endBlock = -1;
+        int defaultBlock = -1;
+    };
+    std::vector<IRSwitch> switchStack;
+
+    // An unreachable statement list normally skips dead code, but a goto
+    // label or a case/default block inside that dead code may still be a
+    // control-flow target.  Collect all goto targets up front and let the
+    // statement-list loops descend into dead statements that contain an
+    // active target.
+    std::unordered_set<std::string> gotoLabels;
+    std::function<void(Stmt*)> collectGotos;
+    collectGotos = [&](Stmt* st) {
+        if (!st) return;
+        switch (st->kind) {
+            case StmtKind::Goto:
+                gotoLabels.insert(st->name);
+                break;
+            case StmtKind::Block:
+                for (Stmt* c : st->stmts) collectGotos(c);
+                break;
+            case StmtKind::If:
+                collectGotos(st->then);
+                collectGotos(st->els);
+                break;
+            case StmtKind::While:
+            case StmtKind::Do:
+            case StmtKind::For:
+            case StmtKind::Switch:
+                collectGotos(st->body);
+                break;
+            default:
+                break;
+        }
+    };
+    collectGotos(td->body);
+    std::function<bool(Stmt*)> containsFlowTarget;
+    containsFlowTarget = [&](Stmt* st) -> bool {
+        if (!st) return false;
+        if (st->kind == StmtKind::Label &&
+            gotoLabels.count(st->name) != 0) {
+            return true;
+        }
+        if ((st->kind == StmtKind::Case ||
+             st->kind == StmtKind::Default) &&
+            !switchStack.empty() &&
+            switchStack.back().blocks.count(st) != 0) {
+            return true;
+        }
+        switch (st->kind) {
+            case StmtKind::Block:
+                for (Stmt* c : st->stmts)
+                    if (containsFlowTarget(c)) return true;
+                return false;
+            case StmtKind::If:
+                return containsFlowTarget(st->then) ||
+                       containsFlowTarget(st->els);
+            case StmtKind::While:
+            case StmtKind::Do:
+            case StmtKind::For:
+            case StmtKind::Switch:
+                return containsFlowTarget(st->body);
+            default:
+                return false;
+        }
+    };
+
+    auto newVReg = [&](int width) {
+        int id = (int)function.vregs.size();
+        ir::VReg v;
+        v.width = width;
+        function.vregs.push_back(v);
+        return id;
+    };
+    auto emit = [&](ir::Inst in) {
+        function.blocks[(size_t)currentBlock].insts.push_back(std::move(in));
+    };
+    auto emitBinary = [&](ir::Op op, int dst, int left, int right) {
+        ir::Inst in;
+        in.op = op;
+        in.defs.push_back(dst);
+        in.uses.push_back(left);
+        in.uses.push_back(right);
+        emit(std::move(in));
+    };
+    auto emitUnary = [&](ir::Op op, int dst, int src) {
+        ir::Inst in;
+        in.op = op;
+        in.defs.push_back(dst);
+        in.uses.push_back(src);
+        emit(std::move(in));
+    };
+    auto emitIncDec = [&](int value, bool inc, int width) {
+        ir::Inst in;
+        if (width == 1)
+            in.op = inc ? ir::Op::Inc8 : ir::Op::Dec8;
+        else
+            in.op = inc ? ir::Op::Inc16 : ir::Op::Dec16;
+        in.uses.push_back(value);
+        in.defs.push_back(value);
+        emit(std::move(in));
+    };
+    auto newBlock = [&]() {
+        int b = (int)function.blocks.size();
+        function.blocks.emplace_back();
+        deadBlocks.push_back(0);
+        return b;
+    };
+    auto markDead = [&](int block) {
+        if (block >= 0 && block < (int)deadBlocks.size())
+            deadBlocks[(size_t)block] = 1;
+    };
+    auto emitJump = [&](int target) {
+        ir::Inst in;
+        in.op = ir::Op::Jump;
+        in.targetBlock = target;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(target);
+    };
+    auto emitCmpBranch16 = [&](int left, int right, ir::Cond cond, int t,
+                               int f, bool signedCmp,
+                               bool cmpConst = false,
+                               int64_t constVal = 0) {
+        ir::Inst in;
+        in.op = ir::Op::CmpBranch16;
+        in.uses.push_back(left);
+        in.uses.push_back(right);
+        in.cond = cond;
+        in.targetBlock = t;
+        in.altBlock = f;
+        in.signedCmp = signedCmp;
+        in.cmpConst = cmpConst;
+        in.imm = constVal;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto emitSignBranch16 = [&](int value, bool negTrue, int t, int f) {
+        ir::Inst in;
+        in.op = ir::Op::SignBranch16;
+        in.uses.push_back(value);
+        in.targetBlock = negTrue ? t : f;
+        in.altBlock = negTrue ? f : t;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto emitTruthBranch16 = [&](int value, int t, int f) {
+        ir::Inst in;
+        in.op = ir::Op::TruthBranch16;
+        in.uses.push_back(value);
+        in.targetBlock = t;
+        in.altBlock = f;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto emitCmpBranch8 = [&](int left, int right, ir::Cond cond, int t,
+                              int f, bool signedCmp) {
+        ir::Inst in;
+        in.op = ir::Op::CmpBranch8;
+        in.uses.push_back(left);
+        in.uses.push_back(right);
+        in.cond = cond;
+        in.targetBlock = t;
+        in.altBlock = f;
+        in.signedCmp = signedCmp;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto emitCmpBranch8Imm = [&](int value, int64_t imm, ir::Cond cond, int t,
+                                 int f, bool signedCmp) {
+        ir::Inst in;
+        in.op = ir::Op::CmpBranch8Imm;
+        in.uses.push_back(value);
+        in.imm = imm;
+        in.cond = cond;
+        in.targetBlock = t;
+        in.altBlock = f;
+        in.signedCmp = signedCmp;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto emitTruthBranch8 = [&](int value, int t, int f) {
+        ir::Inst in;
+        in.op = ir::Op::TruthBranch8;
+        in.uses.push_back(value);
+        in.targetBlock = t;
+        in.altBlock = f;
+        emit(std::move(in));
+        function.blocks[(size_t)currentBlock].succ.push_back(t);
+        function.blocks[(size_t)currentBlock].succ.push_back(f);
+    };
+    auto blockTerminated = [&](int block) {
+        if (block < 0 || block >= (int)function.blocks.size())
+            return false;
+        if (block < (int)deadBlocks.size() && deadBlocks[(size_t)block])
+            return true;
+        const auto& insts = function.blocks[(size_t)block].insts;
+        if (insts.empty()) return false;
+        ir::Op op = insts.back().op;
+        return op == ir::Op::Jump || op == ir::Op::CmpBranch8 ||
+               op == ir::Op::CmpBranch8Imm ||
+               op == ir::Op::TruthBranch8 || op == ir::Op::Return8 ||
+               op == ir::Op::Return8Imm || op == ir::Op::Return16Imm ||
+               op == ir::Op::CmpBranch16 || op == ir::Op::TruthBranch16 ||
+               op == ir::Op::SignBranch16 ||
+               op == ir::Op::Return16 || op == ir::Op::ReturnVoid ||
+               op == ir::Op::ReturnParamA ||
+               op == ir::Op::ReturnParamHL;
+    };
+    auto newConst = [&](int64_t value, int width) {
+        int v = newVReg(width);
+        ir::Inst in;
+        in.op = width == 1 ? ir::Op::Init8Const : ir::Op::Init16Const;
+        in.defs.push_back(v);
+        in.imm = width == 1 ? (value & 0xFF) : (value & 0xFFFF);
+        emit(std::move(in));
+        return v;
+    };
+    auto newAddress = [&](const std::string& label, int64_t offset) {
+        int v = newVReg(2);
+        ir::Inst in;
+        in.op = ir::Op::Init16Operand;
+        in.defs.push_back(v);
+        std::string operand = label;
+        if (offset > 0) operand += "+" + std::to_string((long long)offset);
+        else if (offset < 0)
+            operand += "-" + std::to_string((long long)-offset);
+        in.operand = operand;
+        emit(std::move(in));
+        return v;
+    };
+    auto binaryForWidth = [](Tok op, int width, ir::Op& out) -> bool {
+        if (width == 1) {
+            switch (op) {
+                case Tok::Plus: out = ir::Op::Add8; return true;
+                case Tok::Minus: out = ir::Op::Sub8; return true;
+                case Tok::Amp: out = ir::Op::And8; return true;
+                case Tok::Pipe: out = ir::Op::Or8; return true;
+                case Tok::Caret: out = ir::Op::Xor8; return true;
+                default: return false;
+            }
+        }
+        if (width == 2) {
+            switch (op) {
+                case Tok::Plus: out = ir::Op::Add16; return true;
+                case Tok::Minus: out = ir::Op::Sub16; return true;
+                case Tok::Amp: out = ir::Op::And16; return true;
+                case Tok::Pipe: out = ir::Op::Or16; return true;
+                case Tok::Caret: out = ir::Op::Xor16; return true;
+                default: return false;
+            }
+        }
+        return false;
+    };
+    auto compoundForWidth = [](Tok op, int width, ir::Op& out) -> bool {
+        if (width == 1) {
+            switch (op) {
+                case Tok::PlusEq: out = ir::Op::Add8; return true;
+                case Tok::MinusEq: out = ir::Op::Sub8; return true;
+                case Tok::AmpEq: out = ir::Op::And8; return true;
+                case Tok::PipeEq: out = ir::Op::Or8; return true;
+                case Tok::CaretEq: out = ir::Op::Xor8; return true;
+                default: return false;
+            }
+        }
+        if (width == 2) {
+            switch (op) {
+                case Tok::PlusEq: out = ir::Op::Add16; return true;
+                case Tok::MinusEq: out = ir::Op::Sub16; return true;
+                case Tok::AmpEq: out = ir::Op::And16; return true;
+                case Tok::PipeEq: out = ir::Op::Or16; return true;
+                case Tok::CaretEq: out = ir::Op::Xor16; return true;
+                default: return false;
+            }
+        }
+        return false;
+    };
+    auto memoryType = [&](Symbol* sym) -> Type* {
+        if (!sym || sym->label.empty() || !valueType(sym->type))
+            return nullptr;
+        if (sym->kind == SymKind::Global ||
+            (sym->kind == SymKind::Local && isMemoryLocal(sym))) {
+            return sym->type;
+        }
+        if (sym->kind == SymKind::Param &&
+            (sym->addressTaken || sym->isVolatile)) {
+            return sym->type;
+        }
+        return nullptr;
+    };
+    auto loadMemory = [&](Symbol* sym, Type* t) {
+        int v = newVReg((int)t->size());
+        ir::Inst in;
+        in.op = t->size() == 1 ? ir::Op::Init8Operand
+                               : ir::Op::Init16Operand;
+        in.defs.push_back(v);
+        in.operand = "(" + sym->label + ")";
+        emit(std::move(in));
+        return v;
+    };
+    auto storeMemory = [&](Symbol* sym, int value, Type* t) {
+        ir::Inst in;
+        in.op = t->size() == 1 ? ir::Op::Store8Operand
+                               : ir::Op::Store16Operand;
+        in.uses.push_back(value);
+        in.operand = "(" + sym->label + ")";
+        emit(std::move(in));
+    };
+    auto lvalueScalar = [&](Expr* e, int& localVReg, Symbol*& memorySym,
+                            Type*& type) {
+        localVReg = -1;
+        memorySym = nullptr;
+        type = nullptr;
+        if (!e || e->kind != ExprKind::Ident || !e->sym) return false;
+        auto it = varVreg.find(e->sym);
+        if (it != varVreg.end()) {
+            localVReg = it->second;
+            type = e->sym->type;
+            return valueType(type);
+        }
+        type = memoryType(e->sym);
+        if (!type) return false;
+        memorySym = e->sym;
+        return true;
+    };
+    auto convertTo = [&](int value, Type* from, int targetWidth,
+                         int& out) -> bool {
+        if (!from || !valueType(from)) {
+            return false;
+        }
+        int fromWidth = (int)from->size();
+        if (fromWidth == targetWidth) {
+            out = value;
+            return true;
+        }
+        if (fromWidth == 1 && targetWidth == 2) {
+            int v = newVReg(2);
+            emitUnary(from->isSigned ? ir::Op::SignExtend8
+                                     : ir::Op::ZeroExtend8,
+                      v, value);
+            out = v;
+            return true;
+        }
+        if (fromWidth == 2 && targetWidth == 1) {
+            int v = newVReg(1);
+            emitUnary(ir::Op::Truncate16To8, v, value);
+            out = v;
+            return true;
+        }
+        return false;
+    };
+    auto valueTypeOf = [&](Expr* e) -> Type* {
+        if (!e) return nullptr;
+        if (e->isAddrConst && e->type) {
+            if (e->type->isPtr()) return e->type;
+            if (e->type->isInt() && e->type->size() == 2) return e->type;
+        }
+        return naturalType(e);
+    };
+    auto emitValueInc = [&](int v, bool inc, Type* t) -> bool {
+        if (t && t->isPtr()) {
+            int es = pointerElemSize(t);
+            if (es < 1) es = 1;
+            if (es == 1) {
+                emitIncDec(v, inc, 2);
+                return true;
+            }
+            int step = newConst(es, 2);
+            emitBinary(inc ? ir::Op::Add16 : ir::Op::Sub16, v, v, step);
+            return true;
+        }
+        if (!scalarType(t)) return false;
+        emitIncDec(v, inc, (int)t->size());
+        return true;
+    };
+    auto emitMulDiv = [&](Tok tok, int left, int right, Type* type,
+                          int& out) -> bool {
+        if (!type || !type->isInt() ||
+            (type->size() != 1 && type->size() != 2)) {
+            return false;
+        }
+        ir::Op op;
+        if (type->size() == 1) {
+            switch (tok) {
+                case Tok::Star: op = ir::Op::Mul8; break;
+                case Tok::Slash:
+                    op = type->isSigned ? ir::Op::DivS8 : ir::Op::DivU8;
+                    break;
+                case Tok::Percent:
+                    op = type->isSigned ? ir::Op::ModS8 : ir::Op::ModU8;
+                    break;
+                default: return false;
+            }
+        } else {
+            switch (tok) {
+                case Tok::Star: op = ir::Op::Mul16; break;
+                case Tok::Slash:
+                    op = type->isSigned ? ir::Op::DivS16 : ir::Op::DivU16;
+                    break;
+                case Tok::Percent:
+                    op = type->isSigned ? ir::Op::ModS16 : ir::Op::ModU16;
+                    break;
+                default: return false;
+            }
+        }
+        int v = newVReg((int)type->size());
+        emitBinary(op, v, left, right);
+        out = v;
+        return true;
+    };
+
+    std::vector<int> paramVregs;
+    for (size_t i = 0; i < fn->params.size(); ++i) {
+        Symbol* p = fn->params[i];
+        bool usedParam = p->used || p->addressTaken || p->isVolatile;
+        if (!usedParam) continue;
+        int width = (int)p->type->size();
+        bool memoryParam = p->addressTaken || p->isVolatile;
+        if (memoryParam) {
+            if (p->label.empty()) return false;
+            if (i == 0) {
+                int v = newVReg(width);
+                ir::Inst in;
+                in.defs.push_back(v);
+                in.op = width == 1 ? ir::Op::Init8FromParamA
+                                   : ir::Op::Init16FromHL;
+                emit(std::move(in));
+                storeMemory(p, v, p->type);
+            }
+            continue;
+        }
+        int v = newVReg(width);
+        varVreg[p] = v;
+        paramVregs.push_back(v);
+        function.vregs[(size_t)v].parameter = true;
+        ir::Inst in;
+        in.defs.push_back(v);
+        if (width == 1) {
+            if (i == 0) {
+                in.op = ir::Op::Init8FromParamA;
+            } else {
+                if (p->label.empty()) return false;
+                in.op = ir::Op::Init8Operand;
+                in.operand = "(" + p->label + ")";
+            }
+        } else {
+            if (i == 0) {
+                in.op = ir::Op::Init16FromHL;
+            } else {
+                if (p->label.empty()) return false;
+                in.op = ir::Op::Init16Operand;
+                in.operand = "(" + p->label + ")";
+            }
+        }
+        emit(std::move(in));
+    }
+
+    std::function<bool(Expr*, int&)> lowerExpr;
+    std::function<bool(Expr*, int&, Type*&)> lowerIndexAddress;
+    std::function<bool(Expr*, int&, Type*&)> lowerMemberAddress;
+    struct LValue {
+        int local = -1;
+        Symbol* memory = nullptr;
+        int addr = -1;
+        Type* type = nullptr;
+    };
+    std::function<bool(Expr*, LValue&)> lowerLValue;
+    std::function<int(const LValue&)> loadLValue;
+    std::function<void(const LValue&, int)> storeLValue;
+    std::function<bool(Expr*, int&, Type*&)> lowerObjectAddress;
+    std::function<bool(Expr*, Type*, int, int&)> lowerScaledIndex;
+    std::function<bool(int, Expr*, Type*, bool, int&)> lowerShift;
+    std::function<bool(Expr*, int&)> lowerBoolValue;
+    std::function<bool(Expr*)> lowerDiscard;
+    std::function<bool(Expr*, int, int)> lowerCondition;
+    std::function<bool(Expr*, bool, int&)> lowerCall;
+    std::function<bool(Stmt*)> lowerStmt;
+
+    lowerExpr = [&](Expr* e, int& out) -> bool {
+        if (!e) return false;
+        if (e->isAddrConst && !e->constLabel.empty()) {
+            Type* vt = valueTypeOf(e);
+            if (!vt || vt->size() != 2) return false;
+            out = newAddress(e->constLabel, e->constVal);
+            return true;
+        }
+        if (e->kind == ExprKind::Assign && e->op == Tok::Assign &&
+            e->a && e->b) {
+            Type* at = naturalType(e->a);
+            Type* bt = naturalType(e->b);
+            if (at && bt && !valueType(at) && at->size() > 0 &&
+                at->size() == bt->size()) {
+                int dstAddr = -1;
+                int srcAddr = -1;
+                Type* dstType = nullptr;
+                Type* srcType = nullptr;
+                if (!lowerObjectAddress(e->a, dstAddr, dstType) ||
+                    !lowerObjectAddress(e->b, srcAddr, srcType) ||
+                    !dstType || !srcType ||
+                    dstType->size() != srcType->size()) {
+                    return false;
+                }
+                ir::Inst cp;
+                cp.op = ir::Op::CopyBlockAddr;
+                cp.uses.push_back(dstAddr);
+                cp.uses.push_back(srcAddr);
+                cp.imm = (int64_t)dstType->size();
+                emit(std::move(cp));
+                out = dstAddr;
+                return true;
+            }
+        }
+        Type* et = valueTypeOf(e);
+        if (!valueType(et)) return false;
+        int width = (int)et->size();
+        if (e->isConst && !e->isAddrConst) {
+            out = newConst(e->constVal, width);
+            return true;
+        }
+        switch (e->kind) {
+            case ExprKind::Ident: {
+                int local = -1;
+                Symbol* memory = nullptr;
+                Type* ltype = nullptr;
+                if (!lvalueScalar(e, local, memory, ltype)) return false;
+                if (local >= 0) {
+                    out = local;
+                } else {
+                    out = loadMemory(memory, ltype);
+                }
+                return true;
+            }
+            case ExprKind::Index: {
+                int addr;
+                Type* elem = nullptr;
+                if (!lowerIndexAddress(e, addr, elem)) return false;
+                int v = newVReg((int)elem->size());
+                ir::Inst in;
+                in.op = elem->size() == 1 ? ir::Op::Load8Ptr
+                                          : ir::Op::Load16Ptr;
+                in.defs.push_back(v);
+                in.uses.push_back(addr);
+                emit(std::move(in));
+                out = v;
+                return true;
+            }
+            case ExprKind::Member: {
+                int addr;
+                Type* ft = nullptr;
+                if (!lowerMemberAddress(e, addr, ft)) return false;
+                if (!valueType(ft)) return false;
+                int v = newVReg((int)ft->size());
+                ir::Inst in;
+                in.op = ft->size() == 1 ? ir::Op::Load8Ptr
+                                        : ir::Op::Load16Ptr;
+                in.defs.push_back(v);
+                in.uses.push_back(addr);
+                emit(std::move(in));
+                out = v;
+                return true;
+            }
+            case ExprKind::Cast: {
+                if (!e->a) return false;
+                // For an explicit cast, naturalType(e) is the cast target.
+                // e->type may have been overwritten by an enclosing implicit
+                // conversion (e.g. "(u16)(u8)v"); the inner cast still has
+                // to be performed at its own target type first.
+                Type* target = et;
+                if (!target || !valueType(target)) {
+                    return false;
+                }
+                int src;
+                if (!lowerExpr(e->a, src)) return false;
+                return convertTo(src, valueTypeOf(e->a),
+                                 (int)target->size(), out);
+            }
+            case ExprKind::Unary: {
+                if (!e->a) return false;
+                switch (e->op) {
+                    case Tok::Plus:
+                        return lowerExpr(e->a, out);
+                    case Tok::Star: {
+                        Type* pt = valueTypeOf(e->a);
+                        if (!pt || !pt->isPtr() || !pt->base ||
+                            !valueType(pt->base)) {
+                            return false;
+                        }
+                        int ptr;
+                        if (!lowerExpr(e->a, ptr)) return false;
+                        int width = (int)pt->base->size();
+                        int v = newVReg(width);
+                        ir::Inst in;
+                        in.op = width == 1 ? ir::Op::Load8Ptr
+                                           : ir::Op::Load16Ptr;
+                        in.defs.push_back(v);
+                        in.uses.push_back(ptr);
+                        emit(std::move(in));
+                        out = v;
+                        return true;
+                    }
+                    case Tok::Amp: {
+                        int addr = -1;
+                        Type* objType = nullptr;
+                        if (!lowerObjectAddress(e->a, addr, objType))
+                            return false;
+                        out = addr;
+                        return true;
+                    }
+                    case Tok::Minus:
+                    case Tok::Tilde: {
+                        if (!scalarType(et)) return false;
+                        int src;
+                        if (!lowerExpr(e->a, src)) return false;
+                        int converted;
+                        if (!convertTo(src, valueTypeOf(e->a), width,
+                                       converted)) {
+                            return false;
+                        }
+                        int v = newVReg(width);
+                        ir::Op op = e->op == Tok::Minus
+                                        ? (width == 1 ? ir::Op::Neg8
+                                                      : ir::Op::Neg16)
+                                        : (width == 1 ? ir::Op::Not8
+                                                      : ir::Op::Not16);
+                        emitUnary(op, v, converted);
+                        out = v;
+                        return true;
+                    }
+                    case Tok::Bang:
+                        return lowerBoolValue(e, out);
+                    case Tok::PlusPlus:
+                    case Tok::MinusMinus: {
+                        LValue lv;
+                        if (!lowerLValue(e->a, lv)) return false;
+                        bool inc = e->op == Tok::PlusPlus;
+                        int v = loadLValue(lv);
+                        if (!emitValueInc(v, inc, lv.type)) return false;
+                        storeLValue(lv, v);
+                        out = v;
+                        return true;
+                    }                    default:
+                        return false;
+                }
+            }
+            case ExprKind::PostInc:
+            case ExprKind::PostDec: {
+                LValue lv;
+                if (!lowerLValue(e->a, lv)) return false;
+                int lwidth = (int)lv.type->size();
+                bool inc = e->kind == ExprKind::PostInc;
+                if (lv.local >= 0) {
+                    int old = newVReg(lwidth);
+                    ir::Inst mv;
+                    mv.op = lwidth == 1 ? ir::Op::Move8 : ir::Op::Move16;
+                    mv.defs.push_back(old);
+                    mv.uses.push_back(lv.local);
+                    emit(std::move(mv));
+                    if (!emitValueInc(lv.local, inc, lv.type)) return false;
+                    out = old;
+                } else {
+                    int old = loadLValue(lv);
+                    int changed = newVReg(lwidth);
+                    ir::Inst mv;
+                    mv.op = lwidth == 1 ? ir::Op::Move8
+                                        : ir::Op::Move16;
+                    mv.defs.push_back(changed);
+                    mv.uses.push_back(old);
+                    emit(std::move(mv));
+                    if (!emitValueInc(changed, inc, lv.type)) return false;
+                    storeLValue(lv, changed);
+                    out = old;
+                }
+                return true;
+            }
+            case ExprKind::Binary: {
+                if (e->op == Tok::Eq || e->op == Tok::Ne ||
+                    e->op == Tok::Lt || e->op == Tok::Le ||
+                    e->op == Tok::Gt || e->op == Tok::Ge ||
+                    e->op == Tok::AmpAmp || e->op == Tok::PipePipe) {
+                    return lowerBoolValue(e, out);
+                }
+                Type* lt = valueTypeOf(e->a);
+                Type* rt = valueTypeOf(e->b);
+                bool lp = lt && lt->isPtr();
+                bool rp = rt && rt->isPtr();
+                if (lp || rp) {
+                    if (e->op == Tok::Plus) {
+                        if (lp && rp) return false;
+                        Expr* ptrExpr = lp ? e->a : e->b;
+                        Expr* idxExpr = lp ? e->b : e->a;
+                        Type* ptrType = lp ? lt : rt;
+                        Type* idxType = lp ? rt : lt;
+                        int es = pointerElemSize(ptrType);
+                        if (es <= 0) return false;
+                        if (!idxType || !idxType->isInt() ||
+                            (idxType->size() != 1 && idxType->size() != 2))
+                            return false;
+                        int pv, iv;
+                        if (lp) {
+                            if (!lowerExpr(ptrExpr, pv)) return false;
+                            if (!lowerScaledIndex(idxExpr, idxType, es, iv))
+                                return false;
+                        } else {
+                            if (!lowerScaledIndex(idxExpr, idxType, es, iv))
+                                return false;
+                            if (!lowerExpr(ptrExpr, pv)) return false;
+                        }
+                        int v = newVReg(2);
+                        emitBinary(ir::Op::Add16, v, pv, iv);
+                        out = v;
+                        return true;
+                    }
+                    if (e->op == Tok::Minus && lp && !rp) {
+                        int es = pointerElemSize(lt);
+                        if (es <= 0) return false;
+                        if (!rt || !rt->isInt() ||
+                            (rt->size() != 1 && rt->size() != 2))
+                            return false;
+                        int pv, iv;
+                        if (!lowerExpr(e->a, pv)) return false;
+                        if (!lowerScaledIndex(e->b, rt, es, iv))
+                            return false;
+                        int v = newVReg(2);
+                        emitBinary(ir::Op::Sub16, v, pv, iv);
+                        out = v;
+                        return true;
+                    }
+                    if (e->op == Tok::Minus && lp && rp) {
+                        int lv0, rv0;
+                        if (!lowerExpr(e->a, lv0) ||
+                            !lowerExpr(e->b, rv0)) {
+                            return false;
+                        }
+                        int l2, r2;
+                        if (!convertTo(lv0, lt, 2, l2) ||
+                            !convertTo(rv0, rt, 2, r2)) {
+                            return false;
+                        }
+                        int diff = newVReg(2);
+                        emitBinary(ir::Op::Sub16, diff, l2, r2);
+                        int es = pointerElemSize(lt);
+                        if (es < 1) es = 1;
+                        if (es > 1) {
+                            int ec = newConst(es, 2);
+                            int res = newVReg(2);
+                            emitBinary(ir::Op::DivU16, res, diff, ec);
+                            diff = res;
+                        }
+                        out = diff;
+                        return true;
+                    }
+                    return false;
+                }
+                if (e->op == Tok::Shl || e->op == Tok::Shr) {
+                    if (!lt || !lt->isInt() ||
+                        (lt->size() != 1 && lt->size() != 2)) {
+                        return false;
+                    }
+                    int left;
+                    if (!lowerExpr(e->a, left)) return false;
+                    int converted;
+                    if (!convertTo(left, lt, (int)lt->size(), converted))
+                        return false;
+                    int result;
+                    if (!lowerShift(converted, e->b, lt,
+                                    e->op == Tok::Shr, result))
+                        return false;
+                    out = result;
+                    return true;
+                }
+                if (e->op == Tok::Star || e->op == Tok::Slash ||
+                    e->op == Tok::Percent) {
+                    if (!et || !et->isInt() ||
+                        (et->size() != 1 && et->size() != 2)) {
+                        return false;
+                    }
+                    int left, right;
+                    if (!lowerExpr(e->a, left) ||
+                        !lowerExpr(e->b, right)) {
+                        return false;
+                    }
+                    int l2, r2;
+                    if (!convertTo(left, valueTypeOf(e->a), width, l2) ||
+                        !convertTo(right, valueTypeOf(e->b), width, r2)) {
+                        return false;
+                    }
+                    int result;
+                    if (!emitMulDiv(e->op, l2, r2, et, result))
+                        return false;
+                    out = result;
+                    return true;
+                }
+                ir::Op op;
+                if (!binaryForWidth(e->op, width, op)) return false;
+                if (e->op == Tok::Minus && isZeroConstantExpr(e->a)) {
+                    int right;
+                    if (!lowerExpr(e->b, right)) return false;
+                    int r2;
+                    if (!convertTo(right, valueTypeOf(e->b), width, r2))
+                        return false;
+                    int v = newVReg(width);
+                    emitUnary(width == 1 ? ir::Op::Neg8 : ir::Op::Neg16, v, r2);
+                    out = v;
+                    return true;
+                }
+                int left, right;
+                if (!lowerExpr(e->a, left) ||
+                    !lowerExpr(e->b, right)) {
+                    return false;
+                }
+                int l2, r2;
+                if (!convertTo(left, valueTypeOf(e->a), width, l2) ||
+                    !convertTo(right, valueTypeOf(e->b), width, r2)) {
+                    return false;
+                }
+                int v = newVReg(width);
+                emitBinary(op, v, l2, r2);
+                out = v;
+                return true;
+            }
+            case ExprKind::Assign: {
+                LValue lv;
+                if (!lowerLValue(e->a, lv)) return false;
+                if (!lv.type || !valueType(lv.type)) return false;
+                int lwidth = (int)lv.type->size();
+                if (lv.type->isPtr() &&
+                    (e->op == Tok::PlusEq ||
+                     e->op == Tok::MinusEq)) {
+                    Type* rt = valueTypeOf(e->b);
+                    if (!rt || !rt->isInt() ||
+                        (rt->size() != 1 && rt->size() != 2)) {
+                        return false;
+                    }
+                    int es = pointerElemSize(lv.type);
+                    if (es < 1) es = 1;
+                    int old;
+                    if (lv.local >= 0 && exprHasSideEffect(e->b)) {
+                        old = newVReg(2);
+                        ir::Inst mv;
+                        mv.op = ir::Op::Move16;
+                        mv.defs.push_back(old);
+                        mv.uses.push_back(lv.local);
+                        emit(std::move(mv));
+                    } else {
+                        old = loadLValue(lv);
+                    }
+                    int scaled;
+                    if (!lowerScaledIndex(e->b, rt, es, scaled))
+                        return false;
+                    int result = newVReg(2);
+                    emitBinary(e->op == Tok::PlusEq
+                                   ? ir::Op::Add16
+                                   : ir::Op::Sub16,
+                               result, old, scaled);
+                    storeLValue(lv, result);
+                    out = result;
+                    return true;
+                }
+                if (lv.type->isPtr() && e->op != Tok::Assign) return false;
+                if (e->op == Tok::Assign) {
+                    Expr* negExpr = unwrapCast(e->b);
+                    bool negSelf = false;
+                    if (negExpr && e->a &&
+                        e->a->kind == ExprKind::Ident && e->a->sym) {
+                        if (negExpr->kind == ExprKind::Unary &&
+                            negExpr->op == Tok::Minus) {
+                            Expr* opnd = negExpr->a;
+                            negSelf = opnd &&
+                                      opnd->kind == ExprKind::Ident &&
+                                      opnd->sym == e->a->sym;
+                        } else if (negExpr->kind == ExprKind::Binary &&
+                                   negExpr->op == Tok::Minus &&
+                                   isZeroConstantExpr(negExpr->a)) {
+                            Expr* opnd = negExpr->b;
+                            negSelf = opnd &&
+                                      opnd->kind == ExprKind::Ident &&
+                                      opnd->sym == e->a->sym;
+                        }
+                    }
+                    if (negSelf && lv.local >= 0 && lv.type &&
+                        lv.type->isInt() &&
+                        (lwidth == 1 || lwidth == 2)) {
+                        ir::Inst in;
+                        in.op = lwidth == 1 ? ir::Op::Neg8 : ir::Op::Neg16;
+                        in.uses.push_back(lv.local);
+                        in.defs.push_back(lv.local);
+                        emit(std::move(in));
+                        out = lv.local;
+                        return true;
+                    }
+                    if (opts_.optimize && lv.local >= 0 && e->a &&
+                        e->a->kind == ExprKind::Ident && e->b &&
+                        e->b->kind == ExprKind::Binary &&
+                        (e->b->op == Tok::Plus ||
+                         e->b->op == Tok::Minus)) {
+                        Expr* ba = e->b->a;
+                        Expr* bb = e->b->b;
+                        Expr* other = nullptr;
+                        bool minus = e->b->op == Tok::Minus;
+                        if (bb && bb->isConst && !bb->isAddrConst &&
+                            bb->constVal == 1) {
+                            other = ba;
+                        } else if (!minus && ba && ba->isConst &&
+                                   !ba->isAddrConst &&
+                                   ba->constVal == 1) {
+                            other = bb;
+                        }
+                        bool canInc = false;
+                        if (lv.type && scalarType(lv.type)) {
+                            canInc = true;
+                        } else if (lv.type && lv.type->isPtr()) {
+                            int es = pointerElemSize(lv.type);
+                            canInc = (es == 1 || es == 2);
+                        }
+                        if (other && other->kind == ExprKind::Ident &&
+                            other->sym && other->sym == e->a->sym &&
+                            canInc) {
+                            if (!emitValueInc(lv.local, !minus,
+                                              lv.type)) {
+                                return false;
+                            }
+                            out = lv.local;
+                            return true;
+                        }
+                    }
+                    int rhs;
+                    if (!lowerExpr(e->b, rhs)) return false;
+                    int converted;
+                    if (!convertTo(rhs, valueTypeOf(e->b), lwidth,
+                                   converted)) {
+                        return false;
+                    }
+                    storeLValue(lv, converted);
+                    out = converted;
+                    return true;
+                }
+                if (e->op == Tok::ShlEq || e->op == Tok::ShrEq) {
+                    if (!lv.type->isInt() ||
+                        (lwidth != 1 && lwidth != 2)) {
+                        return false;
+                    }
+                    int old;
+                    if (lv.local >= 0 && exprHasSideEffect(e->b)) {
+                        old = newVReg(lwidth);
+                        ir::Inst mv;
+                        mv.op = lwidth == 1 ? ir::Op::Move8
+                                            : ir::Op::Move16;
+                        mv.defs.push_back(old);
+                        mv.uses.push_back(lv.local);
+                        emit(std::move(mv));
+                    } else {
+                        old = loadLValue(lv);
+                    }
+                    int shifted;
+                    if (!lowerShift(old, e->b, lv.type,
+                                    e->op == Tok::ShrEq, shifted)) {
+                        return false;
+                    }
+                    storeLValue(lv, shifted);
+                    out = shifted;
+                    return true;
+                }
+                if (e->op == Tok::StarEq || e->op == Tok::SlashEq ||
+                    e->op == Tok::PercentEq) {
+                    if (!lv.type->isInt() ||
+                        (lwidth != 1 && lwidth != 2)) {
+                        return false;
+                    }
+                    int old;
+                    if (lv.local >= 0 && exprHasSideEffect(e->b)) {
+                        old = newVReg(lwidth);
+                        ir::Inst mv;
+                        mv.op = lwidth == 1 ? ir::Op::Move8
+                                            : ir::Op::Move16;
+                        mv.defs.push_back(old);
+                        mv.uses.push_back(lv.local);
+                        emit(std::move(mv));
+                    } else {
+                        old = loadLValue(lv);
+                    }
+                    int rhs;
+                    if (!lowerExpr(e->b, rhs)) return false;
+                    int converted;
+                    if (!convertTo(rhs, valueTypeOf(e->b), lwidth,
+                                   converted)) {
+                        return false;
+                    }
+                    int result;
+                    if (!emitMulDiv(baseOp(e->op), old, converted,
+                                    lv.type, result)) {
+                        return false;
+                    }
+                    storeLValue(lv, result);
+                    out = result;
+                    return true;
+                }
+                ir::Op op;
+                if (!compoundForWidth(e->op, lwidth, op)) return false;
+                int old;
+                if (lv.local >= 0 && exprHasSideEffect(e->b)) {
+                    old = newVReg(lwidth);
+                    ir::Inst mv;
+                    mv.op = lwidth == 1 ? ir::Op::Move8
+                                        : ir::Op::Move16;
+                    mv.defs.push_back(old);
+                    mv.uses.push_back(lv.local);
+                    emit(std::move(mv));
+                } else {
+                    old = loadLValue(lv);
+                }
+                int rhs;
+                if (!lowerExpr(e->b, rhs)) return false;
+                int converted;
+                if (!convertTo(rhs, valueTypeOf(e->b), lwidth,
+                               converted)) {
+                    return false;
+                }
+                int result = newVReg(lwidth);
+                emitBinary(op, result, old, converted);
+                storeLValue(lv, result);
+                out = result;
+                return true;
+            }            case ExprKind::Cond: {
+                int result = newVReg(width);
+                int trueBlock = newBlock();
+                int falseBlock = newBlock();
+                int endBlock = newBlock();
+                if (!lowerCondition(e->a, trueBlock, falseBlock))
+                    return false;
+                currentBlock = trueBlock;
+                int trueValue;
+                if (!lowerExpr(e->b, trueValue)) return false;
+                int trueConverted;
+                if (!convertTo(trueValue, valueTypeOf(e->b), width,
+                               trueConverted)) {
+                    return false;
+                }
+                {
+                    ir::Inst mv;
+                    mv.op = width == 1 ? ir::Op::Move8 : ir::Op::Move16;
+                    mv.defs.push_back(result);
+                    mv.uses.push_back(trueConverted);
+                    emit(std::move(mv));
+                }
+                emitJump(endBlock);
+                currentBlock = falseBlock;
+                int falseValue;
+                if (!lowerExpr(e->c, falseValue)) return false;
+                int falseConverted;
+                if (!convertTo(falseValue, valueTypeOf(e->c), width,
+                               falseConverted)) {
+                    return false;
+                }
+                {
+                    ir::Inst mv;
+                    mv.op = width == 1 ? ir::Op::Move8 : ir::Op::Move16;
+                    mv.defs.push_back(result);
+                    mv.uses.push_back(falseConverted);
+                    emit(std::move(mv));
+                }
+                emitJump(endBlock);
+                currentBlock = endBlock;
+                out = result;
+                return true;
+            }
+            case ExprKind::Call:
+                return lowerCall(e, true, out);
+            default:
+                return false;
+        }
+    };
+
+    lowerScaledIndex = [&](Expr* idxExpr, Type* idxType, int scale,
+                           int& out) -> bool {
+        if (!idxExpr || !idxType || !idxType->isInt() ||
+            (idxType->size() != 1 && idxType->size() != 2)) {
+            return false;
+        }
+        if (idxExpr->isConst && !idxExpr->isAddrConst) {
+            out = newConst(idxExpr->constVal * scale, 2);
+            return true;
+        }
+        int v;
+        if (!lowerExpr(idxExpr, v)) return false;
+        int v16;
+        if (!convertTo(v, idxType, 2, v16)) return false;
+        if (scale == 1) {
+            out = v16;
+            return true;
+        }
+        if (scale == 2) {
+            int scaled = newVReg(2);
+            emitBinary(ir::Op::Add16, scaled, v16, v16);
+            out = scaled;
+            return true;
+        }
+        if (scale <= 0) return false;
+        int sc = newConst(scale, 2);
+        int scaled = newVReg(2);
+        emitBinary(ir::Op::Mul16, scaled, v16, sc);
+        out = scaled;
+        return true;
+    };
+
+    lowerShift = [&](int value, Expr* countExpr, Type* type, bool right,
+                     int& out) -> bool {
+        if (!type || !type->isInt() ||
+            (type->size() != 1 && type->size() != 2) || !countExpr) {
+            return false;
+        }
+        Type* ct = valueTypeOf(countExpr);
+        if (!ct || !ct->isInt() ||
+            (ct->size() != 1 && ct->size() != 2)) {
+            return false;
+        }
+        ir::Op op;
+        if (type->size() == 1) {
+            if (!right) op = ir::Op::Shl8;
+            else op = type->isSigned ? ir::Op::Sar8 : ir::Op::Shr8;
+        } else {
+            if (!right) op = ir::Op::Shl16;
+            else op = type->isSigned ? ir::Op::Sar16 : ir::Op::Shr16;
+        }
+        int result = newVReg((int)type->size());
+        ir::Inst in;
+        in.op = op;
+        in.defs.push_back(result);
+        in.uses.push_back(value);
+        if (countExpr->isConst && !countExpr->isAddrConst) {
+            in.imm = countExpr->constVal;
+        } else {
+            int raw;
+            if (!lowerExpr(countExpr, raw)) return false;
+            int count;
+            if (ct->size() == 2) {
+                count = newVReg(1);
+                ir::Inst tr;
+                tr.op = ir::Op::Truncate16To8;
+                tr.defs.push_back(count);
+                tr.uses.push_back(raw);
+                emit(std::move(tr));
+            } else {
+                count = raw;
+            }
+            in.uses.push_back(count);
+        }
+        emit(std::move(in));
+        out = result;
+        return true;
+    };
+
+    std::function<bool(Expr*, std::string&, int64_t&, Type*&)>
+        staticAddress;
+    staticAddress = [&](Expr* e, std::string& label, int64_t& offset,
+                        Type*& type) -> bool {
+        label.clear();
+        offset = 0;
+        type = nullptr;
+        if (!e) return false;
+        if (e->isAddrConst && !e->constLabel.empty()) {
+            label = e->constLabel;
+            offset = e->constVal;
+            type = e->type ? e->type : naturalType(e);
+            return type != nullptr;
+        }
+        switch (e->kind) {
+            case ExprKind::Ident: {
+                Symbol* sym = e->sym;
+                if (!sym || sym->label.empty() || !sym->type)
+                    return false;
+                if (sym->kind == SymKind::Func ||
+                    sym->kind == SymKind::Global) {
+                    label = sym->label;
+                    type = sym->type;
+                    return true;
+                }
+                if (sym->kind == SymKind::Local ||
+                    sym->kind == SymKind::Param) {
+                    if (!sym->object) return false;
+                    label = sym->label;
+                    type = sym->type;
+                    return true;
+                }
+                return false;
+            }
+            case ExprKind::Unary: {
+                if (e->op != Tok::Star || !e->a) return false;
+                if (!e->a->isAddrConst || e->a->constLabel.empty())
+                    return false;
+                Type* pt = e->a->type ? e->a->type
+                                      : valueTypeOf(e->a);
+                if (!pt || !pt->isPtr() || !pt->base) return false;
+                label = e->a->constLabel;
+                offset = e->a->constVal;
+                type = pt->base;
+                return true;
+            }
+            case ExprKind::Member: {
+                if (!e->field || !e->field->type) return false;
+                Type* bt = e->a
+                               ? (e->a->type ? e->a->type
+                                             : valueTypeOf(e->a))
+                               : nullptr;
+                bool arrow = e->op == Tok::Arrow ||
+                             (bt && bt->isPtr());
+                std::string baseLabel;
+                int64_t baseOffset = 0;
+                if (arrow) {
+                    if (!e->a || !e->a->isAddrConst ||
+                        e->a->constLabel.empty()) {
+                        return false;
+                    }
+                    baseLabel = e->a->constLabel;
+                    baseOffset = e->a->constVal;
+                } else {
+                    Type* baseType = nullptr;
+                    if (!staticAddress(e->a, baseLabel, baseOffset,
+                                       baseType)) {
+                        return false;
+                    }
+                    if (!baseType || !baseType->isStruct())
+                        return false;
+                }
+                label = baseLabel;
+                offset = baseOffset + (int64_t)e->field->offset;
+                type = e->field->type;
+                return true;
+            }
+            case ExprKind::Index: {
+                if (!e->a || !e->b) return false;
+                Type* bt = e->a->type ? e->a->type
+                                      : valueTypeOf(e->a);
+                Type* elem = nullptr;
+                std::string baseLabel;
+                int64_t baseOffset = 0;
+                if (bt && bt->isArray()) {
+                    Type* baseType = nullptr;
+                    if (!staticAddress(e->a, baseLabel, baseOffset,
+                                       baseType)) {
+                        return false;
+                    }
+                    if (!baseType || !baseType->isArray()) return false;
+                    elem = baseType->base;
+                } else if (bt && bt->isPtr()) {
+                    elem = bt->base;
+                    if (!e->a->isAddrConst ||
+                        e->a->constLabel.empty()) {
+                        return false;
+                    }
+                    baseLabel = e->a->constLabel;
+                    baseOffset = e->a->constVal;
+                } else {
+                    return false;
+                }
+                if (!elem || elem->size() <= 0) return false;
+                if (!e->b->isConst || e->b->isAddrConst) return false;
+                label = baseLabel;
+                offset = baseOffset +
+                         e->b->constVal * (int64_t)elem->size();
+                type = elem;
+                return true;
+            }
+            default:
+                return false;
+        }
+    };
+
+    lowerObjectAddress = [&](Expr* e, int& outAddr, Type*& outType) -> bool {
+        if (!e) return false;
+        if (opts_.optimize) {
+            std::string label;
+            int64_t offset = 0;
+            Type* type = nullptr;
+            if (staticAddress(e, label, offset, type)) {
+                outAddr = newAddress(label, offset);
+                outType = type;
+                return true;
+            }
+        }
+        if (e->isAddrConst && !e->constLabel.empty()) {
+            Type* t = e->type ? e->type : naturalType(e);
+            if (!t) return false;
+            outAddr = newAddress(e->constLabel, e->constVal);
+            outType = t;
+            return true;
+        }
+        switch (e->kind) {
+            case ExprKind::Ident: {
+                Symbol* sym = e->sym;
+                if (!sym || sym->label.empty()) return false;
+                if (sym->kind == SymKind::Func) {
+                    outAddr = newAddress(sym->label, 0);
+                    outType = sym->type;
+                    return true;
+                }
+                if (sym->kind == SymKind::Global) {
+                    outAddr = newAddress(sym->label, 0);
+                    outType = sym->type;
+                    return true;
+                }
+                if (sym->kind == SymKind::Local ||
+                    sym->kind == SymKind::Param) {
+                    if (!sym->object) return false;
+                    outAddr = newAddress(sym->label, 0);
+                    outType = sym->type;
+                    return true;
+                }
+                return false;
+            }
+            case ExprKind::Unary: {
+                if (e->op != Tok::Star || !e->a) return false;
+                Type* pt = valueTypeOf(e->a);
+                if (!pt || !pt->isPtr() || !pt->base) return false;
+                int addr = -1;
+                if (!lowerExpr(e->a, addr)) return false;
+                outAddr = addr;
+                outType = pt->base;
+                return true;
+            }
+            case ExprKind::Member: {
+                if (!e->field || !e->field->type) return false;
+                Type* fieldType = e->field->type;
+                int baseAddr = -1;
+                Type* bt = e->a
+                               ? (e->a->type ? e->a->type
+                                             : valueTypeOf(e->a))
+                               : nullptr;
+                bool arrow = e->op == Tok::Arrow ||
+                             (bt && bt->isPtr());
+                if (arrow) {
+                    if (!lowerExpr(e->a, baseAddr)) return false;
+                } else {
+                    Type* baseType = nullptr;
+                    if (!lowerObjectAddress(e->a, baseAddr, baseType))
+                        return false;
+                    if (!baseType || !baseType->isStruct())
+                        return false;
+                }
+                if (e->field->offset) {
+                    int off = newConst((int64_t)e->field->offset, 2);
+                    int addr = newVReg(2);
+                    emitBinary(ir::Op::Add16, addr, baseAddr, off);
+                    baseAddr = addr;
+                }
+                outAddr = baseAddr;
+                outType = fieldType;
+                return true;
+            }
+            case ExprKind::Index: {
+                Expr* baseExpr = e->a;
+                if (!baseExpr || !e->b) return false;
+                Type* bt = baseExpr->type ? baseExpr->type
+                                          : valueTypeOf(baseExpr);
+                Type* elem = nullptr;
+                int base = -1;
+                if (bt && bt->isArray()) {
+                    elem = bt->base;
+                    Type* arrayType = nullptr;
+                    if (!lowerObjectAddress(baseExpr, base, arrayType))
+                        return false;
+                } else if (bt && bt->isPtr()) {
+                    elem = bt->base;
+                    if (!lowerExpr(baseExpr, base)) return false;
+                } else {
+                    return false;
+                }
+                if (!elem || elem->size() <= 0) return false;
+                Type* it = valueTypeOf(e->b);
+                if (!it || !it->isInt() ||
+                    (it->size() != 1 && it->size() != 2)) {
+                    return false;
+                }
+                int scaled = -1;
+                if (!lowerScaledIndex(e->b, it, (int)elem->size(), scaled))
+                    return false;
+                int addr = newVReg(2);
+                emitBinary(ir::Op::Add16, addr, base, scaled);
+                outAddr = addr;
+                outType = elem;
+                return true;
+            }
+            default:
+                return false;
+        }
+    };
+
+    lowerIndexAddress = [&](Expr* e, int& outAddr, Type*& elemType) -> bool {
+        if (!e || e->kind != ExprKind::Index) return false;
+        int addr = -1;
+        Type* type = nullptr;
+        if (!lowerObjectAddress(e, addr, type)) return false;
+        outAddr = addr;
+        elemType = type;
+        return true;
+    };
+
+    lowerMemberAddress = [&](Expr* e, int& outAddr,
+                             Type*& fieldType) -> bool {
+        if (!e || e->kind != ExprKind::Member || !e->field) return false;
+        int addr = -1;
+        Type* type = nullptr;
+        if (!lowerObjectAddress(e, addr, type)) return false;
+        outAddr = addr;
+        fieldType = type;
+        return true;
+    };
+    lowerLValue = [&](Expr* e, LValue& lv) -> bool {
+        if (!e) return false;
+        if (e->kind == ExprKind::Ident) {
+            int local = -1;
+            Symbol* memory = nullptr;
+            Type* type = nullptr;
+            if (!lvalueScalar(e, local, memory, type)) return false;
+            if (!valueType(type)) return false;
+            lv.local = local;
+            lv.memory = memory;
+            lv.addr = -1;
+            lv.type = type;
+            return true;
+        }
+        if (e->kind == ExprKind::Index) {
+            int addr;
+            Type* elem = nullptr;
+            if (!lowerIndexAddress(e, addr, elem)) return false;
+            if (!valueType(elem)) return false;
+            lv.local = -1;
+            lv.memory = nullptr;
+            lv.addr = addr;
+            lv.type = elem;
+            return true;
+        }
+        if (e->kind == ExprKind::Unary && e->op == Tok::Star) {
+            Type* pt = valueTypeOf(e->a);
+            if (!pt || !pt->isPtr() || !pt->base ||
+                !valueType(pt->base)) {
+                return false;
+            }
+            int addr;
+            if (!lowerExpr(e->a, addr)) return false;
+            lv.local = -1;
+            lv.memory = nullptr;
+            lv.addr = addr;
+            lv.type = pt->base;
+            return true;
+        }
+        if (e->kind == ExprKind::Member) {
+            int addr;
+            Type* ft = nullptr;
+            if (!lowerMemberAddress(e, addr, ft)) return false;
+            if (!valueType(ft)) return false;
+            lv.local = -1;
+            lv.memory = nullptr;
+            lv.addr = addr;
+            lv.type = ft;
+            return true;
+        }
+        return false;
+    };
+
+    loadLValue = [&](const LValue& lv) -> int {
+        if (lv.local >= 0) return lv.local;
+        if (lv.memory) return loadMemory(lv.memory, lv.type);
+        int v = newVReg((int)lv.type->size());
+        ir::Inst in;
+        in.op = lv.type->size() == 1 ? ir::Op::Load8Ptr
+                                     : ir::Op::Load16Ptr;
+        in.defs.push_back(v);
+        in.uses.push_back(lv.addr);
+        emit(std::move(in));
+        return v;
+    };
+
+    storeLValue = [&](const LValue& lv, int value) {
+        if (lv.local >= 0) {
+            if (value == lv.local) return;
+            ir::Inst mv;
+            mv.op = lv.type->size() == 1 ? ir::Op::Move8
+                                         : ir::Op::Move16;
+            mv.defs.push_back(lv.local);
+            mv.uses.push_back(value);
+            emit(std::move(mv));
+            return;
+        }
+        if (lv.memory) {
+            storeMemory(lv.memory, value, lv.type);
+            return;
+        }
+        ir::Inst st;
+        st.op = lv.type->size() == 1 ? ir::Op::Store8Ptr
+                                     : ir::Op::Store16Ptr;
+        st.uses.push_back(lv.addr);
+        st.uses.push_back(value);
+        emit(std::move(st));
+    };
+
+    lowerCall = [&](Expr* e, bool wantValue, int& out) -> bool {
+        if (!e || e->kind != ExprKind::Call) return false;
+        Symbol* callee = nullptr;
+        if (e->a && e->a->kind == ExprKind::Ident && e->a->sym &&
+            e->a->sym->kind == SymKind::Func) {
+            callee = e->a->sym;
+        }
+        if (!callee) {
+            Type* ct = e->a ? e->a->type : nullptr;
+            Expr* target = e->a;
+            FuncSig* sig = nullptr;
+            if (ct && ct->isFunc()) {
+                sig = ct->fsig;
+                if (e->a->kind == ExprKind::Unary &&
+                    e->a->op == Tok::Star && e->a->a) {
+                    target = e->a->a;
+                } else {
+                    return false;
+                }
+            } else if (ct && ct->isPtr() && ct->base &&
+                       ct->base->isFunc()) {
+                sig = ct->base->fsig;
+            }
+            if (!sig || !sig->ret) return false;
+            if (e->args.size() != sig->params.size()) return false;
+            if (sig->params.size() > 1) return false;
+            for (Type* pt : sig->params) {
+                if (!pt || !valueType(pt)) return false;
+            }
+            Type* iret = sig->ret;
+            bool iretVoid = iret->isVoid();
+            if (!iretVoid && !valueType(iret)) return false;
+            if (wantValue && iretVoid) return false;
+            int targetVreg;
+            if (!lowerExpr(target, targetVreg)) return false;
+            int argVreg = -1;
+            if (!sig->params.empty()) {
+                Type* pt = sig->params[0];
+                int raw;
+                if (!lowerExpr(e->args[0], raw)) return false;
+                if (!convertTo(raw, valueTypeOf(e->args[0]),
+                               (int)pt->size(), argVreg)) {
+                    return false;
+                }
+            }
+            if (sig->params.empty()) {
+                ir::Inst set;
+                set.op = ir::Op::SetArgHL;
+                set.uses.push_back(targetVreg);
+                emit(std::move(set));
+                ir::Inst call;
+                call.op = ir::Op::Call;
+                call.operand = "__c8_call_hl";
+                call.clobbersHL = !iretVoid && iret->size() == 2;
+                call.clobbersA = !iretVoid && iret->size() == 1;
+                emit(std::move(call));
+            } else if (sig->params[0]->size() == 1) {
+                ir::Inst setA;
+                setA.op = ir::Op::SetArgA;
+                setA.uses.push_back(argVreg);
+                emit(std::move(setA));
+                ir::Inst setHL;
+                setHL.op = ir::Op::SetArgHL;
+                setHL.uses.push_back(targetVreg);
+                emit(std::move(setHL));
+                ir::Inst call;
+                call.op = ir::Op::Call;
+                call.operand = "__c8_call_hl";
+                call.clobbersHL = !iretVoid && iret->size() == 2;
+                call.clobbersA = !iretVoid && iret->size() == 1;
+                emit(std::move(call));
+            } else {
+                ir::Inst setHL;
+                setHL.op = ir::Op::SetArgHL;
+                setHL.uses.push_back(argVreg);
+                emit(std::move(setHL));
+                ir::Inst callbc;
+                callbc.op = ir::Op::CallIndirectBC;
+                callbc.uses.push_back(targetVreg);
+                callbc.clobbersHL = !iretVoid && iret->size() == 2;
+                callbc.clobbersA = !iretVoid && iret->size() == 1;
+                emit(std::move(callbc));
+            }
+            if (iretVoid) {
+                out = -1;
+                return true;
+            }
+            if (!wantValue) {
+                out = -1;
+                return true;
+            }
+            int result = newVReg((int)iret->size());
+            ir::Inst capture;
+            capture.op = iret->size() == 1 ? ir::Op::Capture8Return
+                                           : ir::Op::Capture16Return;
+            capture.defs.push_back(result);
+            emit(std::move(capture));
+            out = result;
+            return true;
+        }
+        if (!callee || !callee->defined || !callee->sig ||
+            !callee->sig->ret || callee->label.empty()) {
+            return false;
+        }
+        if (e->args.size() != callee->params.size()) return false;
+        Type* ret = callee->sig->ret;
+        bool retVoid = ret->isVoid();
+        if (!retVoid && !valueType(ret)) return false;
+        if (wantValue && retVoid) return false;
+        for (Symbol* p : callee->params) {
+            if (!p || !valueType(p->type)) return false;
+        }
+
+        for (size_t i = e->args.size(); i-- > 1;) {
+            int value;
+            if (!lowerExpr(e->args[i], value)) return false;
+            Symbol* p = callee->params[i];
+            int converted;
+            if (!convertTo(value, valueTypeOf(e->args[i]),
+                           (int)p->type->size(), converted)) {
+                return false;
+            }
+            if (p->label.empty()) return false;
+            ir::Inst store;
+            store.op = p->type->size() == 1 ? ir::Op::Store8Operand
+                                            : ir::Op::Store16Operand;
+            store.uses.push_back(converted);
+            store.operand = "(" + p->label + ")";
+            emit(std::move(store));
+        }
+        if (!e->args.empty()) {
+            int value;
+            if (!lowerExpr(e->args[0], value)) return false;
+            Type* ptype = callee->params[0]->type;
+            int converted;
+            if (!convertTo(value, valueTypeOf(e->args[0]),
+                           (int)ptype->size(), converted)) {
+                return false;
+            }
+            ir::Inst set;
+            set.op = ptype->size() == 1 ? ir::Op::SetArgA
+                                        : ir::Op::SetArgHL;
+            set.uses.push_back(converted);
+            emit(std::move(set));
+        }
+        {
+            ir::Inst call;
+            call.op = ir::Op::Call;
+            call.operand = callee->label;
+            call.clobbersHL = !retVoid && ret->size() == 2;
+            call.clobbersA = !retVoid && ret->size() == 1;
+            emit(std::move(call));
+        }
+        if (retVoid) {
+            out = -1;
+            return true;
+        }
+        if (!wantValue) {
+            out = -1;
+            return true;
+        }
+        int result = newVReg((int)ret->size());
+        ir::Inst capture;
+        capture.op = ret->size() == 1 ? ir::Op::Capture8Return
+                                      : ir::Op::Capture16Return;
+        capture.defs.push_back(result);
+        emit(std::move(capture));
+        out = result;
+        return true;
+    };
+
+    lowerDiscard = [&](Expr* e) -> bool {
+        if (!e) return false;
+        if (e->kind == ExprKind::Call) {
+            int unused;
+            return lowerCall(e, false, unused);
+        }
+        if (e->kind == ExprKind::PostInc ||
+            e->kind == ExprKind::PostDec) {
+            LValue lv;
+            if (lowerLValue(e->a, lv)) {
+                bool inc = e->kind == ExprKind::PostInc;
+                if (lv.local >= 0) {
+                    if (!emitValueInc(lv.local, inc, lv.type))
+                        return false;
+                } else {
+                    int v = loadLValue(lv);
+                    if (!emitValueInc(v, inc, lv.type)) return false;
+                    storeLValue(lv, v);
+                }
+                return true;
+            }
+        }
+        int unused;
+        return lowerExpr(e, unused);
+    };
+    lowerCondition = [&](Expr* e, int trueBlock, int falseBlock) -> bool {
+        if (!e) return false;
+        if (e->kind == ExprKind::Unary && e->op == Tok::Bang) {
+            if (!e->a) return false;
+            return lowerCondition(e->a, falseBlock, trueBlock);
+        }
+        if (e->kind == ExprKind::Binary && e->op == Tok::AmpAmp) {
+            int mid = newBlock();
+            if (!lowerCondition(e->a, mid, falseBlock)) return false;
+            currentBlock = mid;
+            return lowerCondition(e->b, trueBlock, falseBlock);
+        }
+        if (e->kind == ExprKind::Binary && e->op == Tok::PipePipe) {
+            int mid = newBlock();
+            if (!lowerCondition(e->a, trueBlock, mid)) return false;
+            currentBlock = mid;
+            return lowerCondition(e->b, trueBlock, falseBlock);
+        }
+        if (e->kind == ExprKind::Binary) {
+            ir::Cond cond = ir::Cond::Truth;
+            bool comparison = true;
+            bool relational = false;
+            switch (e->op) {
+                case Tok::Eq: cond = ir::Cond::Eq; break;
+                case Tok::Ne: cond = ir::Cond::Ne; break;
+                case Tok::Lt: cond = ir::Cond::Lt; relational = true; break;
+                case Tok::Le: cond = ir::Cond::Le; relational = true; break;
+                case Tok::Gt: cond = ir::Cond::Gt; relational = true; break;
+                case Tok::Ge: cond = ir::Cond::Ge; relational = true; break;
+                default: comparison = false; break;
+            }
+            if (comparison) {
+                Type* lt = valueTypeOf(e->a);
+                Type* rt = valueTypeOf(e->b);
+                bool lPtr = lt && lt->isPtr();
+                bool rPtr = rt && rt->isPtr();
+                if (lPtr || rPtr) {
+                    if (!lPtr || !rPtr) return false;
+                } else if (!scalarType(lt) || !scalarType(rt)) {
+                    return false;
+                }
+                int width = lPtr || rPtr
+                                ? 2
+                                : (int)(lt->size() > rt->size()
+                                            ? lt->size()
+                                            : rt->size());
+                // C8 chooses signedness from the left operand; each operand is
+                // widened according to its own natural signedness.  Pointer
+                // comparisons are unsigned 16-bit address comparisons.
+                bool signedCmp = !(lPtr || rPtr) && relational &&
+                                 lt->isSigned;
+                if (cond == ir::Cond::Eq || cond == ir::Cond::Ne) {
+                    bool leftZero = isZeroConstantExpr(e->a);
+                    bool rightZero = isZeroConstantExpr(e->b);
+                    if (leftZero != rightZero) {
+                        Expr* valueExpr = rightZero ? e->a : e->b;
+                        Type* valueType = rightZero ? lt : rt;
+                        int value;
+                        if (!lowerExpr(valueExpr, value)) return false;
+                        int converted;
+                        if (!convertTo(value, valueType, width, converted))
+                            return false;
+                        if (cond == ir::Cond::Ne) {
+                            if (width == 1)
+                                emitTruthBranch8(converted, trueBlock,
+                                                 falseBlock);
+                            else
+                                emitTruthBranch16(converted, trueBlock,
+                                                  falseBlock);
+                        } else {
+                            if (width == 1)
+                                emitTruthBranch8(converted, falseBlock,
+                                                 trueBlock);
+                            else
+                                emitTruthBranch16(converted, falseBlock,
+                                                  trueBlock);
+                        }
+                        return true;
+                    }
+                }
+                if (width == 2 && signedCmp && !lPtr && !rPtr) {
+                    bool leftZero = isZeroConstantExpr(e->a);
+                    bool rightZero = isZeroConstantExpr(e->b);
+                    if (leftZero != rightZero) {
+                        bool signTest = false;
+                        bool negTrue = false;
+                        if (rightZero) {
+                            if (cond == ir::Cond::Lt) {
+                                signTest = true;
+                                negTrue = true;
+                            } else if (cond == ir::Cond::Ge) {
+                                signTest = true;
+                                negTrue = false;
+                            }
+                        } else {
+                            if (cond == ir::Cond::Gt) {
+                                signTest = true;
+                                negTrue = true;
+                            } else if (cond == ir::Cond::Le) {
+                                signTest = true;
+                                negTrue = false;
+                            }
+                        }
+                        if (signTest) {
+                            Expr* valueExpr = rightZero ? e->a : e->b;
+                            Type* valueType = rightZero ? lt : rt;
+                            int value;
+                            if (!lowerExpr(valueExpr, value)) return false;
+                            int converted;
+                            if (!convertTo(value, valueType, 2, converted))
+                                return false;
+                            emitSignBranch16(converted, negTrue, trueBlock,
+                                             falseBlock);
+                            return true;
+                        }
+                    }
+                }
+                bool lConst = e->a && e->a->isConst &&
+                              !e->a->isAddrConst;
+                bool rConst = e->b && e->b->isConst &&
+                              !e->b->isAddrConst;
+                if (!lPtr && !rPtr &&
+                    (width == 1 || (width == 2 && relational)) &&
+                    lConst != rConst) {
+                    bool cOnLeft = lConst;
+                    Expr* cExpr = cOnLeft ? e->a : e->b;
+                    Expr* vExpr = cOnLeft ? e->b : e->a;
+                    Type* cType = cOnLeft ? lt : rt;
+                    Type* vType = cOnLeft ? rt : lt;
+                    uint64_t cBits;
+                    if (width == 1) {
+                        cBits = (uint64_t)(cExpr->constVal & 0xFF);
+                    } else if (cType && cType->size() == 1) {
+                        uint64_t b =
+                            (uint64_t)(cExpr->constVal & 0xFF);
+                        cBits = cType->isSigned
+                                    ? ((uint64_t)(int64_t)(int8_t)b &
+                                       0xFFFF)
+                                    : b;
+                    } else {
+                        cBits = (uint64_t)(cExpr->constVal & 0xFFFF);
+                    }
+                    int64_t cVal = cBits;
+                    if (signedCmp) {
+                        if (width == 1)
+                            cVal = (int64_t)(int8_t)(cBits & 0xFF);
+                        else
+                            cVal = (int64_t)(int16_t)(cBits & 0xFFFF);
+                    }
+                    ir::Cond nc = cond;
+                    int64_t nVal = cVal;
+                    bool alwaysTrue = false;
+                    bool alwaysFalse = false;
+                    if (relational) {
+                        if (cOnLeft) {
+                            switch (nc) {
+                                case ir::Cond::Lt:
+                                    nc = ir::Cond::Gt;
+                                    break;
+                                case ir::Cond::Le:
+                                    nc = ir::Cond::Ge;
+                                    break;
+                                case ir::Cond::Gt:
+                                    nc = ir::Cond::Lt;
+                                    break;
+                                case ir::Cond::Ge:
+                                    nc = ir::Cond::Le;
+                                    break;
+                                default:
+                                    break;
+                            }
+                        }
+                        int64_t maxVal =
+                            signedCmp ? (width == 1 ? 127 : 32767)
+                                      : (width == 1 ? 255 : 65535);
+                        if (nc == ir::Cond::Le || nc == ir::Cond::Gt) {
+                            if (cVal == maxVal) {
+                                alwaysTrue = nc == ir::Cond::Le;
+                                alwaysFalse = nc == ir::Cond::Gt;
+                            } else {
+                                nc = nc == ir::Cond::Le
+                                         ? ir::Cond::Lt
+                                         : ir::Cond::Ge;
+                                nVal = cVal + 1;
+                                cBits = (width == 1)
+                                            ? ((uint64_t)nVal & 0xFF)
+                                            : ((uint64_t)nVal & 0xFFFF);
+                            }
+                        }
+                    }
+                    int var;
+                    if (!lowerExpr(vExpr, var)) return false;
+                    if (alwaysTrue || alwaysFalse) {
+                        emitJump(alwaysTrue ? trueBlock : falseBlock);
+                        return true;
+                    }
+                    if (width == 1) {
+                        emitCmpBranch8Imm(var, (int64_t)(cBits & 0xFF), nc,
+                                          trueBlock, falseBlock, signedCmp);
+                        return true;
+                    }
+                    int converted;
+                    if (!convertTo(var, vType, width, converted))
+                        return false;
+                    int c = newConst((int64_t)(cBits & 0xFFFF), 2);
+                    emitCmpBranch16(converted, c, nc, trueBlock,
+                                    falseBlock, signedCmp, true,
+                                    (int64_t)(cBits & 0xFFFF));
+                    return true;
+                }
+                int left, right;
+                if (!lowerExpr(e->a, left) ||
+                    !lowerExpr(e->b, right)) {
+                    return false;
+                }
+                int l2, r2;
+                if (!convertTo(left, lt, width, l2) ||
+                    !convertTo(right, rt, width, r2)) {
+                    return false;
+                }
+                if (width == 1) {
+                    emitCmpBranch8(l2, r2, cond, trueBlock, falseBlock,
+                                   signedCmp);
+                } else {
+                    emitCmpBranch16(l2, r2, cond, trueBlock, falseBlock,
+                                    signedCmp);
+                }
+                return true;
+            }
+        }
+        int value;
+        if (!lowerExpr(e, value)) return false;
+        Type* vt = valueTypeOf(e);
+        if (!valueType(vt)) return false;
+        if (vt->size() == 1) {
+            emitTruthBranch8(value, trueBlock, falseBlock);
+        } else {
+            emitTruthBranch16(value, trueBlock, falseBlock);
+        }
+        return true;
+    };
+
+    lowerBoolValue = [&](Expr* e, int& out) -> bool {
+        int result = newVReg(1);
+        int trueBlock = newBlock();
+        int falseBlock = newBlock();
+        int endBlock = newBlock();
+        if (!lowerCondition(e, trueBlock, falseBlock)) return false;
+        currentBlock = trueBlock;
+        int one = newConst(1, 1);
+        {
+            ir::Inst mv;
+            mv.op = ir::Op::Move8;
+            mv.defs.push_back(result);
+            mv.uses.push_back(one);
+            emit(std::move(mv));
+        }
+        emitJump(endBlock);
+        currentBlock = falseBlock;
+        int zero = newConst(0, 1);
+        {
+            ir::Inst mv;
+            mv.op = ir::Op::Move8;
+            mv.defs.push_back(result);
+            mv.uses.push_back(zero);
+            emit(std::move(mv));
+        }
+        emitJump(endBlock);
+        currentBlock = endBlock;
+        out = result;
+        return true;
+    };
+
+    lowerStmt = [&](Stmt* s) -> bool {
+        if (!s) return false;
+        switch (s->kind) {
+            case StmtKind::Empty:
+                return true;
+            case StmtKind::Block:
+                for (Stmt* child : s->stmts) {
+                    if (blockTerminated(currentBlock)) {
+                        if (child->kind != StmtKind::Label &&
+                            child->kind != StmtKind::Case &&
+                            child->kind != StmtKind::Default) {
+                            if (!containsFlowTarget(child)) continue;
+                            currentBlock = newBlock();
+                        }
+                    }
+                    if (!lowerStmt(child)) return false;
+                }
+                return true;
+            case StmtKind::Decl: {
+                for (Declarator* d : s->decls) {
+                    if (!d || !d->symbol) return false;
+                    Symbol* sym = d->symbol;
+                    if (sym->kind != SymKind::Local || !sym->type) {
+                        return false;
+                    }
+                    if (sym->isStatic) {
+                        if (sym->label.empty()) return false;
+                        continue;
+                    }
+                    if (isMemoryLocal(sym)) {
+                        if (sym->label.empty()) return false;
+                        if (!sym->initTemplate.empty()) {
+                            ir::Inst cp;
+                            cp.op = ir::Op::CopyBlock;
+                            cp.operand = sym->initTemplate;
+                            cp.operand2 = sym->label;
+                            cp.imm = (int64_t)sym->type->size();
+                            emit(std::move(cp));
+                        } else if (d->init) {
+                            if (!valueType(sym->type)) return false;
+                            int r;
+                            if (!lowerExpr(d->init, r)) return false;
+                            int converted;
+                            if (!convertTo(r, valueTypeOf(d->init),
+                                           (int)sym->type->size(),
+                                           converted)) {
+                                return false;
+                            }
+                            storeMemory(sym, converted, sym->type);
+                        } else if (sym->hasInit) {
+                            return false;
+                        }
+                        continue;
+                    }
+                    if (!valueType(sym->type)) return false;
+                    if (sym->isVolatile || sym->addressTaken) return false;
+                    int width = (int)sym->type->size();
+                    int v = newVReg(width);
+                    varVreg[sym] = v;
+                    if (d->init) {
+                        int r;
+                        if (!lowerExpr(d->init, r)) return false;
+                        int converted;
+                        if (!convertTo(r, valueTypeOf(d->init), width,
+                                       converted)) {
+                            return false;
+                        }
+                        ir::Inst mv;
+                        mv.op = width == 1 ? ir::Op::Move8
+                                           : ir::Op::Move16;
+                        mv.defs.push_back(v);
+                        mv.uses.push_back(converted);
+                        emit(std::move(mv));
+                    } else if (sym->hasInit) {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            case StmtKind::Expr:
+                if (!s->expr) return false;
+                return lowerDiscard(s->expr);
+            case StmtKind::If: {
+                int thenBlock = newBlock();
+                int endBlock = newBlock();
+                int elseBlock = s->els ? newBlock() : endBlock;
+                if (!lowerCondition(s->cond, thenBlock, elseBlock))
+                    return false;
+                currentBlock = thenBlock;
+                if (!lowerStmt(s->then)) return false;
+                bool thenTerminated = blockTerminated(currentBlock);
+                if (!thenTerminated) emitJump(endBlock);
+                bool elseTerminated = false;
+                if (s->els) {
+                    currentBlock = elseBlock;
+                    if (!lowerStmt(s->els)) return false;
+                    elseTerminated = blockTerminated(currentBlock);
+                    if (!elseTerminated) emitJump(endBlock);
+                }
+                if (s->els && thenTerminated && elseTerminated)
+                    markDead(endBlock);
+                currentBlock = endBlock;
+                return true;
+            }
+            case StmtKind::While: {
+                int condBlock = newBlock();
+                int bodyBlock = newBlock();
+                int exitBlock = newBlock();
+                emitJump(condBlock);
+                currentBlock = condBlock;
+                if (!lowerCondition(s->cond, bodyBlock, exitBlock))
+                    return false;
+                currentBlock = bodyBlock;
+                breakBlocks.push_back(exitBlock);
+                continueBlocks.push_back(condBlock);
+                bool ok = lowerStmt(s->body);
+                breakBlocks.pop_back();
+                continueBlocks.pop_back();
+                if (!ok) return false;
+                if (!blockTerminated(currentBlock)) emitJump(condBlock);
+                currentBlock = exitBlock;
+                return true;
+            }
+            case StmtKind::Do: {
+                int bodyBlock = newBlock();
+                int condBlock = newBlock();
+                int exitBlock = newBlock();
+                emitJump(bodyBlock);
+                currentBlock = bodyBlock;
+                breakBlocks.push_back(exitBlock);
+                continueBlocks.push_back(condBlock);
+                bool ok = lowerStmt(s->body);
+                breakBlocks.pop_back();
+                continueBlocks.pop_back();
+                if (!ok) return false;
+                if (!blockTerminated(currentBlock)) emitJump(condBlock);
+                currentBlock = condBlock;
+                if (!lowerCondition(s->cond, bodyBlock, exitBlock))
+                    return false;
+                currentBlock = exitBlock;
+                return true;
+            }
+            case StmtKind::For: {
+                if (s->init && !lowerStmt(s->init)) return false;
+                if (blockTerminated(currentBlock)) return true;
+                int condBlock = s->cond ? newBlock() : -1;
+                int bodyBlock = newBlock();
+                int stepBlock = newBlock();
+                int exitBlock = newBlock();
+                if (s->cond) {
+                    emitJump(condBlock);
+                    currentBlock = condBlock;
+                    if (!lowerCondition(s->cond, bodyBlock, exitBlock))
+                        return false;
+                } else {
+                    emitJump(bodyBlock);
+                }
+                currentBlock = bodyBlock;
+                breakBlocks.push_back(exitBlock);
+                continueBlocks.push_back(stepBlock);
+                bool ok = lowerStmt(s->body);
+                breakBlocks.pop_back();
+                continueBlocks.pop_back();
+                if (!ok) return false;
+                if (!blockTerminated(currentBlock)) emitJump(stepBlock);
+                currentBlock = stepBlock;
+                if (s->step && !lowerDiscard(s->step)) return false;
+                emitJump(s->cond ? condBlock : bodyBlock);
+                currentBlock = exitBlock;
+                return true;
+            }
+            case StmtKind::Break:
+                if (breakBlocks.empty()) return false;
+                emitJump(breakBlocks.back());
+                return true;
+            case StmtKind::Continue:
+                if (continueBlocks.empty()) return false;
+                emitJump(continueBlocks.back());
+                return true;
+            case StmtKind::Return: {
+                if (retType->isVoid()) {
+                    if (s->expr) return false;
+                    ir::Inst in;
+                    in.op = ir::Op::ReturnVoid;
+                    emit(std::move(in));
+                    return true;
+                }
+                if (!s->expr) return false;
+                int value;
+                if (!lowerExpr(s->expr, value)) return false;
+                int converted;
+                if (!convertTo(value, valueTypeOf(s->expr),
+                               (int)retType->size(), converted)) {
+                    return false;
+                }
+                ir::Inst in;
+                in.op = retType->size() == 1 ? ir::Op::Return8
+                                             : ir::Op::Return16;
+                in.uses.push_back(converted);
+                emit(std::move(in));
+                return true;
+            }
+            case StmtKind::Goto: {
+                if (s->name.empty()) return false;
+                int target;
+                auto it = labelBlocks.find(s->name);
+                if (it == labelBlocks.end()) {
+                    target = newBlock();
+                    labelBlocks[s->name] = target;
+                } else {
+                    target = it->second;
+                }
+                emitJump(target);
+                return true;
+            }
+            case StmtKind::Label: {
+                auto it = labelBlocks.find(s->name);
+                if (it == labelBlocks.end()) {
+                    if (blockTerminated(currentBlock)) {
+                        int b = newBlock();
+                        labelBlocks[s->name] = b;
+                        currentBlock = b;
+                    } else if (!function.blocks[(size_t)currentBlock]
+                                    .insts.empty()) {
+                        int b = newBlock();
+                        emitJump(b);
+                        labelBlocks[s->name] = b;
+                        currentBlock = b;
+                    } else {
+                        labelBlocks[s->name] = currentBlock;
+                    }
+                } else {
+                    int target = it->second;
+                    if (currentBlock != target) {
+                        if (!blockTerminated(currentBlock)) emitJump(target);
+                        currentBlock = target;
+                    }
+                }
+                seenLabels.insert(s->name);
+                return true;
+            }
+            case StmtKind::Asm: {
+                std::string text;
+                for (const std::string& line : s->asmLines) {
+                    if (!text.empty()) text += "\n";
+                    text += asmSubstitute(line);
+                }
+                if (!text.empty()) {
+                    ir::Inst in;
+                    in.op = ir::Op::AsmBlock;
+                    in.operand = text;
+                    in.asmPure = s->asmPure;
+                    emit(std::move(in));
+                }
+                return true;
+            }
+            case StmtKind::Switch: {
+                if (!s->expr || !s->body) return false;
+                Type* st = valueTypeOf(s->expr);
+                if (!st || !st->isInt() ||
+                    (st->size() != 1 && st->size() != 2)) {
+                    return false;
+                }
+                int width = (int)st->size();
+                IRSwitch ctx;
+                ctx.endBlock = newBlock();
+                std::vector<Stmt*> orderedCases;
+                std::function<void(Stmt*)> scan = [&](Stmt* n) {
+                    if (!n) return;
+                    switch (n->kind) {
+                        case StmtKind::Case:
+                            if (!ctx.blocks.count(n)) {
+                                ctx.blocks[n] = newBlock();
+                                orderedCases.push_back(n);
+                            }
+                            break;
+                        case StmtKind::Default:
+                            if (!ctx.blocks.count(n)) {
+                                ctx.blocks[n] = newBlock();
+                                if (ctx.defaultBlock < 0)
+                                    ctx.defaultBlock = ctx.blocks[n];
+                            }
+                            break;
+                        case StmtKind::Block:
+                            for (Stmt* child : n->stmts) scan(child);
+                            break;
+                        case StmtKind::If:
+                            scan(n->then);
+                            scan(n->els);
+                            break;
+                        case StmtKind::While:
+                        case StmtKind::Do:
+                        case StmtKind::For:
+                            scan(n->body);
+                            break;
+                        default:
+                            break;
+                    }
+                };
+                scan(s->body);
+                int value;
+                if (!lowerExpr(s->expr, value)) return false;
+                int sw;
+                if (!convertTo(value, st, width, sw)) return false;
+                for (size_t i = 0; i < orderedCases.size(); ++i) {
+                    Stmt* cs = orderedCases[i];
+                    int caseBlock = ctx.blocks[cs];
+                    int falseBlock;
+                    if (i + 1 < orderedCases.size()) {
+                        falseBlock = newBlock();
+                    } else {
+                        falseBlock = ctx.defaultBlock >= 0
+                                         ? ctx.defaultBlock
+                                         : ctx.endBlock;
+                    }
+                    int cv = newConst(
+                        cs->expr ? cs->expr->constVal : 0, width);
+                    if (width == 1) {
+                        emitCmpBranch8(sw, cv, ir::Cond::Eq, caseBlock,
+                                       falseBlock, false);
+                    } else {
+                        emitCmpBranch16(sw, cv, ir::Cond::Eq, caseBlock,
+                                        falseBlock, false);
+                    }
+                    if (i + 1 < orderedCases.size())
+                        currentBlock = falseBlock;
+                }
+                if (orderedCases.empty()) {
+                    emitJump(ctx.defaultBlock >= 0 ? ctx.defaultBlock
+                                                   : ctx.endBlock);
+                }
+                int bodyStart = newBlock();
+                currentBlock = bodyStart;
+                switchStack.push_back(ctx);
+                breakBlocks.push_back(ctx.endBlock);
+                if (!lowerStmt(s->body)) {
+                    breakBlocks.pop_back();
+                    switchStack.pop_back();
+                    return false;
+                }
+                breakBlocks.pop_back();
+                if (!blockTerminated(currentBlock)) emitJump(ctx.endBlock);
+                switchStack.pop_back();
+                currentBlock = ctx.endBlock;
+                return true;
+            }
+            case StmtKind::Case:
+            case StmtKind::Default: {
+                if (switchStack.empty()) return false;
+                IRSwitch& ctx = switchStack.back();
+                auto it = ctx.blocks.find(s);
+                if (it == ctx.blocks.end()) return false;
+                int target = it->second;
+                if (currentBlock != target) {
+                    if (!blockTerminated(currentBlock)) emitJump(target);
+                    currentBlock = target;
+                }
+                return true;
+            }
+            default:
+                return false;
+        }
+    };
+
+    for (Stmt* st : td->body->stmts) {
+        if (blockTerminated(currentBlock)) {
+            if (st->kind != StmtKind::Label &&
+                st->kind != StmtKind::Case &&
+                st->kind != StmtKind::Default) {
+                if (!containsFlowTarget(st)) continue;
+                currentBlock = newBlock();
+            }
+        }
+        if (!lowerStmt(st)) return false;
+    }
+    for (const auto& kv : labelBlocks) {
+        if (!seenLabels.count(kv.first)) return false;
+    }
+    std::vector<char> reachable(function.blocks.size(), 0);
+    std::vector<int> reachWork;
+    if (!function.blocks.empty()) {
+        reachable[0] = 1;
+        reachWork.push_back(0);
+    }
+    while (!reachWork.empty()) {
+        int b = reachWork.back();
+        reachWork.pop_back();
+        for (int s : function.blocks[(size_t)b].succ) {
+            if (s < 0 || s >= (int)reachable.size()) continue;
+            if (!reachable[(size_t)s]) {
+                reachable[(size_t)s] = 1;
+                reachWork.push_back(s);
+            }
+        }
+    }
+    for (int b = 0; b < (int)function.blocks.size(); ++b) {
+        if (b == currentBlock) continue;
+        if (!reachable[(size_t)b]) continue;
+        if (!blockTerminated(b)) return false;
+    }
+    if (!blockTerminated(currentBlock)) {
+        ir::Inst in;
+        if (retType->isVoid()) {
+            in.op = ir::Op::ReturnVoid;
+        } else {
+            in.op = retType->size() == 1 ? ir::Op::ReturnParamA
+                                        : ir::Op::ReturnParamHL;
+        }
+        emit(std::move(in));
+    }
+
+    function.reserved = (1u << (int)ir::Reg::H) |
+                        (1u << (int)ir::Reg::L);
+    if (!opts_.optimize2)
+        function.reserved |= 1u << (int)ir::Reg::IX;
+    if (opts_.optimize)
+        sinkSingleUseParamLoads(function, paramVregs);
+    std::vector<ir::Reg> regs;
+    if (!allocateIRWithSpills(function, regs)) return false;
+    if (!emitIRFunction(function, regs)) return false;
+
+    return true;
+}
+
+std::string CodeGen::asmSubstitute(const std::string& line) {
+    std::string out;
+    size_t i = 0;
+    while (i < line.size()) {
+        if (line[i] != '{') {
+            out += line[i++];
+            continue;
+        }
+        size_t close = line.find('}', i + 1);
+        if (close == std::string::npos) {
+            out += line.substr(i);
+            break;
+        }
+        std::string name = line.substr(i + 1, close - i - 1);
+        size_t b = name.find_first_not_of(" \t");
+        size_t e = name.find_last_not_of(" \t");
+        if (b == std::string::npos) name.clear();
+        else name = name.substr(b, e - b + 1);
+
+        Symbol* sym = nullptr;
+        auto it = asmSymbols_.find(name);
+        if (it != asmSymbols_.end()) sym = it->second;
+        if (!sym) {
+            auto g = sema_.globals().find(name);
+            if (g != sema_.globals().end()) sym = g->second;
+        }
+
+        if (sym) {
+            if (sym->kind == SymKind::EnumConst) out += num(sym->constVal);
+            else if (!sym->label.empty()) out += sym->label;
+            else out += name;
+        } else {
+            out += "{" + name + "}";
+        }
+        i = close + 1;
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Type helpers
+// ---------------------------------------------------------------------------
+
+Type* CodeGen::naturalType(Expr* e) const {
+    if (!e) return nullptr;
+    return e->origType ? e->origType : e->type;
+}
+
+Type* CodeGen::exprType(Expr* e) const {
+    return e ? e->type : nullptr;
+}
+
+// ---------------------------------------------------------------------------
+// Addresses
+// ---------------------------------------------------------------------------
+
+bool CodeGen::lvalueAddrConst(Expr* e, std::string& label, int64_t& off) {
+    if (!e) return false;
+    switch (e->kind) {
+        case ExprKind::Ident:
+            if (e->sym && !e->sym->label.empty() &&
+                (e->sym->kind == SymKind::Global ||
+                 e->sym->kind == SymKind::Local ||
+                 e->sym->kind == SymKind::Param)) {
+                label = e->sym->label;
+                off = 0;
+                return true;
+            }
+            return false;
+
+        case ExprKind::Member: {
+            if (e->op != Tok::Dot || !e->field) return false;
+            if (!lvalueAddrConst(e->a, label, off)) return false;
+            off += (int64_t)e->field->offset;
+            return true;
+        }
+
+        case ExprKind::Index: {
+            if (!e->b || !(e->b->isConst && !e->b->isAddrConst)) return false;
+            Type* bt = e->a ? e->a->type : nullptr;
+            // Only an array base has a compile-time address. A pointer base
+            // must be loaded and dereferenced at run time.
+            if (!bt || !bt->isArray()) return false;
+            size_t es = 1;
+            if (bt && bt->isArray() && bt->base) es = bt->base->size();
+            else if (bt && bt->isPtr() && bt->base) es = bt->base->size();
+            else if (e->type) es = e->type->size();
+            if (!lvalueAddrConst(e->a, label, off)) return false;
+            off += e->b->constVal * (int64_t)es;
+            return true;
+        }
+
+        default:
+            return false;
+    }
+}
+
+Tok CodeGen::baseOp(Tok op) const {
+    switch (op) {
+        case Tok::PlusEq: return Tok::Plus;
+        case Tok::MinusEq: return Tok::Minus;
+        case Tok::StarEq: return Tok::Star;
+        case Tok::SlashEq: return Tok::Slash;
+        case Tok::PercentEq: return Tok::Percent;
+        case Tok::AmpEq: return Tok::Amp;
+        case Tok::PipeEq: return Tok::Pipe;
+        case Tok::CaretEq: return Tok::Caret;
+        case Tok::ShlEq: return Tok::Shl;
+        case Tok::ShrEq: return Tok::Shr;
+        default: return op;
+    }
+}
+
+
+// ---------------------------------------------------------------------------
+// Operand helpers
+// ---------------------------------------------------------------------------
+
+std::string CodeGen::simple16(Expr* e) {
+    if (!e) return "";
+    if (e->isAddrConst) return reloc(e->constLabel, e->constVal);
+    if (e->isConst) return u16num(e->constVal);
+    std::string label;
+    int64_t off = 0;
+    if (lvalueAddrConst(e, label, off)) {
+        Type* t = e->sym ? e->sym->type : e->type;
+        if (t && t->size() == 2) return memRef(label, off);
+    }
+    return "";
+}
+
+std::string CodeGen::memRef(const std::string& label, int64_t off) {
+    if (off == 0) return "(" + label + ")";
+    if (off < 0) return "(" + label + "-" + num(-off) + ")";
+    return "(" + label + "+" + num(off) + ")";
+}
+
+std::string CodeGen::newLabel(const std::string& tag) {
+    return "__c8_L_" + currentFunc_ + "_" + tag + "_" +
+           std::to_string(labelCounter_++);
+}
+
+std::string CodeGen::allocTemp(size_t size) {
+    std::string lbl = "__c8_t_" + currentFunc_ + "_" +
+                      std::to_string(tempCounter_++);
+    temps_.push_back({lbl, size, currentFunc_});
+    return lbl;
+}
+
+// ---------------------------------------------------------------------------
+// Data / BSS
+// ---------------------------------------------------------------------------
+
+void CodeGen::emitData() {
+    blank();
+    raw("; ---------------------------------------------------------------");
+    raw("; strings and initialised data");
+    raw("; ---------------------------------------------------------------");
+
+    for (const StringLit& s : sema_.strings()) {
+        if (!keepLabel(s.label)) continue;
+        label(s.label);
+        std::string line = "    db ";
+        for (size_t i = 0; i < s.bytes.size(); ++i) {
+            if (i && (i % 16) == 0) {
+                raw(line);
+                line = "    db ";
+            } else if (i) {
+                line += ",";
+            }
+            line += std::to_string((unsigned)s.bytes[i]);
+        }
+        if (!s.bytes.empty()) raw(line);
+    }
+
+    for (const auto& o : sema_.objects()) {
+        if (o->isBss || !keepObject(o.get())) continue;
+        label(o->label);
+        size_t i = 0;
+        while (i < o->size) {
+            const DataReloc* rel = nullptr;
+            for (const DataReloc& r : o->relocs) {
+                if (r.offset == i) { rel = &r; break; }
+            }
+            if (rel) {
+                raw("    dw " + reloc(rel->label, rel->addend));
+                i += 2;
+                continue;
+            }
+            size_t next = o->size;
+            for (const DataReloc& r : o->relocs) {
+                if (r.offset > i && r.offset < next) next = r.offset;
+            }
+            std::string line = "    db ";
+            bool first = true;
+            for (size_t j = i; j < next; ++j) {
+                if (!first) line += ",";
+                line += std::to_string((unsigned)o->bytes[j]);
+                first = false;
+                if (((j - i + 1) % 16) == 0 && j + 1 < next) {
+                    raw(line);
+                    line = "    db ";
+                    first = true;
+                }
+            }
+            raw(line);
+            i = next;
+        }
+    }
+
+    label("__c8_image_end");
+}
+
+void CodeGen::emitBss() {
+    blank();
+    raw("; ---------------------------------------------------------------");
+    raw("; uninitialised data");
+    raw("; ---------------------------------------------------------------");
+    label("__c8_bss_start");
+    label("__c8_exit_sp");
+    raw("    ds 2");
+
+    for (const auto& o : sema_.objects()) {
+        if (!o->isBss || !keepObject(o.get())) continue;
+        label(o->label);
+        raw("    ds " + num((int64_t)o->size));
+    }
+
+    for (const Temp& t : temps_) {
+        if (!keepLabel(t.label)) continue;
+        label(t.label);
+        raw("    ds " + num((int64_t)t.size));
+    }
+
+    label("__c8_rt_mul_a");
+    raw("    ds 2");
+    label("__c8_rt_cnt");
+    raw("    ds 1");
+    label("__c8_rt_sign");
+    raw("    ds 1");
+    label("__c8_bss_end");
+
+    // Tokenized BASIC loader for SAVETAP; it is assembled after the image
+    // and is therefore not part of the .bin file.
+    std::vector<uint8_t> loader = buildBasicLoader(opts_.origin);
+    label("__c8_basic_loader");
+    for (size_t i = 0; i < loader.size(); i += 16) {
+        std::string line = "    db ";
+        for (size_t j = i; j < loader.size() && j < i + 16; ++j) {
+            if (j != i) line += ",";
+            line += std::to_string((unsigned)loader[j]);
+        }
+        raw(line);
+    }
+    label("__c8_basic_loader_end");
+}
+
+// ---------------------------------------------------------------------------
+// Runtime
+// ---------------------------------------------------------------------------
+
+namespace {
+
+const char* const kRuntimeRoutines[] = {
+    "__c8_mul8",    "__c8_mul16",   "__c8_divu8",  "__c8_modu8",
+    "__c8_divs8",   "__c8_mods8",   "__c8_divu16", "__c8_modu16",
+    "__c8_divs16",  "__c8_mods16",  "__c8_memcpy", "__c8_memset",
+    "__c8_call_hl", "__c8_call_bc",
+};
+
+struct RuntimeDependency {
+    const char* routine;
+    const char* needs;
+};
+
+// "routine" calls "needs", so "needs" has to stay when "routine" stays.
+const RuntimeDependency kRuntimeDependencies[] = {
+    {"__c8_modu8", "__c8_divu8"},   {"__c8_divs8", "__c8_divu8"},
+    {"__c8_mods8", "__c8_divu8"},   {"__c8_modu16", "__c8_divu16"},
+    {"__c8_divs16", "__c8_divu16"}, {"__c8_mods16", "__c8_divu16"},
+};
+
+} // namespace
+
+bool CodeGen::runtimeUsed(const std::string& name, size_t limit) const {
+    for (size_t li = 0; li < limit && li < out_.size(); ++li) {
+        const std::string& text = out_[li].text;
+        size_t pos = 0;
+        while ((pos = text.find(name, pos)) != std::string::npos) {
+            size_t end = pos + name.size();
+            bool leftOk = pos == 0 ||
+                !(std::isalnum((unsigned char)text[pos - 1]) ||
+                  text[pos - 1] == '_');
+            bool rightOk = end >= text.size() ||
+                !(std::isalnum((unsigned char)text[end]) || text[end] == '_');
+            if (leftOk && rightOk) return true;
+            pos = end;
+        }
+    }
+    return false;
+}
+
+void CodeGen::emitRuntime() {
+    const size_t start = out_.size();
+    emitRuntimeAll();
+
+    // Keep only the routines (and their dependencies) the program calls.
+    // This happens for every build; it is not tied to -O.
+    std::unordered_map<std::string, bool> used;
+    for (const char* name : kRuntimeRoutines) {
+        used[name] = runtimeUsed(name, start);
+    }
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (const RuntimeDependency& d : kRuntimeDependencies) {
+            if (used[d.routine] && !used[d.needs]) {
+                used[d.needs] = true;
+                changed = true;
+            }
+        }
+    }
+
+    // Each routine is one contiguous block that starts at its own label.
+    struct Block {
+        size_t begin;
+        size_t end;
+        std::string name;
+    };
+    std::vector<Block> blocks;
+    for (size_t i = start; i < out_.size(); ++i) {
+        if (out_[i].instruction) continue;
+        const std::string& text = out_[i].text;
+        for (const char* name : kRuntimeRoutines) {
+            if (text == std::string(name) + ":") {
+                if (!blocks.empty()) blocks.back().end = i;
+                Block b;
+                b.begin = i;
+                b.end = out_.size();
+                b.name = name;
+                blocks.push_back(b);
+                break;
+            }
+        }
+    }
+
+    std::vector<char> keep(out_.size() - start, 1);
+    bool anyKept = false;
+    for (const Block& b : blocks) {
+        if (used[b.name]) {
+            anyKept = true;
+            continue;
+        }
+        for (size_t i = b.begin; i < b.end; ++i) keep[i - start] = 0;
+    }
+    if (!anyKept) {
+        // Nothing from the runtime is referenced: drop the section entirely.
+        out_.resize(start);
+        return;
+    }
+
+    std::vector<AsmLine> filtered;
+    filtered.reserve(out_.size());
+    for (size_t i = 0; i < out_.size(); ++i) {
+        if (i >= start && !keep[i - start]) continue;
+        filtered.push_back(out_[i]);
+    }
+    out_.swap(filtered);
+}
+
+void CodeGen::emitRuntimeAll() {
+    blank();
+    raw("; ---------------------------------------------------------------");
+    raw("; runtime");
+    raw("; ---------------------------------------------------------------");
+
+    // 8 x 8 -> low 8 bits.
+    label("__c8_mul8");
+    ins("ld d, a");
+    ins("xor a");
+    ins("ld b, 8");
+    label("__c8_mul8_loop");
+    ins("add a, a");
+    ins("sla e");
+    ins("jr nc, __c8_mul8_skip");
+    ins("add a, d");
+    label("__c8_mul8_skip");
+    ins("djnz __c8_mul8_loop");
+    ins("ret");
+
+    // 16 x 16 -> low 16 bits.
+    label("__c8_mul16");
+    ins("ld (__c8_rt_mul_a), hl");
+    ins("ld hl, 0");
+    ins("ld b, 16");
+    label("__c8_mul16_loop");
+    ins("add hl, hl");
+    ins("ex de, hl");
+    ins("add hl, hl");
+    ins("ex de, hl");
+    ins("jr nc, __c8_mul16_skip");
+    ins("push de");
+    ins("ld de, (__c8_rt_mul_a)");
+    ins("add hl, de");
+    ins("pop de");
+    label("__c8_mul16_skip");
+    ins("djnz __c8_mul16_loop");
+    ins("ret");
+
+    // Unsigned 8-bit division: A / E -> A quotient, D remainder.
+    label("__c8_divu8");
+    ins("ld c, a");
+    ins("ld d, 0");
+    ins("ld b, 8");
+    label("__c8_divu8_loop");
+    ins("sla c");
+    ins("rl d");
+    ins("ld a, d");
+    ins("sub e");
+    ins("jr c, __c8_divu8_skip");
+    ins("ld d, a");
+    ins("inc c");
+    label("__c8_divu8_skip");
+    ins("djnz __c8_divu8_loop");
+    ins("ld a, c");
+    ins("ret");
+
+    label("__c8_modu8");
+    ins("call __c8_divu8");
+    ins("ld a, d");
+    ins("ret");
+
+    // Signed 8-bit division (truncating toward zero).
+    label("__c8_divs8");
+    ins("ld c, a");
+    ins("xor e");
+    ins("ld (__c8_rt_sign), a");
+    ins("ld a, c");
+    ins("bit 7, a");
+    ins("jr z, __c8_divs8_a_pos");
+    ins("neg");
+    label("__c8_divs8_a_pos");
+    ins("ld b, a");
+    ins("ld a, e");
+    ins("bit 7, a");
+    ins("jr z, __c8_divs8_b_pos");
+    ins("neg");
+    label("__c8_divs8_b_pos");
+    ins("ld e, a");
+    ins("ld a, b");
+    ins("call __c8_divu8");
+    ins("ld b, a");
+    ins("ld a, (__c8_rt_sign)");
+    ins("bit 7, a");
+    ins("jr z, __c8_divs8_done");
+    ins("ld a, b");
+    ins("neg");
+    ins("ret");
+    label("__c8_divs8_done");
+    ins("ld a, b");
+    ins("ret");
+
+    label("__c8_mods8");
+    ins("ld (__c8_rt_sign), a");
+    ins("bit 7, a");
+    ins("jr z, __c8_mods8_a_pos");
+    ins("neg");
+    label("__c8_mods8_a_pos");
+    ins("ld b, a");
+    ins("ld a, e");
+    ins("bit 7, a");
+    ins("jr z, __c8_mods8_b_pos");
+    ins("neg");
+    label("__c8_mods8_b_pos");
+    ins("ld e, a");
+    ins("ld a, b");
+    ins("call __c8_divu8");
+    ins("ld a, d");
+    ins("ld b, a");
+    ins("ld a, (__c8_rt_sign)");
+    ins("bit 7, a");
+    ins("ld a, b");
+    ins("ret z");
+    ins("neg");
+    ins("ret");
+
+    // Unsigned 16-bit division: HL / DE -> HL quotient, BC remainder.
+    label("__c8_divu16");
+    ins("ld bc, 0");
+    ins("ld a, 16");
+    ins("ld (__c8_rt_cnt), a");
+    label("__c8_divu16_loop");
+    ins("add hl, hl");
+    ins("rl c");
+    ins("rl b");
+    ins("push hl");
+    ins("ld h, b");
+    ins("ld l, c");
+    ins("or a");
+    ins("sbc hl, de");
+    ins("jr c, __c8_divu16_skip");
+    ins("ld b, h");
+    ins("ld c, l");
+    ins("pop hl");
+    ins("inc hl");
+    ins("jr __c8_divu16_next");
+    label("__c8_divu16_skip");
+    ins("pop hl");
+    label("__c8_divu16_next");
+    ins("ld a, (__c8_rt_cnt)");
+    ins("dec a");
+    ins("ld (__c8_rt_cnt), a");
+    ins("jr nz, __c8_divu16_loop");
+    ins("ret");
+
+    label("__c8_modu16");
+    ins("call __c8_divu16");
+    ins("ld h, b");
+    ins("ld l, c");
+    ins("ret");
+
+    label("__c8_divs16");
+    ins("ld a, h");
+    ins("xor d");
+    ins("ld (__c8_rt_sign), a");
+    ins("bit 7, h");
+    ins("jr z, __c8_divs16_a_pos");
+    ins("xor a");
+    ins("sub l");
+    ins("ld l, a");
+    ins("ld a, 0");
+    ins("sbc a, h");
+    ins("ld h, a");
+    label("__c8_divs16_a_pos");
+    ins("bit 7, d");
+    ins("jr z, __c8_divs16_b_pos");
+    ins("xor a");
+    ins("sub e");
+    ins("ld e, a");
+    ins("ld a, 0");
+    ins("sbc a, d");
+    ins("ld d, a");
+    label("__c8_divs16_b_pos");
+    ins("call __c8_divu16");
+    ins("ld a, (__c8_rt_sign)");
+    ins("bit 7, a");
+    ins("ret z");
+    ins("xor a");
+    ins("sub l");
+    ins("ld l, a");
+    ins("ld a, 0");
+    ins("sbc a, h");
+    ins("ld h, a");
+    ins("ret");
+
+    label("__c8_mods16");
+    ins("ld a, h");
+    ins("ld (__c8_rt_sign), a");
+    ins("bit 7, h");
+    ins("jr z, __c8_mods16_a_pos");
+    ins("xor a");
+    ins("sub l");
+    ins("ld l, a");
+    ins("ld a, 0");
+    ins("sbc a, h");
+    ins("ld h, a");
+    label("__c8_mods16_a_pos");
+    ins("bit 7, d");
+    ins("jr z, __c8_mods16_b_pos");
+    ins("xor a");
+    ins("sub e");
+    ins("ld e, a");
+    ins("ld a, 0");
+    ins("sbc a, d");
+    ins("ld d, a");
+    label("__c8_mods16_b_pos");
+    ins("call __c8_divu16");
+    ins("ld h, b");
+    ins("ld l, c");
+    ins("ld a, (__c8_rt_sign)");
+    ins("bit 7, a");
+    ins("ret z");
+    ins("xor a");
+    ins("sub l");
+    ins("ld l, a");
+    ins("ld a, 0");
+    ins("sbc a, h");
+    ins("ld h, a");
+    ins("ret");
+
+    // memcpy: HL destination, DE source, BC length.
+    label("__c8_memcpy");
+    ins("ld a, b");
+    ins("or c");
+    ins("ret z");
+    ins("ex de, hl");          // LDIR copies (HL)->(DE), swap to src/dst
+    ins("ldir");
+    ins("ret");
+
+    // memset: HL destination, A value, BC length.
+    label("__c8_memset");
+    ins("ld (hl), a");
+    ins("dec bc");
+    ins("ld a, b");
+    ins("or c");
+    ins("ret z");
+    ins("ld d, h");
+    ins("ld e, l");
+    ins("inc de");
+    ins("ldir");
+    ins("ret");
+
+    // Indirect call helpers.  __c8_call_hl: HL already holds the target.
+    // __c8_call_bc: BC holds the target and HL holds a 16-bit argument.
+    label("__c8_call_hl");
+    ins("jp (hl)");
+    label("__c8_call_bc");
+    ins("push bc");
+    ins("ret");
+}
+
+// ---------------------------------------------------------------------------
+// Output
+// ---------------------------------------------------------------------------
+
+std::string CodeGen::num(int64_t v) const {
+    return std::to_string(v);
+}
+
+std::string CodeGen::u8num(int64_t v) const {
+    return std::to_string((int64_t)((uint64_t)v & 0xFF));
+}
+
+std::string CodeGen::u16num(int64_t v) const {
+    return std::to_string((int64_t)((uint64_t)v & 0xFFFF));
+}
+
+std::string CodeGen::reloc(const std::string& label, int64_t addend) const {
+    if (addend == 0) return label;
+    if (addend > 0) return label + "+" + num(addend);
+    return label + "-" + num(-addend);
+}
+
+bool CodeGen::writeOutput(const std::string& path) {
+    std::ofstream f(path, std::ios::binary);
+    if (!f) {
+        diag_.error({}, "cannot open output file '" + path + "'");
+        return false;
+    }
+    for (const AsmLine& line : out_) f << line.text << "\n";
+    return true;
+}
+
+} // namespace c8

@@ -1,0 +1,117 @@
+// Pointers, arrays, structs, strings and 16-bit arithmetic.
+
+u8 out[64];
+u8 pos;
+
+void put(u8 v) {
+    out[pos] = v;
+    pos = pos + 1;
+}
+
+struct Point {
+    u8 x;
+    u8 y;
+};
+
+u16 gwords[4];
+
+u16 add16(u16 a, u16 b) {
+    return a + b;
+}
+
+u16 mul16(u16 a, u16 b) {
+    return a * b;
+}
+
+i16 neg16(i16 a) {
+    return -a;
+}
+
+void main() {
+    u8 i;
+    pos = 0;
+
+    // Global array
+    for (i = 0; i < 4; i = i + 1) {
+        gwords[i] = i * 1000;
+    }
+    put((u8)gwords[0]);
+    put((u8)gwords[1]);
+    put((u8)gwords[2]);
+    put((u8)gwords[3]);
+    put((u8)(gwords[3] >> 8));
+
+    // Local array
+    u8 arr[5];
+    for (i = 0; i < 5; i = i + 1) {
+        arr[i] = i * i;
+    }
+    u8 s = 0;
+    for (i = 0; i < 5; i = i + 1) {
+        s = s + arr[i];
+    }
+    put(s);                 // 0+1+4+9+16 = 30
+
+    // Pointer traversal
+    u8* p = arr;
+    u8 t = 0;
+    for (i = 0; i < 5; i = i + 1) {
+        t = t + *p;
+        p = p + 1;
+    }
+    put(t);                 // 30
+
+    // Pointer difference
+    u8* q = &arr[4];
+    put((u8)(q - p));       // p now arr+5, q arr+4 -> -1 -> 255
+
+    // Struct
+    struct Point pt;
+    pt.x = 11;
+    pt.y = 22;
+    put(pt.x);
+    put(pt.y);
+    struct Point* pp = &pt;
+    pp->x = pt.x + pt.y;
+    put(pp->x);             // 33
+
+    // Struct copy
+    struct Point pt2;
+    pt2 = pt;
+    put(pt2.x);
+    put(pt2.y);
+
+    // 16-bit functions
+    put((u8)add16(300, 500));       // 800 & 0xFF = 32
+    put((u8)(add16(300, 500) >> 8)); // 3
+    put((u8)mul16(100, 200));       // 20000 & 0xFF = 32
+    put((u8)(mul16(100, 200) >> 8)); // 78 (20000 = 0x4E20)
+    put((u8)neg16(1000));           // -1000 & 0xFF = 0x18 = 24
+    put((u8)(neg16(1000) >> 8));    // 0xFC = 252
+
+    // Signed 16-bit comparisons
+    i16 m = -5;
+    i16 n = 3;
+    put(m < n);             // 1
+    put(m > n);             // 0
+    put(-300 < -200);       // 1
+    put((u16)-1 > 5);       // 1 (unsigned wrap)
+
+    // String literal
+    u8* msg = "Hi!";
+    put(msg[0]);            // 'H' = 72
+    put(msg[1]);            // 'i' = 105
+    put(msg[2]);            // '!' = 33
+    put(msg[3]);            // 0
+
+    // Copy output buffer to fixed address and halt
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

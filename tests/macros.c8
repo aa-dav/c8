@@ -1,0 +1,114 @@
+// Object-like #define, #ifdef/#ifndef/#else and macro sharing via #include.
+
+#define PRESENT 1
+#define BASE 40
+#define SUM (BASE + 2)
+#define DOUBLE_SUM (SUM + SUM)
+#define BYTE u8
+#define EMPTY
+#define OUT_NAME out
+#define OUTSIDE 10
+#define MULTI (1 + \
+               2 + \
+               3)
+
+#include "macros_inc.inc"
+
+#ifdef PRESENT
+#define FIRST 0x11
+#else
+#define FIRST 0x22
+#endif
+
+#ifndef MISSING
+#define SECOND 0x33
+#else
+#define SECOND 0x44
+#endif
+
+#ifdef MISSING
+#define THIRD 0x55
+#else
+#define THIRD 0x66
+#endif
+
+#ifndef PRESENT
+#define FOURTH 0x77
+#else
+#define FOURTH 0x88
+#endif
+
+#ifdef PRESENT
+#ifndef MISSING
+#define NESTED 0x99
+#else
+#define NESTED 0xAA
+#endif
+#else
+#define NESTED 0xBB
+#endif
+
+#undef PRESENT
+#ifdef PRESENT
+#define UNDEF_VALUE 0x01
+#else
+#define UNDEF_VALUE 0x02
+#endif
+
+#ifdef EMPTY
+#define EMPTY_VALUE 0x06
+#else
+#define EMPTY_VALUE 0x07
+#endif
+
+#ifndef CLI_MODE
+#define CLI_MODE 5
+#endif
+
+#ifdef CLI_FLAG
+#define FLAG_VALUE 1
+#else
+#define FLAG_VALUE 0
+#endif
+
+#ifdef SHOULD_NOT_EXIST
+#define SHOULD_NOT_EXIST 1
+this is intentionally not valid C8 @@@
+#endif
+
+BYTE EMPTY OUT_NAME[64];
+
+void main() {
+    BYTE EMPTY type_value = 0x7E;
+
+    out[0] = SUM;
+    out[1] = DOUBLE_SUM;
+    out[2] = FROM_INCLUDE;
+    out[3] = COMBINED;
+    out[4] = FIRST;
+    out[5] = SECOND;
+    out[6] = THIRD;
+    out[7] = FOURTH;
+    out[8] = NESTED;
+    out[9] = EMPTY_VALUE;
+#ifdef SHOULD_NOT_EXIST
+    out[10] = 0xFF;
+#else
+    out[10] = 0x00;
+#endif
+    out[11] = CLI_MODE;
+    out[12] = FLAG_VALUE;
+    out[13] = type_value;
+    out[14] = UNDEF_VALUE;
+    out[15] = MULTI;
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

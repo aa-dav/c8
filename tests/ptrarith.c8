@@ -1,0 +1,45 @@
+// Pointer arithmetic with untyped integer literals on either side, both in
+// uncached code and inside a register-cached function.
+// Regression for a sema crash on `p - 1` / `1 + p`.
+
+u8 out[8];
+u8 buf[4];
+
+u8 *back1(u8 *p) {
+    p = p - 1;
+    return p;
+}
+
+void main() {
+    u8 *p;
+
+    buf[0] = 11;
+    buf[1] = 22;
+    buf[2] = 33;
+
+    p = buf + 2;
+    out[0] = *p;        // 33
+
+    p = p - 2;
+    out[1] = *p;        // 11
+
+    p = 2 + buf;
+    out[2] = *p;        // 33
+
+    p = buf + 2;
+    p = p - 1;
+    out[3] = *p;        // 22
+
+    out[4] = *back1(buf + 1);   // 11, cached p - 1
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

@@ -1,0 +1,35 @@
+// -O2 regression: a 16-bit local cached in IX is compared/subtracted while
+// another cached local lives in DE and the parameter in BC.  The generic
+// compare/sub path must save and restore DE around its scratch use.
+
+u8 lens[16] = { 3, 5, 2, 10, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };
+u8 out[8];
+
+u16 find(u16 pos) {
+    u16 i = 0;
+    u16 len;
+    while (i < 16) {
+        len = lens[i];
+        if (pos < len) return i;
+        pos = (u16)(pos - len);
+        i++;
+    }
+    return 99;
+}
+
+void main() {
+    out[0] = (u8)find(0);
+    out[1] = (u8)find(3);
+    out[2] = (u8)find(8);
+    out[3] = (u8)find(10);
+    out[4] = (u8)find(15);
+    out[5] = (u8)find(20);
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+    for (;;) { }
+}

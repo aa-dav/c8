@@ -1,0 +1,163 @@
+// Byte-IR control flow: if/else, while, do/while, for, unsigned
+// comparisons, logical &&/|| and unary ! in conditions.
+
+u8 out[16];
+
+u8 choose(u8 a, u8 b) {
+    u8 r;
+    r = 0;
+    if (a < b) {
+        r = 1;
+    } else {
+        r = 2;
+    }
+    return r;
+}
+
+u8 countdown(u8 n) {
+    u8 s;
+    s = 0;
+    while (n > 0) {
+        s += n;
+        n--;
+    }
+    return s;
+}
+
+u8 sumto(u8 n) {
+    u8 s;
+    s = 0;
+    for (u8 i = 0; i < n; i++) {
+        s += i;
+    }
+    return s;
+}
+
+u8 do_sum(u8 n) {
+    u8 s;
+    s = 0;
+    do {
+        s += n;
+        n--;
+    } while (n > 0);
+    return s;
+}
+
+u8 logic(u8 a, u8 b) {
+    u8 r;
+    r = 0;
+    if (a && b) {
+        r = 1;
+    }
+    if (!a || b) {
+        r += 2;
+    }
+    return r;
+}
+
+u8 eqne(u8 a, u8 b) {
+    u8 r;
+    r = 0;
+    if (a == b) {
+        r += 1;
+    }
+    if (a != b) {
+        r += 2;
+    }
+    if (a <= b) {
+        r += 4;
+    }
+    if (a >= b) {
+        r += 8;
+    }
+    return r;
+}
+
+u8 early_min(u8 a, u8 b) {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+u8 early_choose(u8 a, u8 b) {
+    if (a < b) {
+        return a;
+    } else {
+        return b;
+    }
+}
+
+// A reachable fallthrough path still gets an implicit return in IR.
+u8 maybe_ret(u8 x) {
+    if (x == 0) {
+        return 1;
+    }
+}
+
+u8 loop_break(u8 n) {
+    u8 s;
+    s = 0;
+    while (n > 0) {
+        if (n == 3) {
+            break;
+        }
+        s += n;
+        n--;
+    }
+    return s;
+}
+
+u8 loop_continue(u8 n) {
+    u8 s;
+    s = 0;
+    while (n > 0) {
+        n--;
+        if (n == 2) {
+            continue;
+        }
+        s += n;
+    }
+    return s;
+}
+
+u8 for_continue(u8 n) {
+    u8 s;
+    s = 0;
+    for (u8 i = 0; i < n; i++) {
+        if (i == 2) {
+            continue;
+        }
+        s += i;
+    }
+    return s;
+}
+
+void main() {
+    out[0] = choose(2, 5);
+    out[1] = choose(5, 2);
+    out[2] = countdown(4);
+    out[3] = sumto(5);
+    out[4] = do_sum(3);
+    out[5] = logic(0, 0);
+    out[6] = logic(1, 0);
+    out[7] = logic(1, 1);
+    out[8] = eqne(3, 3);
+    out[9] = eqne(2, 5);
+    out[10] = eqne(5, 2);
+    out[11] = early_min(2, 5);
+    out[12] = loop_break(6);
+    out[13] = loop_continue(5);
+    out[14] = for_continue(5);
+    out[15] = early_choose(2, 5);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

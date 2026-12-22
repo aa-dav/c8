@@ -1,0 +1,153 @@
+// Shifts in IR: byte/word, signed/unsigned right shifts, constant and
+// variable counts, wide shift counts and compound shift assignments.
+
+u8 out[64];
+u8 gv;
+u16 gw;
+i16 gsw;
+
+u8 shl8(u8 v, u8 n) {
+    return v << n;
+}
+
+u8 shr8(u8 v, u8 n) {
+    return v >> n;
+}
+
+i8 sar8(i8 v, u8 n) {
+    return v >> n;
+}
+
+u16 shl16(u16 v, u8 n) {
+    return v << n;
+}
+
+u16 shr16(u16 v, u8 n) {
+    return v >> n;
+}
+
+i16 sar16(i16 v, u8 n) {
+    return v >> n;
+}
+
+u8 shl8c(u8 v) {
+    return v << 3;
+}
+
+u8 shr8c(u8 v) {
+    return v >> 8;
+}
+
+i8 sar8c(i8 v) {
+    return v >> 8;
+}
+
+u16 shr16c(u16 v) {
+    return v >> 8;
+}
+
+u16 shl16c(u16 v) {
+    return v << 9;
+}
+
+i16 sar16c(i16 v) {
+    return v >> 16;
+}
+
+u16 shiftcount16(u8 v, u16 n) {
+    return (u16)v << n;
+}
+
+u8 shl8cbig(u8 v) {
+    return v << (u16)300;
+}
+
+u8 shl8assign(u8 v, u8 n) {
+    u8 x;
+    x = v;
+    x <<= n;
+    return x;
+}
+
+void shg(u8 n) {
+    gv <<= n;
+}
+
+void shgw(u16 n) {
+    gw >>= n;
+}
+
+void shgsw(i16 n) {
+    gsw >>= n;
+}
+
+void main(void) {
+    u16 w;
+
+    out[0] = shl8(0x81, 3);
+    out[1] = shr8(0x81, 3);
+    out[2] = (u8)sar8((i8)0x80, 3);
+
+    w = shl16(0x1234, 4);
+    out[3] = (u8)w;
+    out[4] = (u8)(w >> 8);
+    w = shr16(0xABCD, 4);
+    out[5] = (u8)w;
+    out[6] = (u8)(w >> 8);
+    w = (u16)sar16((i16)0x8000, 4);
+    out[7] = (u8)w;
+    out[8] = (u8)(w >> 8);
+
+    out[9] = shl8c(3);
+    out[10] = shr8c(0xFF);
+    out[11] = (u8)sar8c((i8)0x80);
+    w = shr16c(0x1234);
+    out[12] = (u8)w;
+    out[13] = (u8)(w >> 8);
+    w = shl16c(1);
+    out[14] = (u8)w;
+    out[15] = (u8)(w >> 8);
+    w = (u16)sar16c((i16)0x8000);
+    out[16] = (u8)w;
+    out[17] = (u8)(w >> 8);
+
+    out[18] = (u8)shiftcount16(1, 0x0103);
+    out[19] = shl8cbig(3);
+    out[20] = shl8assign(3, 2);
+
+    out[21] = shl8(1, 8);
+    out[22] = (u8)sar8((i8)0x80, 8);
+    out[23] = (u8)sar8((i8)0x7F, 8);
+
+    w = shl16(1, 15);
+    out[24] = (u8)w;
+    out[25] = (u8)(w >> 8);
+    w = (u16)sar16((i16)0x8000, 15);
+    out[26] = (u8)w;
+    out[27] = (u8)(w >> 8);
+
+    out[30] = shl8(0x55, 0);
+    out[31] = shr8(0x55, 0);
+
+    gv = 0x11;
+    shg(2);
+    out[32] = gv;
+    gw = 0x1234;
+    shgw(4);
+    out[33] = (u8)gw;
+    out[34] = (u8)(gw >> 8);
+    gsw = (i16)0x8000;
+    shgsw(4);
+    out[35] = (u8)gsw;
+    out[36] = (u8)((u16)gsw >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

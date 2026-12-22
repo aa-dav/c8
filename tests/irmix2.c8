@@ -1,0 +1,101 @@
+// Additional mixed-width cases: signedness, mixed-slot ABI, loops, nested
+// calls and void calls with mixed parameters.
+
+u8 out[64];
+u16 sinkmark;
+
+u16 blend(u8 a, u16 b) {
+    return a + b;
+}
+
+u8 byteop(u8 x) {
+    return x + 3;
+}
+
+void sinkMix(u8 a, u16 b) {
+    sinkmark = a + b;
+}
+
+i16 mixsigned(i8 a, u16 b) {
+    return a + b;
+}
+
+u16 mixsigned2(u16 a, i8 b) {
+    return a + b;
+}
+
+u16 mixadd2(u16 a, u8 b) {
+    return a + b;
+}
+
+u16 mix3(u8 a, u16 b, u8 c) {
+    return a + b + c;
+}
+
+u16 mixloop(u8 n) {
+    u16 s;
+    s = 0;
+    while (n > 0) {
+        s += n;
+        n--;
+    }
+    return s;
+}
+
+u16 callSink(u8 a, u16 b) {
+    sinkMix(a, b);
+    return sinkmark;
+}
+
+u8 callSink8(u8 a, u16 b) {
+    sinkMix(a, b);
+    return (u8)sinkmark;
+}
+
+u16 callNested(u8 a, u16 b) {
+    return blend(byteop(a), b + 1);
+}
+
+u16 callMix3(u16 a, u8 b) {
+    return mix3(b, a, 3);
+}
+
+void main(void) {
+    u16 r;
+
+    r = (u16)mixsigned(-1, 2);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+    r = mixsigned2(2, -1);
+    out[2] = (u8)r;
+    out[3] = (u8)(r >> 8);
+    r = mixadd2(0x1234, 0xFE);
+    out[4] = (u8)r;
+    out[5] = (u8)(r >> 8);
+    r = mix3(10, 0x1234, 0xFE);
+    out[6] = (u8)r;
+    out[7] = (u8)(r >> 8);
+    r = mixloop(5);
+    out[8] = (u8)r;
+    out[9] = (u8)(r >> 8);
+    r = callSink(10, 0x1234);
+    out[10] = (u8)r;
+    out[11] = (u8)(r >> 8);
+    out[12] = callSink8(10, 0x1234);
+    r = callNested(10, 0x1234);
+    out[13] = (u8)r;
+    out[14] = (u8)(r >> 8);
+    r = callMix3(0x1234, 10);
+    out[15] = (u8)r;
+    out[16] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

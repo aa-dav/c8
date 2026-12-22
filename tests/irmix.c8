@@ -1,0 +1,248 @@
+// Mixed 8/16-bit arithmetic, conversions, calls, conditions and mixed
+// static/global memory.
+
+u8 out[64];
+u8 gb;
+u16 gw;
+
+u16 blend(u8 a, u16 b) {
+    return a + b;
+}
+
+u8 byteop(u8 x) {
+    return x + 3;
+}
+
+u8 lowWant(u16 v) {
+    return (u8)v;
+}
+
+u16 mixadd(u8 a, u16 b) {
+    return a + b;
+}
+
+i16 mixesub(i8 a, i16 b) {
+    return a - b;
+}
+
+u8 mixnarrow(u8 a, u16 b) {
+    return a + b;
+}
+
+u16 mixpromote(u8 a, u8 b) {
+    return a + b;
+}
+
+u16 widenU(u8 a) {
+    return a;
+}
+
+i16 widenS(i8 a) {
+    return a;
+}
+
+u16 lowWiden(u16 v) {
+    return (u16)(u8)v;
+}
+
+u8 truncPlain(u16 v) {
+    return (u8)v;
+}
+
+u8 truncAssign(u16 v) {
+    u8 x;
+    x = v;
+    return x;
+}
+
+u16 widenAssign(u8 a) {
+    u16 x;
+    x = a;
+    return x;
+}
+
+u16 castRound(u8 a) {
+    return (u16)(i8)a;
+}
+
+u16 callBlend(u8 a, u16 b) {
+    return blend(a, b);
+}
+
+u8 callNarrow(u8 a, u16 b) {
+    return blend(a, b);
+}
+
+u16 callByteExpr(u8 a, u16 b) {
+    return byteop(a) + b;
+}
+
+u16 callWideArg(u8 a) {
+    return blend(a, 0x1234);
+}
+
+u8 callWordArg(u16 v) {
+    return lowWant(v);
+}
+
+u16 cmpMix(u8 a, u16 b) {
+    if (a < b) {
+        return 1;
+    }
+    return 0;
+}
+
+u16 cmpSignedMix(i8 a, i16 b) {
+    if (a < b) {
+        return 1;
+    }
+    return 0;
+}
+
+u16 cmpUnsignedSignMix(i8 a, u16 b) {
+    if (a < b) {
+        return 1;
+    }
+    return 0;
+}
+
+u16 boolVal(u8 a, u16 b) {
+    return a < b;
+}
+
+u16 logicVal(u8 a, u16 b) {
+    return a && b;
+}
+
+u16 condVal(u8 a, u16 b) {
+    return a ? b : 0x1234;
+}
+
+u16 localMix(u8 a, u16 b) {
+    u8 x = a + 1;
+    u16 y = b + x;
+    return y;
+}
+
+u16 memMix(u8 a) {
+    gb = a;
+    gw = gb + 1;
+    return gw;
+}
+
+u16 statMix(u8 a) {
+    static u8 s8;
+    static u16 s16;
+    s8 += a;
+    s16 += s8;
+    return s16;
+}
+
+u8 incMix(u8 a, u16 b) {
+    a++;
+    b--;
+    return a + (u8)b;
+}
+
+u16 notVal(u8 a) {
+    return !a;
+}
+
+void main(void) {
+    u16 r;
+
+    r = mixadd(0xFE, 0x1234);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+    r = (u16)mixesub(-2, 5);
+    out[2] = (u8)r;
+    out[3] = (u8)(r >> 8);
+    out[4] = mixnarrow(10, 0x1234);
+    r = mixpromote(200, 100);
+    out[5] = (u8)r;
+    out[6] = (u8)(r >> 8);
+    r = widenU(0xFE);
+    out[7] = (u8)r;
+    out[8] = (u8)(r >> 8);
+    r = (u16)widenS((i8)0xFE);
+    out[9] = (u8)r;
+    out[10] = (u8)(r >> 8);
+    r = lowWiden(0x1234);
+    out[11] = (u8)r;
+    out[12] = (u8)(r >> 8);
+    out[13] = truncPlain(0x1234);
+    out[14] = truncAssign(0x1234);
+    r = widenAssign(0xFE);
+    out[15] = (u8)r;
+    out[16] = (u8)(r >> 8);
+    r = castRound(0xFE);
+    out[17] = (u8)r;
+    out[18] = (u8)(r >> 8);
+    r = callBlend(10, 0x1234);
+    out[19] = (u8)r;
+    out[20] = (u8)(r >> 8);
+    out[21] = callNarrow(10, 0x1234);
+    r = callByteExpr(10, 0x1234);
+    out[22] = (u8)r;
+    out[23] = (u8)(r >> 8);
+    r = callWideArg(10);
+    out[24] = (u8)r;
+    out[25] = (u8)(r >> 8);
+    out[26] = callWordArg(0x1234);
+    r = cmpMix(10, 0x1234);
+    out[27] = (u8)r;
+    out[28] = (u8)(r >> 8);
+    r = cmpSignedMix(-2, 5);
+    out[29] = (u8)r;
+    out[30] = (u8)(r >> 8);
+    r = cmpUnsignedSignMix(-1, 1);
+    out[31] = (u8)r;
+    out[32] = (u8)(r >> 8);
+    r = boolVal(10, 0x1234);
+    out[33] = (u8)r;
+    out[34] = (u8)(r >> 8);
+    r = logicVal(1, 0x1234);
+    out[35] = (u8)r;
+    out[36] = (u8)(r >> 8);
+    r = logicVal(0, 0x1234);
+    out[37] = (u8)r;
+    out[38] = (u8)(r >> 8);
+    r = condVal(0, 0x1234);
+    out[39] = (u8)r;
+    out[40] = (u8)(r >> 8);
+    r = condVal(1, 0x5678);
+    out[41] = (u8)r;
+    out[42] = (u8)(r >> 8);
+    r = localMix(10, 0x1234);
+    out[43] = (u8)r;
+    out[44] = (u8)(r >> 8);
+    r = memMix(5);
+    out[45] = (u8)r;
+    out[46] = (u8)(r >> 8);
+    r = memMix(7);
+    out[47] = (u8)r;
+    out[48] = (u8)(r >> 8);
+    r = statMix(1);
+    out[49] = (u8)r;
+    out[50] = (u8)(r >> 8);
+    r = statMix(2);
+    out[51] = (u8)r;
+    out[52] = (u8)(r >> 8);
+    out[53] = incMix(10, 0x1000);
+    r = notVal(0);
+    out[54] = (u8)r;
+    out[55] = (u8)(r >> 8);
+    r = notVal(5);
+    out[56] = (u8)r;
+    out[57] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

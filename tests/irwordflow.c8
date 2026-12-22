@@ -1,0 +1,175 @@
+// 16-bit word backend: control flow, comparisons, early returns, break and
+// continue.
+
+u8 out[64];
+
+u16 minw(u16 a, u16 b) {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+u16 maxw(u16 a, u16 b) {
+    if (a > b) {
+        return a;
+    } else {
+        return b;
+    }
+}
+
+u16 whilew(u16 n) {
+    u16 s;
+    s = 0;
+    while (n > 0) {
+        s += n;
+        n--;
+    }
+    return s;
+}
+
+u16 forw(u16 n) {
+    u16 s;
+    s = 0;
+    for (u16 i = 0; i < n; i++) {
+        s += i;
+    }
+    return s;
+}
+
+u16 dow(u16 n) {
+    u16 s;
+    s = 0;
+    do {
+        s += n;
+        n--;
+    } while (n > 0);
+    return s;
+}
+
+u16 logicw(u16 a, u16 b) {
+    u16 r;
+    r = 0;
+    if (a && b) {
+        r = 1;
+    }
+    if (!a || b) {
+        r += 2;
+    }
+    return r;
+}
+
+u16 signw(i16 a, i16 b) {
+    if (a < b) {
+        return 1;
+    }
+    if (a > b) {
+        return 2;
+    }
+    return 0;
+}
+
+u16 condw(u16 a, u16 b) {
+    return (a < b) ? a : b;
+}
+
+u16 breakw(u16 n) {
+    u16 s;
+    s = 0;
+    while (n > 0) {
+        if (n == 3) {
+            break;
+        }
+        s += n;
+        n--;
+    }
+    return s;
+}
+
+u16 contw(u16 n) {
+    u16 s;
+    s = 0;
+    while (n > 0) {
+        n--;
+        if (n == 2) {
+            continue;
+        }
+        s += n;
+    }
+    return s;
+}
+
+u16 forcontw(void) {
+    u16 s;
+    s = 0;
+    for (u16 i = 0; i < 5; i++) {
+        if (i == 2) {
+            continue;
+        }
+        s += i;
+    }
+    return s;
+}
+
+void main() {
+    u16 r;
+
+    r = minw(0x1234, 0x0101);
+    out[0] = (u8)r;
+    out[1] = (u8)(r >> 8);
+    r = maxw(0x1234, 0x0101);
+    out[2] = (u8)r;
+    out[3] = (u8)(r >> 8);
+    r = whilew(5);
+    out[4] = (u8)r;
+    out[5] = (u8)(r >> 8);
+    r = forw(6);
+    out[6] = (u8)r;
+    out[7] = (u8)(r >> 8);
+    r = dow(4);
+    out[8] = (u8)r;
+    out[9] = (u8)(r >> 8);
+
+    r = logicw(3, 4);
+    out[10] = (u8)r;
+    out[11] = (u8)(r >> 8);
+    r = logicw(0, 0);
+    out[12] = (u8)r;
+    out[13] = (u8)(r >> 8);
+    r = logicw(1, 0);
+    out[14] = (u8)r;
+    out[15] = (u8)(r >> 8);
+
+    r = signw(-1, 1);
+    out[16] = (u8)r;
+    out[17] = (u8)(r >> 8);
+    r = signw(1, -1);
+    out[18] = (u8)r;
+    out[19] = (u8)(r >> 8);
+    r = signw(-1, -1);
+    out[20] = (u8)r;
+    out[21] = (u8)(r >> 8);
+
+    r = condw(0x1234, 0x0101);
+    out[22] = (u8)r;
+    out[23] = (u8)(r >> 8);
+    r = breakw(6);
+    out[24] = (u8)r;
+    out[25] = (u8)(r >> 8);
+    r = contw(5);
+    out[26] = (u8)r;
+    out[27] = (u8)(r >> 8);
+    r = forcontw();
+    out[28] = (u8)r;
+    out[29] = (u8)(r >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

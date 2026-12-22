@@ -1,0 +1,59 @@
+// Byte IR backend: conditional operator in value contexts.
+
+u8 out[16];
+u8 side;
+
+u8 choose(u8 a, u8 b) {
+    return a ? b : 7;
+}
+
+u8 max2(u8 a, u8 b) {
+    return (a > b) ? a : b;
+}
+
+i8 abs_s(i8 a) {
+    return (a < 0) ? -a : a;
+}
+
+u8 nested(u8 a, u8 b, u8 c) {
+    return a ? (b ? 1 : 2) : (c ? 3 : 4);
+}
+
+u8 sidepick(u8 a) {
+    return a ? (side = 1) : (side = 2);
+}
+
+void main() {
+    u8 t;
+    out[0] = choose(0, 9);
+    out[1] = choose(1, 9);
+    out[2] = max2(3, 5);
+    out[3] = max2(8, 5);
+    out[4] = (u8)abs_s(-3);
+    out[5] = (u8)abs_s(3);
+    out[6] = (u8)abs_s(-128);
+    out[7] = nested(0, 0, 0);
+    out[8] = nested(1, 0, 0);
+    out[9] = nested(1, 1, 0);
+    out[10] = nested(0, 1, 1);
+
+    side = 0;
+    t = sidepick(0);
+    out[11] = t;
+    out[12] = side;
+
+    side = 0;
+    t = sidepick(5);
+    out[13] = t;
+    out[14] = side;
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

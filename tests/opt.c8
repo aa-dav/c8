@@ -1,0 +1,136 @@
+// Code paths that -O rewrites: memory operands, comparisons against
+// variables and zero, compound assignment, in-place inc/dec, variable shifts,
+// tail calls, pointer arithmetic and the division runtime.
+//
+// Every value here is produced by both the plain and the optimized build, so
+// the expected output must match either way.
+
+u8 out[64];
+u8 pos;
+
+u8 src[3] = { 9, 8, 7 };
+u8 g;
+
+void put(u8 v) {
+    out[pos] = v;
+    pos = pos + 1;
+}
+
+u8 addv(u8 x) {
+    return x + g;        // right operand lives in memory
+}
+
+u8 tail(u8 x) {
+    return addv(x);      // becomes a tail call
+}
+
+void main() {
+    pos = 0;
+
+    // Arithmetic with an operand in memory
+    u8 a = 21;
+    u8 b = 6;
+    put(a + b);      // 27
+    put(a - b);      // 15
+    put(a & b);      // 4
+    put(a | b);      // 23
+    put(a ^ b);      // 19
+
+    // Comparison operators with a variable right-hand side
+    put(a == b);     // 0
+    put(a != b);     // 1
+    put(a < b);      // 0
+    put(a <= b);     // 0
+    put(a > b);      // 1
+    put(a >= b);     // 1
+
+    // Comparison against zero
+    put(a == 0);     // 0
+    put(a != 0);     // 1
+
+    // if/else through the rewritten ">" and "<=" conditions
+    u8 r = 0;
+    if (a > b) r = r + 1; else r = r + 2;
+    if (a <= b) r = r + 10; else r = r + 20;
+    put(r);          // 21
+
+    // Compound assignment with constant and variable right-hand sides
+    u8 c = 10;
+    c += 5;    put(c);  // 15
+    c -= 3;    put(c);  // 12
+    c *= 2;    put(c);  // 24
+    c /= 5;    put(c);  // 4
+    c %= 3;    put(c);  // 1
+    c <<= 4;   put(c);  // 16
+    c >>= 2;   put(c);  // 4
+    c |= 0x30; put(c);  // 52
+    c &= 0x1F; put(c);  // 20
+    c ^= 0xFF; put(c);  // 235
+    c += b;    put(c);  // 241
+    c -= b;    put(c);  // 235
+
+    // In-place increment and decrement
+    u8 i = 3;
+    i++;             // statement form, value discarded
+    put(i);          // 4
+    i--;
+    put(i);          // 3
+    put(i++);        // 3, i becomes 4
+    put(++i);        // 5
+    put(i--);        // 5, i becomes 4
+    put(--i);        // 3
+    put(i);          // 3
+
+    // Variable shift counts, 8- and 16-bit
+    u8 sh = 2;
+    put(b << sh);              // 24
+    put(b >> sh);              // 1
+    i16 s16 = 512;
+    put((u8)(s16 << sh));      // 0x0800 -> 0
+    put((u8)((s16 << sh) >> 8)); // 8
+    put((u8)(s16 >> sh));      // 128
+    put((u8)((s16 >> sh) >> 8)); // 0
+
+    // Tail call
+    g = 11;
+    put(tail(4));    // 15
+
+    // Division and modulo runtime
+    put(a / b);      // 3
+    put(a % b);      // 3
+    u16 w = 1000;
+    put((u8)(w / b));   // 166
+    put((u8)(w % b));   // 4
+    i16 n = -23;
+    put((u8)(n / (i16)b));  // -3 -> 253
+    put((u8)(n % (i16)b));  // -5 -> 251
+
+    // 16-bit comparisons
+    put(w != 0);     // 1
+    put(w == 0);     // 0
+    put(w > b);      // 1
+    put(w <= b);     // 0
+
+    // Pointer traversal and in-place byte update
+    u8* p = src;
+    put(*p);         // 9
+    p++;             // byte pointer: delta 1
+    put(*p);         // 8
+    put((*p)++);     // 8, src[1] becomes 9
+    put(*p);         // 9
+
+    // for loop with a discarded increment
+    u8 acc = 0;
+    for (i = 1; i <= 4; i++) acc += i;
+    put(acc);        // 10
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

@@ -1,0 +1,60 @@
+// IR backend: counted fill kernels using constant and parameter values.
+
+u8 buf[8];
+u8 out[16];
+
+void fill_const(void) {
+    u8* p;
+    u8 i;
+    p = buf;
+    for (i = 0; i < 6; i++) {
+        *p = 0x55;
+        p++;
+    }
+}
+
+void fill_param(u8 v) {
+    u8* p;
+    u8 i;
+    p = buf;
+    for (i = 0; i < 6; i++) {
+        *p = v;
+        p++;
+    }
+}
+
+void fill_ptr(u8* p, u8 v) {
+    u8 i;
+    for (i = 0; i < 6; i++) {
+        *p = v;
+        p++;
+    }
+}
+
+void main() {
+    u8 i;
+    for (i = 0; i < 8; i++) buf[i] = 0;
+    fill_const();
+    out[0] = buf[0];
+    out[1] = buf[5];
+
+    for (i = 0; i < 8; i++) buf[i] = 0;
+    fill_param(0x66);
+    out[2] = buf[0];
+    out[3] = buf[5];
+
+    for (i = 0; i < 8; i++) buf[i] = 0;
+    fill_ptr(buf, 0x77);
+    out[4] = buf[0];
+    out[5] = buf[5];
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

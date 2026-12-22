@@ -1,0 +1,218 @@
+// Direct function calls in the byte and word IR backends.
+
+u8 out[64];
+u8 smark;
+u16 wmark;
+
+u8 badd(u8 a, u8 b) {
+    return a + b;
+}
+
+u8 binc(u8 x) {
+    return x + 1;
+}
+
+u8 bsub(u8 x) {
+    return x - 1;
+}
+
+u8 bmulti(u8 a, u8 b, u8 c) {
+    return a + b + c;
+}
+
+void sink(u8 x) {
+    smark = x;
+}
+
+void sink2(u8 a, u8 b) {
+    smark = a + b;
+}
+
+void g(void) {
+    smark = 99;
+}
+
+u8 bcall(u8 x) {
+    return badd(x, 3);
+}
+
+u8 bcall0(void) {
+    return badd(4, 5);
+}
+
+u8 bcallmulti(u8 x) {
+    return bmulti(x, 2, 3);
+}
+
+u8 bchain(u8 x) {
+    return badd(binc(x), bsub(x));
+}
+
+u8 bside(u8 x) {
+    return badd(x, x++);
+}
+
+u8 bexpr(u8 x) {
+    return badd(x, 1) + badd(x, 2);
+}
+
+u8 bchoose(u8 x, u8 y) {
+    if (badd(x, y) > 5) {
+        return 1;
+    }
+    return 0;
+}
+
+u8 bvoidcall(u8 x) {
+    sink(x);
+    return x + 1;
+}
+
+u8 bvoidcall2(u8 x) {
+    sink2(x, 3);
+    return x;
+}
+
+u8 bgcall(void) {
+    g();
+    return 1;
+}
+
+u16 wadd(u16 a, u16 b) {
+    return a + b;
+}
+
+u16 winc(u16 x) {
+    return x + 1;
+}
+
+u16 wsub(u16 x) {
+    return x - 1;
+}
+
+u16 wmulti(u16 a, u16 b, u16 c) {
+    return a + b + c;
+}
+
+void wsink(u16 x) {
+    wmark = x;
+}
+
+void wsink2(u16 a, u16 b) {
+    wmark = a + b;
+}
+
+void wg(void) {
+    wmark = 0x2222;
+}
+
+u16 wcall(u16 x) {
+    return wadd(x, 3);
+}
+
+u16 wcall0(void) {
+    return wadd(4, 5);
+}
+
+u16 wcallmulti(u16 x) {
+    return wmulti(x, 1, 2);
+}
+
+u16 wchain(u16 x) {
+    return wadd(winc(x), wsub(x));
+}
+
+u16 wexpr(u16 x) {
+    return wadd(x, 1) + wadd(x, 2);
+}
+
+u16 wchoose(u16 x, u16 y) {
+    if (wadd(x, y) > 5) {
+        return 1;
+    }
+    return 0;
+}
+
+u16 wvoidcall(u16 x) {
+    wsink(x);
+    return x + 1;
+}
+
+u16 wvoidcall2(u16 x) {
+    wsink2(x, 0x0100);
+    return x;
+}
+
+u16 wgcall(void) {
+    wg();
+    return 2;
+}
+
+void main(void) {
+    u16 r;
+
+    out[0] = bcall(10);
+    out[1] = bcall0();
+    out[2] = bcallmulti(1);
+    out[3] = bchain(5);
+    out[4] = bside(5);
+    out[5] = bexpr(5);
+    out[6] = bchoose(2, 4);
+    out[7] = bchoose(2, 3);
+    r = bvoidcall(7);
+    out[8] = (u8)r;
+    out[9] = smark;
+    r = bvoidcall2(5);
+    out[10] = (u8)r;
+    out[11] = smark;
+    r = bgcall();
+    out[12] = (u8)r;
+    out[13] = smark;
+
+    r = wcall(0x1000);
+    out[14] = (u8)r;
+    out[15] = (u8)(r >> 8);
+    r = wcall0();
+    out[16] = (u8)r;
+    out[17] = (u8)(r >> 8);
+    r = wcallmulti(0x1000);
+    out[18] = (u8)r;
+    out[19] = (u8)(r >> 8);
+    r = wchain(5);
+    out[20] = (u8)r;
+    out[21] = (u8)(r >> 8);
+    r = wexpr(5);
+    out[22] = (u8)r;
+    out[23] = (u8)(r >> 8);
+    r = wchoose(2, 4);
+    out[24] = (u8)r;
+    out[25] = (u8)(r >> 8);
+    r = wchoose(2, 3);
+    out[26] = (u8)r;
+    out[27] = (u8)(r >> 8);
+    r = wvoidcall(0x1234);
+    out[28] = (u8)r;
+    out[29] = (u8)(r >> 8);
+    out[30] = (u8)wmark;
+    out[31] = (u8)(wmark >> 8);
+    r = wvoidcall2(0x1234);
+    out[32] = (u8)r;
+    out[33] = (u8)(r >> 8);
+    out[34] = (u8)wmark;
+    out[35] = (u8)(wmark >> 8);
+    r = wgcall();
+    out[36] = (u8)r;
+    out[37] = (u8)(r >> 8);
+    out[38] = (u8)wmark;
+    out[39] = (u8)(wmark >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

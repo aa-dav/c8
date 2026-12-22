@@ -1,0 +1,31 @@
+// Cached 16-bit index used with array indexing: DE holds i, index scaling
+// and base addition use a free scratch pair.
+
+u8 buf[16];
+u8 out[16];
+
+void fill() {
+    u16 i;
+    for (i = 0; i < 16; i++) {
+        buf[i] = (u8)i;
+    }
+}
+
+void main() {
+    u8 k;
+    fill();
+    for (k = 0; k < 16; k++) {
+        out[k] = buf[k];
+    }
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 16
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}

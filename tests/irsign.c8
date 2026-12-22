@@ -1,0 +1,55 @@
+// Signed 8-bit relational comparisons, both as values and as if-conditions.
+
+u8 out[64];
+i8 av[9] = { -128, -1, 0, 1, 127, -128, -1, 0, 127 };
+i8 bv[9] = { 127, 1, -1, -128, -128, -128, -1, 0, 127 };
+
+u8 slt(i8 a, i8 b) {
+    return a < b;
+}
+
+u8 sle(i8 a, i8 b) {
+    return a <= b;
+}
+
+u8 sgt(i8 a, i8 b) {
+    return a > b;
+}
+
+u8 sge(i8 a, i8 b) {
+    return a >= b;
+}
+
+i8 min_s(i8 a, i8 b) {
+    if (a < b) {
+        return a;
+    }
+    return b;
+}
+
+void main() {
+    u8 i;
+    u8 k;
+    k = 0;
+    for (i = 0; i < 9; i++) {
+        out[k++] = slt(av[i], bv[i]);
+        out[k++] = sle(av[i], bv[i]);
+        out[k++] = sgt(av[i], bv[i]);
+        out[k++] = sge(av[i], bv[i]);
+    }
+    out[36] = (u8)min_s(-1, 1);
+    out[37] = (u8)min_s(1, -1);
+    out[38] = (u8)min_s(-128, 127);
+    out[39] = (u8)min_s(-1, -1);
+    out[40] = (u8)min_s(127, -128);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

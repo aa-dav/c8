@@ -1,0 +1,40 @@
+// Single parameters are passed in A (1 byte) or HL (2 bytes); the callee
+// materializes them into a temp only when needed.
+
+u8 out[8];
+u8 b[2];
+
+u8 id(u8 x) {
+    return x;              // no slot: A already holds the result
+}
+
+u16 add1(u16 x) {
+    return x + 1;          // HL is materialized, but the value is used
+}
+
+u8 first(u8 *p) {
+    return p[0];           // pointer parameter arrives in HL
+}
+
+void ignore(u8 x) {
+    out[3] = 42;           // x is unused: no store, no temp
+}
+
+void main() {
+    b[0] = 9;
+    out[0] = id(7);
+    out[1] = (u8)add1(40);
+    out[2] = first(b);
+    ignore(5);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+        halt
+    }
+
+    for (;;) {
+    }
+}
