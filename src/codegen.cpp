@@ -1441,7 +1441,8 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     }
                     break;
                 }
-                case ir::Op::Truncate16To8: {
+                case ir::Op::Truncate16To8:
+                case ir::Op::HighByte16To8: {
                     if (in.defs.size() != 1 || in.uses.size() != 1) {
                         return false;
                     }
@@ -1726,6 +1727,28 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
             } else {
                 ins("ld " + dstName + ", ixl");
             }
+        }
+    };
+    auto highByteToReg = [&](ir::Reg dst, ir::Reg pair) {
+        std::string dstName = ir::regName(dst);
+        if (pair == ir::Reg::BC) {
+            if (dst != ir::Reg::B) ins("ld " + dstName + ", b");
+        } else if (pair == ir::Reg::DE) {
+            if (dst != ir::Reg::D) ins("ld " + dstName + ", d");
+        } else if (pair == ir::Reg::HL) {
+            if (dst != ir::Reg::H) ins("ld " + dstName + ", h");
+        } else if (pair == ir::Reg::IX) {
+            // IX has no documented byte registers.  Copy its high byte
+            // through a scratch pair, choosing a pair that does not hold the
+            // destination, and restore that scratch pair from the stack.
+            bool dstInBC = dst == ir::Reg::B || dst == ir::Reg::C;
+            std::string scratch = dstInBC ? "de" : "bc";
+            std::string hi = dstInBC ? "d" : "b";
+            ins("push " + scratch);
+            ins("push ix");
+            ins("pop " + scratch);
+            ins("ld " + dstName + ", " + hi);
+            ins("pop " + scratch);
         }
     };
     auto emitConditionBranch = [&](ir::Cond cond, bool signedCmp,
@@ -2376,6 +2399,12 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     ir::Reg dst = assignment[(size_t)in.defs[0]];
                     ir::Reg src = assignment[(size_t)in.uses[0]];
                     lowByteToReg(dst, src);
+                    break;
+                }
+                case ir::Op::HighByte16To8: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    highByteToReg(dst, src);
                     break;
                 }
                 case ir::Op::Move16: {
@@ -3299,6 +3328,7 @@ bool CodeGen::foldIRExpressions(ir::Function& function) {
             case ir::Op::ZeroExtend8:
             case ir::Op::SignExtend8:
             case ir::Op::Truncate16To8:
+            case ir::Op::HighByte16To8:
             case ir::Op::Add16:
             case ir::Op::Sub16:
             case ir::Op::And16:
@@ -3724,6 +3754,27 @@ bool CodeGen::foldIRMoves(ir::Function& function) {
                     forcedVReg[(size_t)f.first] = 1;
         }
     }
+    const int nb = (int)function.blocks.size();
+    std::vector<char> cyclic((size_t)nb, 0);
+    for (int b = 0; b < nb; ++b) {
+        std::vector<int> stack;
+        for (int s : function.blocks[(size_t)b].succ)
+            if (s >= 0 && s < nb) stack.push_back(s);
+        std::vector<char> seen((size_t)nb, 0);
+        seen[(size_t)b] = 1;
+        while (!stack.empty()) {
+            int s = stack.back();
+            stack.pop_back();
+            if (s == b) {
+                cyclic[(size_t)b] = 1;
+                break;
+            }
+            if (s < 0 || s >= nb || seen[(size_t)s]) continue;
+            seen[(size_t)s] = 1;
+            for (int nxt : function.blocks[(size_t)s].succ)
+                if (nxt >= 0 && nxt < nb) stack.push_back(nxt);
+        }
+    }
 
     for (;;) {
         bool removed = false;
@@ -3746,6 +3797,19 @@ bool CodeGen::foldIRMoves(ir::Function& function) {
                     continue;
                 if (forcedVReg[(size_t)t] || forcedVReg[(size_t)s])
                     continue;
+
+                // A use earlier in the same block can be reached again via
+                // the loop back-edge.  Replacing this Move with its source
+                // would leave that use reading the previous iteration's
+                // value, so treat such a Move as loop-carried and keep it.
+                bool usedEarlierHere = false;
+                for (int j = 0; j < i; ++j) {
+                    if (contains(insts[(size_t)j].uses, t)) {
+                        usedEarlierHere = true;
+                        break;
+                    }
+                }
+                if (usedEarlierHere && cyclic[(size_t)bi]) continue;
 
                 bool usedElsewhere = false;
                 for (int b2 = 0;
@@ -3912,6 +3976,83 @@ bool CodeGen::foldPostIncrements(ir::Function& function) {
     return true;
 }
 
+// (u8)(x >> 8) is just the high byte of x.  The ordinary shift template
+// builds the result in HL and then extracts its low byte, producing a long
+// chain of byte copies.  Lower the pattern to a direct high-byte extraction
+// when the shift has a constant count and its result has no other users.
+bool CodeGen::foldIRByteExtracts(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    std::vector<int> defCount((size_t)nv, 0);
+    std::vector<int> useCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) defCount[(size_t)v]++;
+            for (int v : in.uses)
+                if (v >= 0 && v < nv) useCount[(size_t)v]++;
+        }
+    }
+    for (;;) {
+        bool changed = false;
+        for (ir::Block& b : function.blocks) {
+            auto& insts = b.insts;
+            for (size_t i = 0; i < insts.size(); ++i) {
+                ir::Inst& tr = insts[i];
+                if (tr.op != ir::Op::Truncate16To8 || tr.defs.size() != 1 ||
+                    tr.uses.size() != 1)
+                    continue;
+                int d = tr.defs[0];
+                int s = tr.uses[0];
+                if (d < 0 || d >= nv || s < 0 || s >= nv) continue;
+                if (function.vregs[(size_t)d].width != 1 ||
+                    function.vregs[(size_t)s].width != 2)
+                    continue;
+                if (defCount[(size_t)s] != 1 || useCount[(size_t)s] != 1)
+                    continue;
+                int defIdx = -1;
+                for (size_t j = 0; j < i; ++j) {
+                    if (insts[j].defs.size() == 1 &&
+                        insts[j].defs[0] == s) {
+                        defIdx = (int)j;
+                        break;
+                    }
+                }
+                if (defIdx < 0) continue;
+                const ir::Inst& sh = insts[(size_t)defIdx];
+                if (sh.op != ir::Op::Shr16 || sh.defs.size() != 1 ||
+                    sh.uses.size() != 1 || sh.imm != 8)
+                    continue;
+                int x = sh.uses[0];
+                if (x < 0 || x >= nv || x == s ||
+                    function.vregs[(size_t)x].width != 2)
+                    continue;
+                bool forcedS = false;
+                for (const auto& f : sh.forced)
+                    if (f.first == s) forcedS = true;
+                if (forcedS) continue;
+                bool xRedefined = false;
+                for (size_t j = (size_t)defIdx + 1; j < i; ++j) {
+                    for (int dv : insts[j].defs)
+                        if (dv == x) xRedefined = true;
+                }
+                if (xRedefined) continue;
+                tr.op = ir::Op::HighByte16To8;
+                tr.uses[0] = x;
+                tr.imm = 0;
+                insts.erase(insts.begin() + defIdx);
+                defCount[(size_t)s] = 0;
+                useCount[(size_t)s] = 0;
+                changed = true;
+                break;
+            }
+            if (changed) break;
+        }
+        if (!changed) break;
+    }
+    return true;
+}
+
 bool CodeGen::allocateIRWithSpills(ir::Function& function,
                                    std::vector<ir::Reg>& assignment) {
     size_t tempsBefore = temps_.size();
@@ -3937,6 +4078,10 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             return false;
         }
         if (!foldIRMoves(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRByteExtracts(function)) {
             temps_.resize(tempsBefore);
             return false;
         }

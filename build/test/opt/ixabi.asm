@@ -95,11 +95,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+2), a
         ld hl, (__c8_g_saved)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+3), a
     ld hl, __c8_g_out
     ld de, $E000

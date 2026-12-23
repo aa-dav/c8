@@ -65,20 +65,19 @@ __c8_f_counted_loop:
         push de
         push bc
         push ix
-        ld b, h
-        ld c, l
+        ex de, hl
         ld ix, 0
-        ld de, 0
-        ld (__c8_t_counted_loop_0), de
+        ld hl, 0
+        ld (__c8_t_counted_loop_0), hl
 __c8_L_counted_loop_ir_6:
         ld hl, (__c8_t_counted_loop_0)
         or a
-        sbc hl, bc
+        sbc hl, de
         jr nc, __c8_L_counted_loop_ir_9
-        ld de, 3
+        ld bc, 3
         push ix
         pop hl
-        add hl, de
+        add hl, bc
         push hl
         pop ix
         ld hl, (__c8_t_counted_loop_0)

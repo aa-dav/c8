@@ -40,11 +40,9 @@ __c8_L_fixed_loop_ir_1:
         sbc hl, bc
         jr nc, __c8_L_fixed_loop_ir_4
         ld bc, 3
-        ld h, d
-        ld l, e
+        ex de, hl
         add hl, bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_t_fixed_loop_0)
         inc hl
         ld (__c8_t_fixed_loop_0), hl
@@ -63,8 +61,7 @@ __c8_f_counted_loop:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, 0
         ld (__c8_t_counted_loop_1), hl
         ld hl, 0

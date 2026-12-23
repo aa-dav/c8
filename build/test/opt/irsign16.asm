@@ -170,8 +170,7 @@ __c8_f_main:
         ld (__c8_t_main_1), hl
         ld hl, 32768
         call __c8_f_absv
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, 0
         call __c8_f_neg
         ld b, h
@@ -227,7 +226,6 @@ __c8_f_main:
         ld hl, (__c8_t_main_0)
         ld a, l
         ld (__c8_g_out+4), a
-        ld hl, (__c8_t_main_0)
         sra h
         rr l
         sra h
@@ -249,7 +247,6 @@ __c8_f_main:
         ld hl, (__c8_t_main_1)
         ld a, l
         ld (__c8_g_out+6), a
-        ld hl, (__c8_t_main_1)
         sra h
         rr l
         sra h

@@ -117,8 +117,9 @@ else
         "inc8_value did not preserve the new value in A"
 
     check "$([ "$(count_matches "$old_inc8" 'inc (hl)')" -ge 1 ] &&
-             [ "$(count_matches "$old_inc8" 'ld a, (__c8_g_g8)')" -ge 1 ] &&
-             [ "$(count_matches "$old_inc8" 'ld a, (hl)')" -eq 0 ] &&
+             [ "$(count_matches "$old_inc8" 'ld hl, __c8_g_g8')" -ge 1 ] &&
+             [ "$(count_matches "$old_inc8" 'ld a, (hl)')" -ge 1 ] &&
+             [ "$(count_matches "$old_inc8" 'ld a, (__c8_g_g8)')" -eq 0 ] &&
              echo 1 || echo 0)" \
         "old_inc8 overwrote the old value or missed the in-place increment"
 
@@ -352,6 +353,46 @@ else
              [ "$(regex_matches "$on" 'ld hl, \(__c8_t_on_snake_[0-9]+\)')" -eq 0 ] &&
              echo 1 || echo 0)" \
         "snake on_snake still restores a saved pair through a temp slot into HL"
+fi
+
+video_asm="$TEST_DIR/video_ops_shape.asm"
+if ! "$C8C" -O -R 8000 tests/video_ops.c8 -o "$video_asm" \
+    >/dev/null 2>&1; then
+    check 0 "video_ops shape fixture failed to compile"
+else
+    blit=$(section_of "$video_asm" blit_shift3)
+    check "$([ "$(count_matches "$blit" 'ld hl, (__c8_t_blit_shift3_0)')" -le 2 ] &&
+             [ "$(count_matches "$blit" 'ld hl, (__c8_t_blit_shift3_1)')" -le 1 ] &&
+             [ "$(count_matches "$blit" 'srl a')" -eq 0 ] &&
+             [ "$(count_matches "$blit" 'rlca')" -ge 3 ] &&
+             [ "$(count_matches "$blit" 'and 7')" -ge 1 ] &&
+             echo 1 || echo 0)" \
+        "video_ops blit_shift3 still reloads temp pointers or repeats SRL A"
+
+    addr=$(section_of "$video_asm" screen_addr)
+    check "$([ "$(count_matches "$addr" 'ex de, hl')" -ge 2 ] &&
+             [ "$(count_matches "$addr" 'ld d, h')" -eq 0 ] &&
+             [ "$(count_matches "$addr" 'ld e, l')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "video_ops screen_addr still copies HL to DE instead of exchanging"
+
+    main=$(awk '/^__c8_f_main:/ { f = 1 } f && /^; runtime/ { f = 0 } f' \
+        "$video_asm" 2>/dev/null)
+    check "$([ "$(count_matches "$main" 'ld a, h')" -ge 2 ] &&
+             [ "$(count_matches "$main" 'ld l, h')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "video_ops still rebuilds a 16-bit shift to extract (u8)(a >> 8)"
+fi
+
+video_o2_asm="$TEST_DIR/video_ops_shape_O2.asm"
+if ! "$C8C" -O2 -R 8000 tests/video_ops.c8 -o "$video_o2_asm" \
+    >/dev/null 2>&1; then
+    check 0 "video_ops -O2 shape fixture failed to compile"
+else
+    fill_o2=$(section_of "$video_o2_asm" fill_cells)
+    check "$([ "$(count_matches "$fill_o2" 'ix')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "video_ops fill_cells -O2 uses IX although ordinary pairs with spills are smaller"
 fi
 
 if [ "$fail" -ne 0 ]; then

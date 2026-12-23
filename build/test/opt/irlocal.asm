@@ -151,8 +151,7 @@ __c8_f_structops:
         add hl, bc
         ld b, h
         ld c, l
-        ld h, d
-        ld l, e
+        ex de, hl
         ld (hl), c
         inc hl
         ld (hl), b
@@ -276,11 +275,7 @@ __c8_f_main:
         ld (__c8_g_out+6), a
         ld hl, __c8_g_gw
         call __c8_f_getw
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+7), a
         call __c8_f_localw
         ld a, l

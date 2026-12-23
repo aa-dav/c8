@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 106
+        ld bc, 108
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -30,8 +30,7 @@ __c8_f_adv:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld bc, 4
         ld hl, (__c8_p_adv_n)
         push de
@@ -52,8 +51,7 @@ __c8_f_adjust:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld bc, 4
         ld hl, (__c8_p_adjust_n)
         push de
@@ -128,12 +126,10 @@ __c8_L_main_ir_4:
         jr __c8_L_main_ir_4
 __c8_L_main_ir_7:
         ld de, __c8_g_arr
-        ld (__c8_t_main_1), de
-        ld hl, (__c8_t_main_1)
+        ex de, hl
         ld a, (hl)
         ld (__c8_g_out), a
         ld de, 8
-        ld hl, (__c8_t_main_1)
         add hl, de
         ld a, (hl)
         ld (__c8_g_out+1), a
@@ -221,11 +217,7 @@ __c8_L_main_ir_7:
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         ld (__c8_g_out+15), a
     ld hl, __c8_g_out
     ld de, $E000

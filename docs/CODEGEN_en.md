@@ -710,10 +710,10 @@ generate code where a legacy fallback was previously required (`copy2`, `ixabi.w
 In the general 16-bit backend, only `H` and `L` are reserved; byte
 vregs get `A`/`B`/`C`/`D`/`E`, and 16-bit ones get the pairs `BC`/`DE`/`HL`;
 `IX` is enabled only with `-O2`, and only if these pairs are insufficient.
-Constants (`Init16Const`) used as the right operand of
-`Add16`/`Sub16`/`CmpBranch16` are not assigned to `IX`: otherwise, at each such
-use, `DE` would have to be saved, `IX` moved to `DE`, and `DE` restored,
-whereas loading the constant into an ordinary pair is cheaper. `IX` remains
+Right operands of all 16-bit `Add16`/`Sub16`/`And16`/`Or16`/`Xor16`/`Mul16`/`Div*`/
+`Mod*`/`CmpBranch16`, including constants, are not assigned to `IX`: otherwise, at
+each such use, `DE` would have to be saved, `IX` moved to `DE`, and `DE` restored,
+whereas loading a constant into an ordinary pair is cheaper. `IX` remains
 available for other values when the ordinary pairs are insufficient.
 The byte backend does not reserve `A`/`H`/`L` and can use all the bytes
 `A`/`B`/`C`/`D`/`E`/`H`/`L`.
@@ -903,7 +903,17 @@ peephole are active:
   then removed;
 - `CmpBranch8Imm` with `==`/`!=` and zero is emitted as `or a`; `print_s` keeps the
   pointer in `HL`, reads the character once, and calls `print_c` without `ld b,a`
-  and extra `push de`/`push bc` instructions.
+  and extra `push de`/`push bc` instructions;
+- `ld rr,(__c8_t_*)` followed by another load of the same slot into the same pair
+  keeps only the first load while the pair and the slot remain unchanged;
+- `ld d,h; ld e,l` and `ld h,d; ld l,e` become `ex de,hl` when the source pair is
+  dead after the copy;
+- `push rr; ...; pop rr` on a straight-line section is removed when `rr` is dead
+  after the `pop`; ABI-wrapper prologue saves are protected;
+- 4–7 consecutive `srl a` instructions become `8-n` `rlca` instructions and the
+  mask `(1 << (8-n)) - 1` when the resulting flags are not read;
+- `Truncate16To8(Shr16(x,8))` with a single consumer folds to `HighByte16To8`,
+  which is emitted as a read of the pair's high byte.
 
 Zero checks and 16-bit pairs:
 
@@ -953,11 +963,11 @@ An implicit return from a non-void function (a reachable fallthrough without a `
 also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of the block.
 The value in this case is undefined.
 
-On a set of 54 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 32922 bytes, with `-O` (without `IX`) — 22805, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 22642 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
-828 with `-O`, 828 with `-O2` (without `-s`), 450/450 bytes with `-O -s`/`-O2 -s`; the TAP with
-`-O -s` is 536 bytes, and with `-O2 -s` — 536 bytes.
+On a set of 55 tests, a build without `-O` (IR without folding, `IX` prohibited)
+takes 34947 bytes, with `-O` (without `IX`) — 23087, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 22951 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+826 with `-O`, 826 with `-O2` (without `-s`), 449/449 bytes with `-O -s`/`-O2 -s`; the TAP with
+`-O -s` is 535 bytes, and with `-O2 -s` — 535 bytes.
 
 ### Later
 

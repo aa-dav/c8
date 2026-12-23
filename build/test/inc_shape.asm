@@ -71,11 +71,9 @@ __c8_f_inc8_value:
 ; ---------------------------------------------------------------
 __c8_f_old_inc8:
         push hl
-        ld a, (__c8_g_g8)
-        push hl
         ld hl, __c8_g_g8
+        ld a, (hl)
         inc (hl)
-        pop hl
         pop hl
         ret
 

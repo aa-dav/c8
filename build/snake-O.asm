@@ -479,10 +479,8 @@ __c8_L_on_snake_ir_54:
         inc a
         and 255
         ld (__c8_t_on_snake_6), a
-        push hl
         ld hl, __c8_t_on_snake_5
         inc (hl)
-        pop hl
         jr __c8_L_on_snake_ir_50
 
 ; ---------------------------------------------------------------
@@ -853,11 +851,9 @@ __c8_L_step_ir_102:
         inc a
         and 255
         ld (__c8_g_tail_idx), a
-        push hl
         ld hl, __c8_g_snake_len
         dec (hl)
         ld a, (hl)
-        pop hl
         jr __c8_L_step_ir_101
 
 ; ---------------------------------------------------------------

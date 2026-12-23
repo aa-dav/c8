@@ -62,6 +62,7 @@ private:
     bool foldIRExpressions(ir::Function& function);
     bool foldIRCommutative(ir::Function& function);
     bool foldIRMoves(ir::Function& function);
+    bool foldIRByteExtracts(ir::Function& function);
     bool foldPostIncrements(ir::Function& function);
     void collectAsmSymbols(Stmt* s, std::unordered_map<std::string, Symbol*>& out);
     void emitData();

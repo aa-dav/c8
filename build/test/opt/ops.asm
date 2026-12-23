@@ -39,11 +39,9 @@ __c8_f_put:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_pos
         inc (hl)
         ld a, (hl)
-        pop hl
         pop bc
         pop de
         pop hl
@@ -158,70 +156,40 @@ __c8_f_main:
         ld hl, 1000
         ld de, 2000
         add hl, de
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, l
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld a, d
+        ld a, h
         call __c8_f_put
-        ld bc, 500
-        ld h, d
-        ld l, e
+        ld de, 500
         or a
-        sbc hl, bc
-        ld d, h
-        ld e, l
-        ld a, e
+        sbc hl, de
+        ld a, l
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld a, d
+        ld a, h
         call __c8_f_put
-        ld bc, 2
-        ld h, d
-        ld l, e
-        ld d, b
-        ld e, c
+        ld de, 2
+        push bc
         call __c8_mul16
-        ld d, h
-        ld e, l
-        ld a, e
+        pop bc
+        ld a, l
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld a, d
+        ld a, h
         call __c8_f_put
-        ld bc, 7
-        ld h, d
-        ld l, e
-        ld d, b
-        ld e, c
+        ld de, 7
+        push bc
         call __c8_divu16
-        ld d, h
-        ld e, l
-        ld a, e
+        pop bc
+        ld a, l
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld a, d
+        ld a, h
         call __c8_f_put
-        ld bc, 100
-        ld h, d
-        ld l, e
-        ld d, b
-        ld e, c
+        ld de, 100
         call __c8_modu16
         ld d, h
         ld e, l
         ld a, e
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         call __c8_f_put
         ld hl, 32769
         add hl, hl
@@ -229,11 +197,7 @@ __c8_f_main:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         call __c8_f_put
         ld hl, 32769
         srl h
@@ -248,11 +212,7 @@ __c8_f_main:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         call __c8_f_put
         ld b, 3
         ld c, 1
@@ -299,8 +259,7 @@ __c8_L_main_shlc_34:
         call __c8_f_put
         ld de, 1
         ld b, 5
-        ld h, d
-        ld l, e
+        ex de, hl
         push bc
         inc b
         jr __c8_L_main_shlc_36
@@ -313,16 +272,11 @@ __c8_L_main_shlc_36:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         call __c8_f_put
         ld de, 16384
         ld b, 4
-        ld h, d
-        ld l, e
+        ex de, hl
         push bc
         inc b
         jr __c8_L_main_shlc_38
@@ -336,18 +290,13 @@ __c8_L_main_shlc_38:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         call __c8_f_put
         ld de, 64536
         ld bc, 7
         push bc
         push de
-        ld h, d
-        ld l, e
+        ex de, hl
         ld d, b
         ld e, c
         call __c8_divs16
@@ -373,8 +322,7 @@ __c8_L_main_shlc_38:
         rr l
         ld a, l
         call __c8_f_put
-        ld h, d
-        ld l, e
+        ex de, hl
         ld d, b
         ld e, c
         call __c8_mods16
@@ -382,8 +330,7 @@ __c8_L_main_shlc_38:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld h, d
-        ld l, e
+        ex de, hl
         sra h
         rr l
         sra h
@@ -407,8 +354,7 @@ __c8_L_main_shlc_38:
         ld de, 1000
         ld bc, 65529
         push de
-        ld h, d
-        ld l, e
+        ex de, hl
         ld d, b
         ld e, c
         call __c8_divs16
@@ -435,8 +381,7 @@ __c8_L_main_shlc_38:
         ld a, l
         call __c8_f_put
         ld bc, 65529
-        ld h, d
-        ld l, e
+        ex de, hl
         ld d, b
         ld e, c
         call __c8_mods16
@@ -444,8 +389,7 @@ __c8_L_main_shlc_38:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld h, d
-        ld l, e
+        ex de, hl
         sra h
         rr l
         sra h
@@ -469,8 +413,7 @@ __c8_L_main_shlc_38:
         ld de, 50000
         ld bc, 300
         push de
-        ld h, d
-        ld l, e
+        ex de, hl
         ld d, b
         ld e, c
         call __c8_divu16
@@ -478,13 +421,10 @@ __c8_L_main_shlc_38:
         ld a, l
         call __c8_f_put
         ld bc, 300
-        ld l, h
-        ld h, 0
-        ld a, l
+        ld a, h
         call __c8_f_put
         ld bc, 300
-        ld h, d
-        ld l, e
+        ex de, hl
         ld d, b
         ld e, c
         call __c8_modu16
@@ -492,11 +432,8 @@ __c8_L_main_shlc_38:
         ld e, l
         ld a, e
         call __c8_f_put
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld hl, 300
+        ld a, d
         call __c8_f_put
         xor a
         ld (__c8_g_side), a
@@ -584,15 +521,13 @@ __c8_L_main_ir_20:
         ld l, c
         add hl, bc
         add hl, de
-        ld d, h
-        ld e, l
+        ex de, hl
         ld bc, 10
         ld hl, (__c8_t_main_0)
         add hl, bc
         ld b, h
         ld c, l
-        ld h, d
-        ld l, e
+        ex de, hl
         ld (hl), c
         inc hl
         ld (hl), b

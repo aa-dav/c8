@@ -340,8 +340,7 @@ __c8_f_wchain:
 __c8_f_wexpr:
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, 1
         ld (__c8_p_wadd_b), hl
         ld h, d
@@ -390,8 +389,7 @@ __c8_f_wvoidcall:
         ld d, h
         ld e, l
         call __c8_f_wsink
-        ld h, d
-        ld l, e
+        ex de, hl
         inc hl
         pop de
         ret
@@ -401,8 +399,7 @@ __c8_f_wvoidcall:
 ; ---------------------------------------------------------------
 __c8_f_wvoidcall2:
         push de
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, 256
         ld (__c8_p_wsink2_b), hl
         ld h, d
@@ -475,50 +472,30 @@ __c8_f_main:
         call __c8_f_wcall
         ld a, l
         ld (__c8_g_out+14), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+15), a
         call __c8_f_wcall0
         ld a, l
         ld (__c8_g_out+16), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+17), a
         ld hl, 4096
         call __c8_f_wcallmulti
         ld a, l
         ld (__c8_g_out+18), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+19), a
         ld hl, 5
         call __c8_f_wchain
         ld a, l
         ld (__c8_g_out+20), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+21), a
         ld hl, 5
         call __c8_f_wexpr
         ld a, l
         ld (__c8_g_out+22), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+23), a
         ld hl, 4
         ld (__c8_p_wchoose_y), hl
@@ -526,11 +503,7 @@ __c8_f_main:
         call __c8_f_wchoose
         ld a, l
         ld (__c8_g_out+24), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+25), a
         ld hl, 3
         ld (__c8_p_wchoose_y), hl
@@ -538,11 +511,7 @@ __c8_f_main:
         call __c8_f_wchoose
         ld a, l
         ld (__c8_g_out+26), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+27), a
         ld hl, 4660
         call __c8_f_wvoidcall
@@ -554,11 +523,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+30), a
         ld hl, (__c8_g_wmark)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+31), a
         ld hl, 4660
         call __c8_f_wvoidcall2
@@ -570,11 +535,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+34), a
         ld hl, (__c8_g_wmark)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+35), a
         call __c8_f_wgcall
         ld a, l
@@ -585,11 +546,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+38), a
         ld hl, (__c8_g_wmark)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+39), a
     ld hl, __c8_g_out
     ld de, $E000

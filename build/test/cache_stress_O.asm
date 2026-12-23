@@ -39,11 +39,9 @@ __c8_f_put:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_pos
         inc (hl)
         ld a, (hl)
-        pop hl
         pop bc
         pop de
         pop hl
@@ -240,9 +238,10 @@ __c8_L_loopinit_ir_29:
         ld a, b
         cp 3
         jr nc, __c8_L_loopinit_ir_32
-        ld a, 1
+        ld d, 1
+        ld a, d
+        inc a
         ld d, a
-        inc d
         ld a, c
         add a, d
         ld c, a
@@ -269,10 +268,8 @@ __c8_f_arrinit:
         ldir
         pop de
         pop bc
-        push hl
         ld hl, __c8_l_arrinit_a_18
         inc (hl)
-        pop hl
         ld a, (__c8_l_arrinit_a_18)
         pop bc
         pop de

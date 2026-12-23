@@ -30,8 +30,7 @@ __c8_f_find:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, 0
         ld (__c8_t_find_0), hl
 __c8_L_find_ir_1:
@@ -66,12 +65,10 @@ __c8_L_find_ir_4:
         pop af
         ret
 __c8_L_find_ir_5:
-        ld h, d
-        ld l, e
+        ex de, hl
         or a
         sbc hl, bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_t_find_0)
         inc hl
         ld (__c8_t_find_0), hl

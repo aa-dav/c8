@@ -1,7 +1,11 @@
 // Pointers, arrays, structs, strings and 16-bit arithmetic.
+// Pointer-iteration regressions: += in while/for/do loops, with local,
+// parameter, global, static and address-taken pointers.
 
 u8 out[64];
 u8 pos;
+u8 iterdata[8];
+u8* giter;
 
 void put(u8 v) {
     out[pos] = v;
@@ -25,6 +29,28 @@ u16 mul16(u16 a, u16 b) {
 
 i16 neg16(i16 a) {
     return -a;
+}
+
+// Regression: p += step in a loop must keep the loop-carried update.
+u8 sum_step(u8* p, u8 count, u8 step) {
+    u8 s = 0;
+    while (count != 0) {
+        s = s + *p;
+        p += step;
+        count = count - 1;
+    }
+    return s;
+}
+
+// Regression: a register-cached pointer updated by a constant step.
+u8 sum_cached(u8* p, u8 count) {
+    u8 s = 0;
+    while (count != 0) {
+        s = s + *p;
+        p += 2;
+        count = count - 1;
+    }
+    return s;
 }
 
 void main() {
@@ -64,6 +90,89 @@ void main() {
     // Pointer difference
     u8* q = &arr[4];
     put((u8)(q - p));       // p now arr+5, q arr+4 -> -1 -> 255
+
+    // Pointer iteration in different loop forms, with local, parameter,
+    // global, static and address-taken pointers, and with constant and
+    // variable steps.
+    for (i = 0; i < 8; i = i + 1) {
+        iterdata[i] = (i + 1) * 10;
+    }
+
+    // Local pointer variable, while loop, constant step.
+    u8* ip = iterdata;
+    u8 isum = 0;
+    i = 0;
+    while (i < 4) {
+        isum = isum + *ip;
+        ip += 2;
+        i++;
+    }
+    put(isum);                 // 10 + 30 + 50 + 70 = 160
+
+    // Local pointer variable, pointer condition, variable step.
+    ip = iterdata;
+    u8* iend = iterdata + 8;
+    isum = 0;
+    u8 istep = 3;
+    while (ip < iend) {
+        isum = isum + *ip;
+        ip += istep;
+    }
+    put(isum);                 // 10 + 40 + 70 = 120
+
+    // Global pointer, for loop, constant step.
+    giter = iterdata;
+    isum = 0;
+    for (i = 0; i < 4; i = i + 1) {
+        isum = isum + *giter;
+        giter += 2;
+    }
+    put(isum);                 // 160
+    put((u8)(giter - iterdata)); // 8
+
+    // Global pointer, do/while with pointer condition and variable step.
+    giter = iterdata;
+    isum = 0;
+    istep = 3;
+    do {
+        isum = isum + *giter;
+        giter += istep;
+    } while (giter < iterdata + 8);
+    put(isum);                 // 120
+
+    // Pointer parameter updated by a variable step in a loop.
+    put(sum_step(iterdata, 4, 2));       // 160
+    put(sum_step(iterdata + 1, 3, 2));   // 20 + 40 + 60 = 120
+    put(sum_cached(iterdata, 4));        // register-cached pointer, 160
+
+    // Address-taken local pointer: forced to memory.
+    u8* mp = iterdata;
+    u8** mpp = &mp;
+    isum = 0;
+    i = 0;
+    while (i < 4) {
+        isum = isum + **mpp;
+        mp += 2;
+        i++;
+    }
+    put(isum);                 // 160
+
+    // Pointer += in a for-loop increment clause.
+    isum = 0;
+    for (ip = iterdata; ip < iterdata + 8; ip += 2) {
+        isum = isum + *ip;
+    }
+    put(isum);                 // 160
+
+    // Static local pointer (memory).
+    static u8* sp;
+    sp = iterdata;
+    isum = 0;
+    for (i = 0; i < 4; i = i + 1) {
+        isum = isum + *sp;
+        sp += 2;
+    }
+    put(isum);                 // 160
 
     // Struct
     struct Point pt;

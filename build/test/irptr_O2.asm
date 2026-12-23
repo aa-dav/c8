@@ -242,17 +242,13 @@ __c8_f_main:
         ld a, (hl)
         inc hl
         ld h, (hl)
+        ld l, a
         ld (__c8_g_out+19), a
-        ld h, d
-        ld l, e
+        ex de, hl
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld l, d
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, d
         ld (__c8_g_out+20), a
     ld hl, __c8_g_out
     ld de, $E000

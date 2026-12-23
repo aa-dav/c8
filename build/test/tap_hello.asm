@@ -448,8 +448,7 @@ __c8_f_print_h:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld l, d
         ld h, 0
         srl l
@@ -606,8 +605,7 @@ __c8_f_main:
         ld (__c8_p_strcpy_src), de
         ld hl, __c8_g_buf
         call __c8_f_strcpy
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, __c8_s_1
         ld (__c8_p_strcpy_src), hl
         ld h, d

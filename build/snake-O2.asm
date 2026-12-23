@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 550
+        ld bc, 547
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -479,10 +479,8 @@ __c8_L_on_snake_ir_54:
         inc a
         and 255
         ld (__c8_t_on_snake_6), a
-        push hl
         ld hl, __c8_t_on_snake_5
         inc (hl)
-        pop hl
         jr __c8_L_on_snake_ir_50
 
 ; ---------------------------------------------------------------
@@ -600,7 +598,6 @@ __c8_f_step:
         push hl
         push de
         push bc
-        push ix
         call __c8_f_first_key_down
         ld b, a
         cp 255
@@ -632,7 +629,7 @@ __c8_L_step_ir_64:
         pop hl
         add hl, de
         ld a, (hl)
-        ld b, a
+        ld (__c8_t_step_25), a
         ld a, (__c8_g_dir)
         or a
         jr z, __c8_L_step_ir_80
@@ -678,7 +675,10 @@ __c8_L_step_ir_75:
 __c8_L_step_ir_78:
         jr __c8_L_step_ir_74
 __c8_L_step_ir_80:
-        dec b
+        push hl
+        ld hl, __c8_t_step_25
+        dec (hl)
+        pop hl
 __c8_L_step_ir_81:
         ld a, (__c8_t_step_24)
         cp 1
@@ -695,7 +695,10 @@ __c8_L_step_ir_85:
         ld a, (__c8_g_dir)
         cp 2
         jr nz, __c8_L_step_ir_88
-        inc b
+        push hl
+        ld hl, __c8_t_step_25
+        inc (hl)
+        pop hl
 __c8_L_step_ir_87:
         jr __c8_L_step_ir_84
 __c8_L_step_ir_88:
@@ -707,14 +710,13 @@ __c8_L_step_ir_88:
 __c8_L_step_ir_89:
         ld a, 1
         ld (__c8_g_dead), a
-        pop ix
         pop bc
         pop de
         pop hl
         pop af
         ret
 __c8_L_step_ir_90:
-        ld a, b
+        ld a, (__c8_t_step_25)
         ld (__c8_p_on_snake_y), a
         ld a, (__c8_t_step_24)
         call __c8_f_on_snake
@@ -722,12 +724,12 @@ __c8_L_step_ir_90:
         jr nz, __c8_L_step_ir_94
         jr __c8_L_step_ir_95
 __c8_L_step_ir_91:
-        ld a, b
+        ld a, (__c8_t_step_25)
         cp 21
         jr nc, __c8_L_step_ir_89
         jr __c8_L_step_ir_90
 __c8_L_step_ir_92:
-        ld a, b
+        ld a, (__c8_t_step_25)
         cp 2
         jr c, __c8_L_step_ir_89
         jr __c8_L_step_ir_91
@@ -739,7 +741,6 @@ __c8_L_step_ir_93:
 __c8_L_step_ir_94:
         ld a, 1
         ld (__c8_g_dead), a
-        pop ix
         pop bc
         pop de
         pop hl
@@ -747,81 +748,71 @@ __c8_L_step_ir_94:
         ret
 __c8_L_step_ir_95:
         ld a, (__c8_g_food_x)
-        ld c, a
+        ld b, a
         ld a, (__c8_t_step_24)
-        cp c
+        cp b
         jr nz, __c8_L_step_ir_97
         ld a, (__c8_g_food_y)
-        ld c, a
-        ld a, b
-        cp c
+        ld b, a
+        ld a, (__c8_t_step_25)
+        cp b
         jr nz, __c8_L_step_ir_97
-        ld c, 1
+        ld b, 1
         jr __c8_L_step_ir_98
 __c8_L_step_ir_97:
-        ld c, 0
+        ld b, 0
 __c8_L_step_ir_98:
         ld a, (__c8_g_head_idx)
-        ld d, a
+        ld c, a
         ld a, (__c8_g_head_idx)
         inc a
         and 255
         ld (__c8_g_head_idx), a
-        ld hl, __c8_g_snake_x
-        push hl
-        ld a, (__c8_g_head_idx)
-        ld h, 0
-        ld l, a
-        ld (__c8_t_step_9), hl
-        pop hl
-        ld ix, (__c8_t_step_9)
+        ld de, __c8_g_snake_x
         push de
-        push ix
-        pop de
+        ld a, (__c8_g_head_idx)
+        ld d, 0
+        ld e, a
+        pop hl
         add hl, de
-        pop de
         ld a, (__c8_t_step_24)
         ld (hl), a
-        ld hl, __c8_g_snake_y
-        push hl
-        ld a, (__c8_g_head_idx)
-        ld h, 0
-        ld l, a
-        ld (__c8_t_step_12), hl
-        pop hl
-        ld ix, (__c8_t_step_12)
+        ld de, __c8_g_snake_y
         push de
-        push ix
-        pop de
+        ld a, (__c8_g_head_idx)
+        ld d, 0
+        ld e, a
+        pop hl
         add hl, de
-        pop de
-        ld a, b
+        ld a, (__c8_t_step_25)
         ld (hl), a
         ld hl, __c8_g_snake_len
         inc (hl)
         ld a, 111
         ld (__c8_p_put_char_c), a
-        ld hl, __c8_g_snake_y
-        ld e, d
-        ld d, 0
+        ld de, __c8_g_snake_y
         push de
+        ld d, 0
+        ld e, c
+        ld (__c8_t_step_1), de
+        pop hl
         add hl, de
         ld a, (hl)
         ld (__c8_p_put_char_y), a
         ld de, __c8_g_snake_x
-        ld (__c8_t_step_16), de
-        pop de
-        ld hl, (__c8_t_step_16)
+        push de
+        ld de, (__c8_t_step_1)
+        pop hl
         add hl, de
         ld a, (hl)
         call __c8_f_put_char
         ld a, 79
         ld (__c8_p_put_char_c), a
-        ld a, b
+        ld a, (__c8_t_step_25)
         ld (__c8_p_put_char_y), a
         ld a, (__c8_t_step_24)
         call __c8_f_put_char
-        ld a, c
+        ld a, b
         or a
         jr z, __c8_L_step_ir_102
         ld hl, (__c8_g_score)
@@ -830,7 +821,6 @@ __c8_L_step_ir_98:
         call __c8_f_draw_score
         call __c8_f_place_food
 __c8_L_step_ir_101:
-        pop ix
         pop bc
         pop de
         pop hl
@@ -861,11 +851,9 @@ __c8_L_step_ir_102:
         inc a
         and 255
         ld (__c8_g_tail_idx), a
-        push hl
         ld hl, __c8_g_snake_len
         dec (hl)
         ld a, (hl)
-        pop hl
         jr __c8_L_step_ir_101
 
 ; ---------------------------------------------------------------
@@ -1038,13 +1026,11 @@ __c8_t_on_snake_5:
     ds 1
 __c8_t_on_snake_6:
     ds 1
-__c8_t_step_9:
-    ds 2
-__c8_t_step_12:
-    ds 2
-__c8_t_step_16:
+__c8_t_step_1:
     ds 2
 __c8_t_step_24:
+    ds 1
+__c8_t_step_25:
     ds 1
 __c8_rt_mul_a:
     ds 2

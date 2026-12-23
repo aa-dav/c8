@@ -457,11 +457,7 @@ __c8_f_main:
         call __c8_f_mixadd
         ld a, l
         ld (__c8_g_out), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+1), a
         ld hl, 5
         ld (__c8_p_mixesub_b), hl
@@ -469,11 +465,7 @@ __c8_f_main:
         call __c8_f_mixesub
         ld a, l
         ld (__c8_g_out+2), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+3), a
         ld hl, 4660
         ld (__c8_p_mixnarrow_b), hl
@@ -486,41 +478,25 @@ __c8_f_main:
         call __c8_f_mixpromote
         ld a, l
         ld (__c8_g_out+5), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+6), a
         ld a, 254
         call __c8_f_widenU
         ld a, l
         ld (__c8_g_out+7), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+8), a
         ld a, 254
         call __c8_f_widenS
         ld a, l
         ld (__c8_g_out+9), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+10), a
         ld hl, 4660
         call __c8_f_lowWiden
         ld a, l
         ld (__c8_g_out+11), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+12), a
         ld hl, 4660
         call __c8_f_truncPlain
@@ -532,21 +508,13 @@ __c8_f_main:
         call __c8_f_widenAssign
         ld a, l
         ld (__c8_g_out+15), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+16), a
         ld a, 254
         call __c8_f_castRound
         ld a, l
         ld (__c8_g_out+17), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+18), a
         ld hl, 4660
         ld (__c8_p_callBlend_b), hl
@@ -554,11 +522,7 @@ __c8_f_main:
         call __c8_f_callBlend
         ld a, l
         ld (__c8_g_out+19), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+20), a
         ld hl, 4660
         ld (__c8_p_callNarrow_b), hl
@@ -571,21 +535,13 @@ __c8_f_main:
         call __c8_f_callByteExpr
         ld a, l
         ld (__c8_g_out+22), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+23), a
         ld a, 10
         call __c8_f_callWideArg
         ld a, l
         ld (__c8_g_out+24), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+25), a
         ld hl, 4660
         call __c8_f_callWordArg
@@ -596,11 +552,7 @@ __c8_f_main:
         call __c8_f_cmpMix
         ld a, l
         ld (__c8_g_out+27), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+28), a
         ld hl, 5
         ld (__c8_p_cmpSignedMix_b), hl
@@ -608,11 +560,7 @@ __c8_f_main:
         call __c8_f_cmpSignedMix
         ld a, l
         ld (__c8_g_out+29), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+30), a
         ld hl, 1
         ld (__c8_p_cmpUnsignedSignMix_b), hl
@@ -620,11 +568,7 @@ __c8_f_main:
         call __c8_f_cmpUnsignedSignMix
         ld a, l
         ld (__c8_g_out+31), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+32), a
         ld hl, 4660
         ld (__c8_p_boolVal_b), hl
@@ -632,11 +576,7 @@ __c8_f_main:
         call __c8_f_boolVal
         ld a, l
         ld (__c8_g_out+33), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+34), a
         ld hl, 4660
         ld (__c8_p_logicVal_b), hl
@@ -644,11 +584,7 @@ __c8_f_main:
         call __c8_f_logicVal
         ld a, l
         ld (__c8_g_out+35), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+36), a
         ld hl, 4660
         ld (__c8_p_logicVal_b), hl
@@ -656,11 +592,7 @@ __c8_f_main:
         call __c8_f_logicVal
         ld a, l
         ld (__c8_g_out+37), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+38), a
         ld hl, 4660
         ld (__c8_p_condVal_b), hl
@@ -668,11 +600,7 @@ __c8_f_main:
         call __c8_f_condVal
         ld a, l
         ld (__c8_g_out+39), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+40), a
         ld hl, 22136
         ld (__c8_p_condVal_b), hl
@@ -680,11 +608,7 @@ __c8_f_main:
         call __c8_f_condVal
         ld a, l
         ld (__c8_g_out+41), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+42), a
         ld hl, 4660
         ld (__c8_p_localMix_b), hl
@@ -692,51 +616,31 @@ __c8_f_main:
         call __c8_f_localMix
         ld a, l
         ld (__c8_g_out+43), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+44), a
         ld a, 5
         call __c8_f_memMix
         ld a, l
         ld (__c8_g_out+45), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+46), a
         ld a, 7
         call __c8_f_memMix
         ld a, l
         ld (__c8_g_out+47), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+48), a
         ld a, 1
         call __c8_f_statMix
         ld a, l
         ld (__c8_g_out+49), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+50), a
         ld a, 2
         call __c8_f_statMix
         ld a, l
         ld (__c8_g_out+51), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+52), a
         ld hl, 4096
         ld (__c8_p_incMix_b), hl
@@ -747,21 +651,13 @@ __c8_f_main:
         call __c8_f_notVal
         ld a, l
         ld (__c8_g_out+54), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+55), a
         ld a, 5
         call __c8_f_notVal
         ld a, l
         ld (__c8_g_out+56), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+57), a
     ld hl, __c8_g_out
     ld de, $E000

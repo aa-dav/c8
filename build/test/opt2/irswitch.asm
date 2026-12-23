@@ -116,8 +116,7 @@ __c8_L_sw16_ir_22:
         ret
 __c8_L_sw16_ir_23:
         ld bc, 43981
-        ld h, d
-        ld l, e
+        ex de, hl
         or a
         sbc hl, bc
         jr z, __c8_L_sw16_ir_21

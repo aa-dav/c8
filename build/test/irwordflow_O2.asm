@@ -84,22 +84,21 @@ __c8_f_whilew:
         push de
         push bc
         push ix
-        ld b, h
-        ld c, l
+        ex de, hl
         ld ix, 0
 __c8_L_whilew_ir_8:
-        ld de, 1
-        ld h, b
-        ld l, c
+        ld bc, 1
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jr c, __c8_L_whilew_ir_10
         push ix
         pop hl
-        add hl, bc
+        add hl, de
         push hl
         pop ix
-        dec bc
+        dec de
         jr __c8_L_whilew_ir_8
 __c8_L_whilew_ir_10:
         push ix
@@ -118,22 +117,21 @@ __c8_f_forw:
         push de
         push bc
         push ix
-        ld b, h
-        ld c, l
+        ex de, hl
         ld ix, 0
-        ld de, 0
+        ld bc, 0
 __c8_L_forw_ir_12:
-        ld h, d
-        ld l, e
+        ld h, b
+        ld l, c
         or a
-        sbc hl, bc
+        sbc hl, de
         jr nc, __c8_L_forw_ir_15
         push ix
         pop hl
-        add hl, de
+        add hl, bc
         push hl
         pop ix
-        inc de
+        inc bc
         jr __c8_L_forw_ir_12
 __c8_L_forw_ir_15:
         push ix
@@ -152,21 +150,20 @@ __c8_f_dow:
         push de
         push bc
         push ix
-        ld b, h
-        ld c, l
+        ex de, hl
         ld ix, 0
 __c8_L_dow_ir_17:
         push ix
         pop hl
-        add hl, bc
+        add hl, de
         push hl
         pop ix
-        dec bc
-        ld de, 1
-        ld h, b
-        ld l, c
+        dec de
+        ld bc, 1
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jr nc, __c8_L_dow_ir_17
         push ix
         pop hl
@@ -183,8 +180,7 @@ __c8_f_logicw:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld bc, (__c8_p_logicw_b)
         ld hl, 0
         ld a, d
@@ -235,8 +231,7 @@ __c8_L_signw_ir_28:
         pop af
         ret
 __c8_L_signw_ir_29:
-        ld h, d
-        ld l, e
+        ex de, hl
         or a
         sbc hl, bc
         jr z, __c8_L_signw_ir_31
@@ -272,8 +267,7 @@ __c8_f_condw:
         or a
         sbc hl, bc
         jr nc, __c8_L_condw_ir_36
-        ld h, d
-        ld l, e
+        ex de, hl
         jr __c8_L_condw_ir_37
 __c8_L_condw_ir_36:
         ld h, b
@@ -292,21 +286,20 @@ __c8_f_breakw:
         push de
         push bc
         push ix
-        ld b, h
-        ld c, l
+        ex de, hl
         ld ix, 0
 __c8_L_breakw_ir_39:
-        ld de, 1
-        ld h, b
-        ld l, c
+        ld bc, 1
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jr c, __c8_L_breakw_ir_41
-        ld de, 3
-        ld h, b
-        ld l, c
+        ld bc, 3
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jr nz, __c8_L_breakw_ir_43
 __c8_L_breakw_ir_41:
         push ix
@@ -319,10 +312,10 @@ __c8_L_breakw_ir_41:
 __c8_L_breakw_ir_43:
         push ix
         pop hl
-        add hl, bc
+        add hl, de
         push hl
         pop ix
-        dec bc
+        dec de
         jr __c8_L_breakw_ir_39
 
 ; ---------------------------------------------------------------
@@ -333,22 +326,21 @@ __c8_f_contw:
         push de
         push bc
         push ix
-        ld b, h
-        ld c, l
+        ex de, hl
         ld ix, 0
 __c8_L_contw_ir_45:
-        ld de, 1
-        ld h, b
-        ld l, c
+        ld bc, 1
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jr c, __c8_L_contw_ir_47
-        dec bc
-        ld de, 2
-        ld h, b
-        ld l, c
+        dec de
+        ld bc, 2
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jr z, __c8_L_contw_ir_45
         jr __c8_L_contw_ir_49
 __c8_L_contw_ir_47:
@@ -362,7 +354,7 @@ __c8_L_contw_ir_47:
 __c8_L_contw_ir_49:
         push ix
         pop hl
-        add hl, bc
+        add hl, de
         push hl
         pop ix
         jr __c8_L_contw_ir_45
@@ -419,11 +411,7 @@ __c8_f_main:
         call __c8_f_minw
         ld a, l
         ld (__c8_g_out), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+1), a
         ld hl, 257
         ld (__c8_p_maxw_b), hl
@@ -431,41 +419,25 @@ __c8_f_main:
         call __c8_f_maxw
         ld a, l
         ld (__c8_g_out+2), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+3), a
         ld hl, 5
         call __c8_f_whilew
         ld a, l
         ld (__c8_g_out+4), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+5), a
         ld hl, 6
         call __c8_f_forw
         ld a, l
         ld (__c8_g_out+6), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+7), a
         ld hl, 4
         call __c8_f_dow
         ld a, l
         ld (__c8_g_out+8), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+9), a
         ld hl, 4
         ld (__c8_p_logicw_b), hl
@@ -473,11 +445,7 @@ __c8_f_main:
         call __c8_f_logicw
         ld a, l
         ld (__c8_g_out+10), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+11), a
         ld hl, 0
         ld (__c8_p_logicw_b), hl
@@ -485,11 +453,7 @@ __c8_f_main:
         call __c8_f_logicw
         ld a, l
         ld (__c8_g_out+12), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+13), a
         ld hl, 0
         ld (__c8_p_logicw_b), hl
@@ -497,11 +461,7 @@ __c8_f_main:
         call __c8_f_logicw
         ld a, l
         ld (__c8_g_out+14), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+15), a
         ld hl, 1
         ld (__c8_p_signw_b), hl
@@ -509,11 +469,7 @@ __c8_f_main:
         call __c8_f_signw
         ld a, l
         ld (__c8_g_out+16), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+17), a
         ld hl, 65535
         ld (__c8_p_signw_b), hl
@@ -521,11 +477,7 @@ __c8_f_main:
         call __c8_f_signw
         ld a, l
         ld (__c8_g_out+18), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+19), a
         ld hl, 65535
         ld (__c8_p_signw_b), hl
@@ -533,11 +485,7 @@ __c8_f_main:
         call __c8_f_signw
         ld a, l
         ld (__c8_g_out+20), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+21), a
         ld hl, 257
         ld (__c8_p_condw_b), hl
@@ -545,40 +493,24 @@ __c8_f_main:
         call __c8_f_condw
         ld a, l
         ld (__c8_g_out+22), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+23), a
         ld hl, 6
         call __c8_f_breakw
         ld a, l
         ld (__c8_g_out+24), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+25), a
         ld hl, 5
         call __c8_f_contw
         ld a, l
         ld (__c8_g_out+26), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+27), a
         call __c8_f_forcontw
         ld a, l
         ld (__c8_g_out+28), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+29), a
     ld hl, __c8_g_out
     ld de, $E000

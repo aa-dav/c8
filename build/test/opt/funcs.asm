@@ -39,11 +39,9 @@ __c8_f_put:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_pos
         inc (hl)
         ld a, (hl)
-        pop hl
         pop bc
         pop de
         pop hl
@@ -117,11 +115,7 @@ __c8_f_main:
         ld (__c8_p_sum3_b), hl
         ld hl, 100
         call __c8_f_sum3
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         call __c8_f_put
         ld hl, 4660
         ld (__c8_p_combine_b), hl
@@ -160,11 +154,7 @@ __c8_f_main:
         ld h, 0
         ld l, a
         call __c8_f_sum3
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         call __c8_f_put
         ld de, 400
         xor a

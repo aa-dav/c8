@@ -313,8 +313,7 @@ __c8_f_cmulg:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_g_gm)
         call __c8_mul16
         ld (__c8_g_gm), hl
@@ -332,8 +331,7 @@ __c8_f_cdivg:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_g_gd)
         call __c8_divu16
         ld (__c8_g_gd), hl
@@ -351,8 +349,7 @@ __c8_f_cmodg:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_g_gr)
         call __c8_modu16
         ld (__c8_g_gr), hl
@@ -377,11 +374,7 @@ __c8_f_main:
         call __c8_f_mul16
         ld a, l
         ld (__c8_g_out+1), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+2), a
         ld a, 7
         ld (__c8_p_divu8_b), a
@@ -409,11 +402,7 @@ __c8_f_main:
         call __c8_f_divu16
         ld a, l
         ld (__c8_g_out+7), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+8), a
         ld hl, 7
         ld (__c8_p_divs16_b), hl
@@ -421,11 +410,7 @@ __c8_f_main:
         call __c8_f_divs16
         ld a, l
         ld (__c8_g_out+9), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+10), a
         ld hl, 7
         ld (__c8_p_modu16_b), hl
@@ -433,11 +418,7 @@ __c8_f_main:
         call __c8_f_modu16
         ld a, l
         ld (__c8_g_out+11), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+12), a
         ld hl, 7
         ld (__c8_p_mods16_b), hl
@@ -445,11 +426,7 @@ __c8_f_main:
         call __c8_f_mods16
         ld a, l
         ld (__c8_g_out+13), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+14), a
         ld a, 17
         ld (__c8_p_cmul8_n), a
@@ -472,11 +449,7 @@ __c8_f_main:
         call __c8_f_cmul16
         ld a, l
         ld (__c8_g_out+18), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+19), a
         ld hl, 7
         ld (__c8_p_cdiv16_n), hl
@@ -484,11 +457,7 @@ __c8_f_main:
         call __c8_f_cdiv16
         ld a, l
         ld (__c8_g_out+20), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+21), a
         ld hl, 7
         ld (__c8_p_cmod16_n), hl
@@ -496,11 +465,7 @@ __c8_f_main:
         call __c8_f_cmod16
         ld a, l
         ld (__c8_g_out+22), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+23), a
         ld hl, 100
         ld (__c8_g_gm), hl
@@ -510,11 +475,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+24), a
         ld hl, (__c8_g_gm)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+25), a
         ld hl, 1000
         ld (__c8_g_gd), hl
@@ -524,11 +485,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+26), a
         ld hl, (__c8_g_gd)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+27), a
         ld hl, 1000
         ld (__c8_g_gr), hl
@@ -538,11 +495,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+28), a
         ld hl, (__c8_g_gr)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+29), a
     ld hl, __c8_g_out
     ld de, $E000

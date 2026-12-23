@@ -49,8 +49,7 @@ __c8_f_setgw:
 __c8_f_addgw:
         push hl
         push de
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_g_gw)
         add hl, de
         ld (__c8_g_gw), hl
@@ -112,8 +111,7 @@ __c8_f_loopw:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
 __c8_L_loopw_ir_11:
         ld bc, 1
         ld h, d
@@ -230,11 +228,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+1), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+2), a
         ld hl, 16
         call __c8_f_addgw
@@ -242,11 +236,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+3), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+4), a
         ld hl, 9029
         ld (__c8_p_setmix_b), hl
@@ -258,11 +248,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+6), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+7), a
         ld a, 3
         call __c8_f_addgb
@@ -278,11 +264,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+10), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+11), a
         ld a, 1
         call __c8_f_early
@@ -290,11 +272,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+12), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+13), a
         xor a
         call __c8_f_early
@@ -302,11 +280,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+14), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+15), a
         ld a, 1
         call __c8_f_bothret
@@ -314,11 +288,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+16), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+17), a
         xor a
         call __c8_f_bothret
@@ -326,11 +296,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+18), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+19), a
         call __c8_f_empty
         ld a, 9
@@ -348,11 +314,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+23), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+24), a
         call __c8_f_statvoid
         ld a, (__c8_g_gb)
@@ -361,11 +323,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+26), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+27), a
     ld hl, __c8_g_out
     ld de, $E000

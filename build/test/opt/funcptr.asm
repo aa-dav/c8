@@ -88,8 +88,7 @@ __c8_f_callw:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_p_callw_v)
         push bc
         ld b, d

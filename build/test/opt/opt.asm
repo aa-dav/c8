@@ -39,11 +39,9 @@ __c8_f_put:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_pos
         inc (hl)
         ld a, (hl)
-        pop hl
         pop bc
         pop de
         pop hl
@@ -499,7 +497,6 @@ __c8_L_main_ir_45:
         ld a, (hl)
         ld b, a
         inc a
-        ld hl, (__c8_t_main_0)
         ld (hl), a
         ld a, b
         call __c8_f_put

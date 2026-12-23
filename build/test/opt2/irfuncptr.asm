@@ -103,8 +103,7 @@ __c8_f_callptr:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_p_callptr_p)
         push bc
         ld b, d
@@ -123,8 +122,7 @@ __c8_f_callwide:
         push af
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_p_callwide_v)
         push bc
         ld b, d

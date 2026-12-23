@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 88
+        ld bc, 90
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -30,38 +30,28 @@ __c8_f_work:
         push af
         push de
         push bc
-        push ix
         ld de, 1
         ld (__c8_t_work_2), de
         ld de, 2
         ld (__c8_t_work_0), de
         ld de, 3
-        ld hl, 4
-        ld (__c8_t_work_1), hl
+        ld (__c8_t_work_3), de
+        ld de, 4
+        ld (__c8_t_work_1), de
         ld b, 0
 __c8_L_work_ir_1:
         ld a, b
         cp 10
         jr nc, __c8_L_work_ir_4
-        ld ix, (__c8_t_work_0)
+        ld de, (__c8_t_work_0)
         ld hl, (__c8_t_work_2)
-        push de
-        push ix
-        pop de
         add hl, de
-        pop de
         ld (__c8_t_work_2), hl
-        ld ix, (__c8_t_work_1)
-        ld h, d
-        ld l, e
-        push de
-        push ix
-        pop de
+        ld de, (__c8_t_work_1)
+        ld hl, (__c8_t_work_3)
         or a
         sbc hl, de
-        pop de
-        ld d, h
-        ld e, l
+        ld (__c8_t_work_3), hl
         ld hl, (__c8_t_work_0)
         inc hl
         ld (__c8_t_work_0), hl
@@ -71,13 +61,13 @@ __c8_L_work_ir_1:
         inc b
         jr __c8_L_work_ir_1
 __c8_L_work_ir_4:
-        ld bc, (__c8_t_work_0)
+        ld de, (__c8_t_work_0)
         ld hl, (__c8_t_work_2)
-        add hl, bc
+        add hl, de
+        ld de, (__c8_t_work_3)
         add hl, de
         ld de, (__c8_t_work_1)
         add hl, de
-        pop ix
         pop bc
         pop de
         pop af
@@ -105,11 +95,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+2), a
         ld hl, (__c8_g_saved)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+3), a
     ld hl, __c8_g_out
     ld de, $E000
@@ -141,6 +127,8 @@ __c8_t_work_0:
 __c8_t_work_1:
     ds 2
 __c8_t_work_2:
+    ds 2
+__c8_t_work_3:
     ds 2
 __c8_rt_mul_a:
     ds 2

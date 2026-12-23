@@ -266,7 +266,15 @@ void addOperandForbiddenRegs(const Inst& in,
         case Op::ModU16:
         case Op::ModS16:
         case Op::CmpBranch16:
-            if (in.uses.size() >= 2) forbidHL(in.uses[1]);
+            // IX is not a direct operand of the 16-bit ALU forms (except
+            // add ix, which has a different destination).  Keeping a right
+            // operand out of IX avoids saving DE, copying IX through the
+            // stack and restoring DE at every use.  IX can still be chosen
+            // for the left operand or for pure pointer/counter values.
+            if (in.uses.size() >= 2) {
+                forbidHL(in.uses[1]);
+                forbidIX(in.uses[1]);
+            }
             break;
         case Op::Store16Ptr:
             if (in.uses.size() >= 2) forbidHL(in.uses[1]);

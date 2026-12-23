@@ -254,7 +254,6 @@ __c8_L_main_ir_26:
         ld a, (hl)
         ld (__c8_p_sge_b), a
         ld hl, __c8_g_av
-        ld de, (__c8_t_main_0)
         add hl, de
         ld a, (hl)
         call __c8_f_sge

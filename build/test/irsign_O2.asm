@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 87
+        ld bc, 83
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -163,15 +163,14 @@ __c8_L_main_ir_25:
         jr c, __c8_L_main_ir_26
         jp __c8_L_main_ir_28
 __c8_L_main_ir_26:
-        ld de, __c8_g_out
-        ld (__c8_t_main_0), de
+        ld hl, __c8_g_out
         ld a, c
         inc c
         ld d, 0
         ld e, a
-        ld hl, (__c8_t_main_0)
         add hl, de
-        ld (__c8_t_main_3), hl
+        push hl
+        pop ix
         ld hl, __c8_g_bv
         ld d, 0
         ld e, b
@@ -183,89 +182,61 @@ __c8_L_main_ir_26:
         add hl, de
         ld a, (hl)
         call __c8_f_slt
-        ld hl, (__c8_t_main_3)
-        ld (hl), a
+        ld (ix+0), a
         ld hl, __c8_g_out
         ld a, c
         inc c
         ld d, 0
         ld e, a
         add hl, de
-        ld d, h
-        ld e, l
+        push hl
+        pop ix
         ld hl, __c8_g_bv
-        ld ix, (__c8_t_main_0)
-        push de
-        push ix
-        pop de
+        ld de, (__c8_t_main_0)
         add hl, de
-        pop de
         ld a, (hl)
         ld (__c8_p_sle_b), a
         ld hl, __c8_g_av
-        ld ix, (__c8_t_main_0)
-        push de
-        push ix
-        pop de
         add hl, de
-        pop de
         ld a, (hl)
         call __c8_f_sle
-        ld (de), a
+        ld (ix+0), a
         ld hl, __c8_g_out
         ld a, c
         inc c
         ld d, 0
         ld e, a
         add hl, de
-        ld d, h
-        ld e, l
+        push hl
+        pop ix
         ld hl, __c8_g_bv
-        ld ix, (__c8_t_main_0)
-        push de
-        push ix
-        pop de
+        ld de, (__c8_t_main_0)
         add hl, de
-        pop de
         ld a, (hl)
         ld (__c8_p_sgt_b), a
         ld hl, __c8_g_av
-        ld ix, (__c8_t_main_0)
-        push de
-        push ix
-        pop de
         add hl, de
-        pop de
         ld a, (hl)
         call __c8_f_sgt
-        ld (de), a
+        ld (ix+0), a
         ld hl, __c8_g_out
         ld a, c
         inc c
         ld d, 0
         ld e, a
         add hl, de
-        ld d, h
-        ld e, l
+        push hl
+        pop ix
         ld hl, __c8_g_bv
-        ld ix, (__c8_t_main_0)
-        push de
-        push ix
-        pop de
+        ld de, (__c8_t_main_0)
         add hl, de
-        pop de
         ld a, (hl)
         ld (__c8_p_sge_b), a
         ld hl, __c8_g_av
-        ld ix, (__c8_t_main_0)
-        push de
-        push ix
-        pop de
         add hl, de
-        pop de
         ld a, (hl)
         call __c8_f_sge
-        ld (de), a
+        ld (ix+0), a
         inc b
         jp __c8_L_main_ir_25
 __c8_L_main_ir_28:
@@ -329,8 +300,6 @@ __c8_p_sge_b:
 __c8_p_min_s_b:
     ds 1
 __c8_t_main_0:
-    ds 2
-__c8_t_main_3:
     ds 2
 __c8_rt_mul_a:
     ds 2

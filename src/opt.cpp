@@ -2363,6 +2363,220 @@ bool removeRetainedSpillPair(std::vector<AsmLine>& lines, OptimizeStats& stats) 
     return false;
 }
 
+// A pair loaded from a compiler temporary already holds that temporary's
+// value.  Keep tracking that fact across ordinary instructions and drop a
+// later reload from the same slot while the pair is still intact.  Only
+// private __c8_t_* slots are tracked; their addresses are never exposed to C
+// pointers, so ordinary indirect stores cannot alias them.
+bool removeRedundantTempReloads(std::vector<AsmLine>& lines,
+                                OptimizeStats& stats) {
+    const char* pairs[] = {"bc", "de", "hl"};
+    auto pairIndex = [&](const std::string& r) -> int {
+        for (int i = 0; i < 3; ++i)
+            if (r == pairs[i]) return i;
+        return -1;
+    };
+    std::string held[3];
+    std::vector<AsmLine> out;
+    out.reserve(lines.size());
+    bool changed = false;
+    auto clearAll = [&]() {
+        for (int i = 0; i < 3; ++i) held[i].clear();
+    };
+    auto clearSlot = [&](const std::string& slot) {
+        for (int i = 0; i < 3; ++i)
+            if (held[i] == slot) held[i].clear();
+    };
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].instruction) {
+            std::string t = trim(lines[i].text);
+            if (!t.empty() && t[0] != ';') clearAll();
+            out.push_back(lines[i]);
+            continue;
+        }
+        Ins in;
+        if (!parseIns(lines[i].text, in)) {
+            clearAll();
+            out.push_back(lines[i]);
+            continue;
+        }
+        if (in.mn == "ld" && in.ops.size() == 2) {
+            int pi = pairIndex(in.ops[0]);
+            std::string mem;
+            if (pi >= 0 && isMemOperand(in.ops[1], mem) &&
+                mem.rfind("__c8_t_", 0) == 0) {
+                if (held[pi] == mem) {
+                    stats.rewrites++;
+                    stats.removed++;
+                    changed = true;
+                    continue;
+                }
+                held[pi] = mem;
+                out.push_back(lines[i]);
+                continue;
+            }
+            int si = pairIndex(in.ops[1]);
+            if (isMemOperand(in.ops[0], mem) &&
+                mem.rfind("__c8_t_", 0) == 0) {
+                clearSlot(mem);
+                if (si >= 0) held[si] = mem;
+                out.push_back(lines[i]);
+                continue;
+            }
+        }
+        for (const std::string& op : in.ops) {
+            std::string mem;
+            if (isMemOperand(op, mem) && mem.rfind("__c8_t_", 0) == 0)
+                clearSlot(mem);
+        }
+        if (in.mn == "call" || in.mn == "rst" || in.mn == "jp" ||
+            in.mn == "jr" || in.mn == "ret" || in.mn == "reti" ||
+            in.mn == "retn" || in.mn == "djnz" || in.mn == "halt" ||
+            in.mn == "ex" || in.mn == "exx" || in.mn == "ldi" ||
+            in.mn == "ldd" || in.mn == "ldir" || in.mn == "lddr" ||
+            in.mn == "cpir" || in.mn == "cpdr" || in.mn == "inir" ||
+            in.mn == "otir" || in.mn == "ini" || in.mn == "ind" ||
+            in.mn == "outi" || in.mn == "outd") {
+            clearAll();
+            out.push_back(lines[i]);
+            continue;
+        }
+        uint32_t use = 0, def = 0;
+        registerUseDef(in, use, def);
+        for (int p = 0; p < 3; ++p)
+            if (def & pairMaskOf(pairs[p])) held[p].clear();
+        out.push_back(lines[i]);
+    }
+    if (changed) lines.swap(out);
+    return changed;
+}
+
+// A two-move pair copy (HL->DE or DE->HL) can be replaced by EX DE,HL when
+// the source pair is dead after the copy.  EX is one byte and preserves the
+// destination value while avoiding two LD instructions.
+bool replacePairCopyWithExchange(std::vector<AsmLine>& lines,
+                                 OptimizeStats& stats) {
+    std::vector<uint32_t> liveOut;
+    bool haveLive = false;
+    for (size_t i = 0; i + 1 < lines.size(); ++i) {
+        if (!lines[i].instruction || !lines[i + 1].instruction) continue;
+        Ins a, b;
+        if (!parseIns(lines[i].text, a) ||
+            !parseIns(lines[i + 1].text, b))
+            continue;
+        if (a.mn != "ld" || b.mn != "ld" || a.ops.size() != 2 ||
+            b.ops.size() != 2)
+            continue;
+        std::string source;
+        bool hlToDe =
+            (a.ops[0] == "d" && a.ops[1] == "h" &&
+             b.ops[0] == "e" && b.ops[1] == "l") ||
+            (a.ops[0] == "e" && a.ops[1] == "l" &&
+             b.ops[0] == "d" && b.ops[1] == "h");
+        bool deToHl =
+            (a.ops[0] == "h" && a.ops[1] == "d" &&
+             b.ops[0] == "l" && b.ops[1] == "e") ||
+            (a.ops[0] == "l" && a.ops[1] == "e" &&
+             b.ops[0] == "h" && b.ops[1] == "d");
+        if (hlToDe) source = "hl";
+        else if (deToHl) source = "de";
+        else continue;
+        if (!haveLive) {
+            liveOut = computeLiveOut(lines);
+            haveLive = true;
+        }
+        if (liveOut[i + 1] & pairMaskOf(source)) continue;
+        lines[i].text = "        ex de, hl";
+        lines.erase(lines.begin() + (i + 1));
+        stats.rewrites++;
+        stats.removed++;
+        return true;
+    }
+    return false;
+}
+
+// A push/pop pair around a straight-line sequence is only needed when the
+// restored pair is read afterward.  If liveness says it is dead at the pop,
+// drop both stack instructions; the code between them is otherwise unchanged.
+bool removeDeadStackSaves(std::vector<AsmLine>& lines,
+                          OptimizeStats& stats) {
+    std::vector<uint32_t> liveOut;
+    bool haveLive = false;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].instruction) continue;
+        Ins push;
+        if (!parseIns(lines[i].text, push)) continue;
+        if (push.mn != "push" || push.ops.size() != 1) continue;
+        const std::string& r = push.ops[0];
+        if (r != "bc" && r != "de" && r != "hl") continue;
+        // Saves at the start of a function belong to the ABI wrapper and
+        // must be restored even if no local use reads the register later.
+        bool prologuePush = false;
+        for (size_t k = i; k-- > 0;) {
+            if (!lines[k].instruction) {
+                std::string t = trim(lines[k].text);
+                if (t.empty() || t[0] == ';') continue;
+                if (!labelNameOf(t).empty()) prologuePush = true;
+                break;
+            }
+            Ins prev;
+            if (!parseIns(lines[k].text, prev) || prev.mn != "push") break;
+        }
+        if (prologuePush) continue;
+        size_t pop = lines.size();
+        bool ok = true;
+        for (size_t j = i + 1; j < lines.size(); ++j) {
+            if (!lines[j].instruction) {
+                std::string t = trim(lines[j].text);
+                if (t.empty() || t[0] == ';') continue;
+                ok = false;
+                break;
+            }
+            Ins in;
+            if (!parseIns(lines[j].text, in)) {
+                ok = false;
+                break;
+            }
+            if (in.mn == "pop" && in.ops.size() == 1 && in.ops[0] == r) {
+                pop = j;
+                break;
+            }
+            bool barrier = in.mn == "push" || in.mn == "pop" ||
+                           in.mn == "call" || in.mn == "rst" ||
+                           in.mn == "jp" || in.mn == "jr" ||
+                           in.mn == "ret" || in.mn == "reti" ||
+                           in.mn == "retn" || in.mn == "djnz" ||
+                           in.mn == "halt" || in.mn == "ex" ||
+                           in.mn == "exx" || in.mn == "ldi" ||
+                           in.mn == "ldd" || in.mn == "ldir" ||
+                           in.mn == "lddr" || in.mn == "cpir" ||
+                           in.mn == "cpdr" || in.mn == "inir" ||
+                           in.mn == "otir" || in.mn == "ini" ||
+                           in.mn == "ind" || in.mn == "outi" ||
+                           in.mn == "outd";
+            for (const std::string& op : in.ops)
+                if (op == "sp" || op.find("(sp") != std::string::npos)
+                    barrier = true;
+            if (barrier) {
+                ok = false;
+                break;
+            }
+        }
+        if (!ok || pop == lines.size()) continue;
+        if (!haveLive) {
+            liveOut = computeLiveOut(lines);
+            haveLive = true;
+        }
+        if (liveOut[pop] & pairMaskOf(r)) continue;
+        lines.erase(lines.begin() + pop);
+        lines.erase(lines.begin() + i);
+        stats.rewrites++;
+        stats.removed += 2;
+        return true;
+    }
+    return false;
+}
+
 // IR block labels are emitted unconditionally, but a block entered only by
 // fallthrough needs no label.  Removing unreferenced __c8_L_ labels exposes
 // peephole opportunities across branches (for example the duplicated reload
@@ -3131,6 +3345,8 @@ std::vector<AsmLine> optimizeAssembly(
     for (int iter = 0; iter < 32; ++iter) {
         bool changed = pruneUnusedLocalLabels(lines, stats);
         while (removeRetainedSpillPair(lines, stats)) changed = true;
+        while (removeRedundantTempReloads(lines, stats)) changed = true;
+        while (removeDeadStackSaves(lines, stats)) changed = true;
         if (!functionBody)
             while (threadOneTrampolineLabel(lines, stats)) changed = true;
         while (removeRepeatedLoadSubtract(lines, stats)) changed = true;
@@ -3146,6 +3362,38 @@ std::vector<AsmLine> optimizeAssembly(
                 out.push_back(line);
                 ++i;
                 continue;
+            }
+
+            // Four to seven logical right shifts of A can be done as the
+            // opposite rotation followed by a mask.  This is both shorter and
+            // faster than repeating SRL A, as long as the flags it produces
+            // are not observed before being overwritten.
+            if (a.mn == "srl" && a.ops.size() == 1 && a.ops[0] == "a") {
+                size_t run = 1;
+                while (i + run < lines.size() &&
+                       lines[i + run].instruction) {
+                    Ins b;
+                    if (!parseIns(lines[i + run].text, b) ||
+                        b.mn != "srl" || b.ops.size() != 1 ||
+                        b.ops[0] != "a")
+                        break;
+                    ++run;
+                }
+                if (run >= 4 && run <= 7 &&
+                    flagsKilledBeforeUse(lines, i + run, true)) {
+                    int rotations = 8 - (int)run;
+                    for (int k = 0; k < rotations; ++k)
+                        out.push_back({"        rlca", true});
+                    out.push_back({"        and " +
+                                       std::to_string((1 << rotations) - 1),
+                                   true});
+                    i += run;
+                    stats.rewrites++;
+                    if (run > (size_t)rotations + 1)
+                        stats.removed += run - (size_t)rotations - 1;
+                    changed = true;
+                    continue;
+                }
             }
 
             // "ld r,n; ld (hl),r" (or (ix+d)/(iy+d)) is one immediate store
@@ -3459,6 +3707,8 @@ std::vector<AsmLine> optimizeAssembly(
         while (removeOneDeadTempStore(lines, stats, foldableStores)) {}
         removeDeadSlotStores(lines, removableSlots, stats);
     }
+    if (!functionBody)
+        while (replacePairCopyWithExchange(lines, stats)) {}
     while (removeDeadRegisterWrites(lines, stats)) {}
     if (!functionBody) {
         pruneUnusedBss(lines, stats);

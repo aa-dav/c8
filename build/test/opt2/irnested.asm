@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 49
+        ld bc, 71
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -35,23 +35,17 @@ __c8_f_f:
         ld a, (__c8_p_f_j)
         ld b, a
         ld de, __c8_l_f_local_2
+        push de
         ld a, c
         and 1
-        ld h, 0
+        ld d, 0
+        ld e, a
+        ld (__c8_t_f_1), de
+        ld h, d
         ld l, a
-        ld (__c8_t_f_1), hl
-        ld ix, (__c8_t_f_1)
-        push ix
-        pop hl
-        push de
-        push ix
-        pop de
         add hl, de
+        ld (__c8_t_f_2), hl
         pop de
-        push hl
-        pop ix
-        push ix
-        pop hl
         add hl, de
         ld a, b
         and 1
@@ -62,12 +56,11 @@ __c8_f_f:
         ld a, b
         add a, c
         ld (hl), a
-        ld hl, __c8_l_f_local_2
+        ld de, __c8_l_f_local_2
         push de
-        push ix
-        pop de
+        ld de, (__c8_t_f_2)
+        pop hl
         add hl, de
-        pop de
         ld de, (__c8_t_f_0)
         add hl, de
         ld a, (hl)
@@ -81,12 +74,17 @@ __c8_f_f:
         pop bc
         add a, b
         ld d, 0
-        ld e, a
-        ld (__c8_l_f_x_0+1), de
+        ld h, d
+        ld l, a
+        ld (__c8_l_f_x_0+1), hl
         ld a, 3
         ld (__c8_l_f_x_0+3), a
         ld de, __c8_l_f_y_1
-        ld ix, __c8_l_f_x_0
+        push de
+        ld de, __c8_l_f_x_0
+        ld (__c8_t_f_2), de
+        pop de
+        ld ix, (__c8_t_f_2)
         push bc
         push de
         push ix
@@ -96,7 +94,11 @@ __c8_f_f:
         pop de
         pop bc
         ld de, __c8_g_go
-        ld ix, __c8_l_f_y_1
+        push de
+        ld de, __c8_l_f_y_1
+        ld (__c8_t_f_2), de
+        pop de
+        ld ix, (__c8_t_f_2)
         push bc
         push de
         push ix
@@ -105,29 +107,23 @@ __c8_f_f:
         ldir
         pop de
         pop bc
-        ld ix, __c8_g_mat
+        ld de, __c8_g_mat
+        ld (__c8_t_f_2), de
         ld de, 3
         ld hl, (__c8_t_f_1)
         push bc
         call __c8_mul16
         pop bc
-        ld d, h
-        ld e, l
-        push de
-        push ix
-        pop de
+        push hl
+        ld de, (__c8_t_f_2)
         add hl, de
-        pop de
-        ld ix, (__c8_t_f_0)
-        push de
-        push ix
-        pop de
+        ld de, (__c8_t_f_0)
         add hl, de
-        pop de
         ld a, (__c8_l_f_y_1)
         ld (hl), a
         ld ix, (__c8_l_f_y_1+1)
         ld hl, __c8_g_mat
+        pop de
         add hl, de
         ld de, (__c8_t_f_0)
         add hl, de
@@ -247,6 +243,8 @@ __c8_l_f_local_2:
 __c8_t_f_0:
     ds 2
 __c8_t_f_1:
+    ds 2
+__c8_t_f_2:
     ds 2
 __c8_rt_mul_a:
     ds 2

@@ -1,0 +1,111 @@
+// Practical bitmap/attribute-style loops: filled character cells, pointer
+// iteration in nested loops, a shifted sprite blit and ZX screen addressing.
+
+u8 out[64];
+u8 bitmap[128];
+u8 sprite[16];
+
+void fill_cells(u8* dst, u8 rows, u8 cols, u8 ch) {
+    u8 y = 0;
+    while (y < rows) {
+        u8 x = 0;
+        while (x < cols) {
+            dst[x] = ch;
+            x++;
+        }
+        dst += 32;
+        y++;
+    }
+}
+
+void blit_shift3(u8* dst, const u8* src, u8 rows) {
+    u8 y = 0;
+    while (y < rows) {
+        u8 carry = 0;
+        u8 x = 0;
+        while (x < 4) {
+            u8 b = *src;
+            src++;
+            u8 v = (b << 3) | carry;
+            carry = b >> 5;
+            *dst = *dst | v;
+            dst++;
+            x++;
+        }
+        dst += 28;
+        y++;
+    }
+}
+
+void fill_attr(u8* dst, u8 count, u8 attr) {
+    while (count != 0) {
+        *dst = attr;
+        dst++;
+        count = count - 1;
+    }
+}
+
+u8 checksum(u8* p, u8 count) {
+    u8 sum = 0;
+    while (count != 0) {
+        sum = sum + *p;
+        p++;
+        count = count - 1;
+    }
+    return sum;
+}
+
+u16 screen_addr(u8 y, u8 x) {
+    return (u16)(0x4000
+        + ((u16)(y & 0xC0) << 5)
+        + ((u16)(y & 0x07) << 8)
+        + ((u16)(y & 0x38) << 2)
+        + x);
+}
+
+void main() {
+    u8 i = 0;
+    while (i < 128) {
+        bitmap[i] = 0;
+        i++;
+    }
+    i = 0;
+    while (i < 16) {
+        sprite[i] = (i * 17 + 3);
+        i++;
+    }
+
+    fill_cells(bitmap, 4, 5, 0x2A);
+    blit_shift3(bitmap + 32, sprite, 3);
+    fill_attr(bitmap + 80, 24, 0x47);
+
+    out[0] = checksum(bitmap, 64);
+    out[1] = checksum(bitmap + 64, 64);
+    out[2] = bitmap[0];
+    out[3] = bitmap[4];
+    out[4] = bitmap[31];
+    out[5] = bitmap[32];
+    out[6] = bitmap[35];
+    out[7] = bitmap[36];
+    out[8] = bitmap[64];
+    out[9] = bitmap[80];
+    out[10] = bitmap[96];
+    out[11] = bitmap[99];
+
+    u16 a = screen_addr(191, 31);
+    out[12] = (u8)a;
+    out[13] = (u8)(a >> 8);
+    a = screen_addr(42, 7);
+    out[14] = (u8)a;
+    out[15] = (u8)(a >> 8);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

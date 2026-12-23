@@ -48,11 +48,7 @@ __c8_f_main:
         call __c8_f_twice
         ld a, l
         ld (__c8_g_out), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+1), a
     ld hl, __c8_g_out
     ld de, $E000

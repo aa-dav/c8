@@ -448,8 +448,7 @@ __c8_f_print_h:
         push hl
         push de
         push bc
-        ld d, h
-        ld e, l
+        ex de, hl
         ld l, d
         ld h, 0
         srl l

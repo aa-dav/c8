@@ -462,11 +462,12 @@ spills to BSS slots; for functions with roughly more than 28 vregs it switches
 to greedy coloring after limited backtracking. In the general backend only
 `H` and `L` are reserved; byte vregs get `A`/`B`/`C`/`D`/`E`, and 16-bit ones get
 the pairs `BC`/`DE`/`HL`; `IX` is available only in `-O2`, and only if
-those pairs are not enough. 16-bit constants used as the right operand of
-`Add16`/`Sub16`/`CmpBranch16` are not assigned to `IX`: otherwise every such
-use would have to save `DE`, move `IX` to `DE`, and restore `DE`, whereas
-loading the constant into an ordinary pair is cheaper. `IX` remains available
-for the other values when the ordinary pairs are not enough. The byte backend
+those pairs are not enough. Right operands of all 16-bit `Add16`/`Sub16`/`And16`/
+`Or16`/`Xor16`/`Mul16`/`Div*`/`Mod*`/`CmpBranch16`, including constants, are not
+assigned to `IX`: otherwise every such use would have to save `DE`, move `IX` to
+`DE`, and restore `DE`, whereas loading a constant into an ordinary pair is
+cheaper. `IX` remains available for the other values when the ordinary pairs are
+not enough. The byte backend
 does not reserve `A`/`H`/`L` and can use them as individual bytes.
 When choosing, byte vregs prefer `A`, while vregs defined by an input from
 `HL`, a direct load from memory, or `Load16Ptr` get `HL`/`DE` hints;
@@ -631,7 +632,21 @@ Additionally, with `-O`:
   with non-standard accesses remain separate; the BSS cleanup loop
   gets shorter by the freed bytes;
 - `print_s` keeps the pointer in `HL`, reads the character once, and calls
-  `print_c` without `ld b,a` or extra `push de`/`push bc`.
+  `print_c` without `ld b,a` or extra `push de`/`push bc`;
+- when a pair has already been loaded from a private `__c8_t_*` slot, later
+  `ld rr,(slot)` instructions for the same slot are removed while the pair and
+  the slot remain unchanged;
+- `ld d,h; ld e,l` (and the reverse `ld h,d; ld l,e`) become `ex de,hl` when
+  the source pair is dead after the copy; in addition chains this removes a
+  two-byte accumulator copy;
+- `push rr; ...; pop rr` on a straight-line section is removed when `rr` is
+  dead after the `pop`; ABI prologue saves are left intact;
+- a run of 4–7 `srl a` instructions becomes `8-n` `rlca` rotations followed by
+  the mask `(1 << (8-n)) - 1` when the flags are dead after the shift: for
+  example, `b >> 5` uses three `rlca` and `and 7` instead of five `srl a`;
+- `(u8)(x >> 8)` with a constant shift count folds to `HighByte16To8`: a
+  high-byte read from the pair (`ld a,h`) instead of the full 16-bit shift and
+  a chain of byte copies.
 
 Zero tests and 16-bit pairs:
 
@@ -670,13 +685,15 @@ arrays), `tests/irsign16.c8` (sign checks against zero and negation),
 `tests/macros.c8` (object-like macros, `#ifdef`/`#ifndef`, and `#include`),
 `tests/irlocal.c8` (local aggregates), as well as
 `asmcache`/`asmclobber`/`asmpure`/`printu` (inline asm) now go through IR.
+`tests/video_ops.c8` covers character-cell filling, a shifted sprite blit, and
+ZX Spectrum screen address calculation.
 
 Builds without `-O` now also go through IR, but without the `-O` passes
-(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 54 tests
-it occupies 32922 bytes, with `-O` (without `IX`) 22805 bytes, with `-O2` (`IX` only
-when `BC`/`DE`/`HL` are not enough) 22642 bytes. `examples/hello.c8` weighs 1110
-bytes without `-O`, 828 with `-O`, 828 with `-O2` (without `-s`), 450/450 bytes with `-O -s`/
-`-O2 -s`; the TAP with `-O -s` is 536 bytes, with `-O2 -s` 536 bytes.
+(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 55 tests
+it occupies 34947 bytes, with `-O` (without `IX`) 23087 bytes, with `-O2` (`IX` only
+when `BC`/`DE`/`HL` are not enough) 22951 bytes. `examples/hello.c8` weighs 1110
+bytes without `-O`, 826 with `-O`, 826 with `-O2` (without `-s`), 449/449 bytes with `-O -s`/
+`-O2 -s`; the TAP with `-O -s` is 535 bytes, with `-O2 -s` 535 bytes.
 The allocator uses `A`, `B`, `C`, `D`, `E` and the pairs `BC`/`DE`/`HL`, taking
 clobber constraints into account; `IX` is available only as a reserve pair in `-O2`, while `IY`
 is deliberately reserved for the platform and the wrapper. The direct AST emitter has been removed,
@@ -690,7 +707,7 @@ the first 64 bytes of the window are compared against the reference
 `tests/expected/<name>.hex`. The generated test `.asm`/`.bin`/`.tap`
 files live in `build/test`, the optimized ones in `build/test/opt` and
 `build/test/opt2`; the tests are not mixed with the examples in `examples/`.
-There are currently 54 test programs in the suite.
+There are currently 55 test programs in the suite.
 
 ```sh
 make test                  # build + tests for code, .tap, -s, IX, CSE, macros, optimization forms, and -O2

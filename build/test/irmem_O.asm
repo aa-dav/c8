@@ -62,8 +62,7 @@ __c8_f_bumpz:
 ; ---------------------------------------------------------------
 __c8_f_addgw:
         push de
-        ld d, h
-        ld e, l
+        ex de, hl
         ld hl, (__c8_g_gw)
         add hl, de
         ld (__c8_g_gw), hl
@@ -117,94 +116,54 @@ __c8_f_main:
         call __c8_f_bumpw
         ld a, l
         ld (__c8_g_out+2), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+3), a
         call __c8_f_bumpw
         ld a, l
         ld (__c8_g_out+4), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+5), a
         call __c8_f_bumpz
         ld a, l
         ld (__c8_g_out+6), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+7), a
         call __c8_f_bumpz
         ld a, l
         ld (__c8_g_out+8), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+9), a
         call __c8_f_readgw
         ld a, l
         ld (__c8_g_out+10), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+11), a
         ld hl, 5
         call __c8_f_addgw
         ld a, l
         ld (__c8_g_out+12), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+13), a
         ld hl, 4660
         call __c8_f_setgw
         ld a, l
         ld (__c8_g_out+14), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+15), a
         call __c8_f_postgw
         ld a, l
         ld (__c8_g_out+16), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+17), a
         call __c8_f_pregw
         ld a, l
         ld (__c8_g_out+18), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+19), a
         call __c8_f_readgw
         ld a, l
         ld (__c8_g_out+20), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+21), a
     ld hl, __c8_g_out
     ld de, $E000

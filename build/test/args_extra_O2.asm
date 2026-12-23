@@ -38,10 +38,8 @@ __c8_f_next:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_log_n
         inc (hl)
-        pop hl
         pop bc
         pop de
         pop hl

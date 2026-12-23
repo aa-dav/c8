@@ -39,11 +39,9 @@ __c8_f_put:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_pos
         inc (hl)
         ld a, (hl)
-        pop hl
         pop bc
         pop de
         pop hl
@@ -96,8 +94,7 @@ __c8_f_main:
         ld (hl), c
         inc hl
         ld (hl), b
-        ld h, d
-        ld l, e
+        ex de, hl
         ld e, (hl)
         inc hl
         ld d, (hl)

@@ -90,6 +90,7 @@ enum class Op : uint8_t {
     ZeroExtend8,    // defs[0] (16-bit) = zero-extended uses[0] (8-bit)
     SignExtend8,    // defs[0] (16-bit) = sign-extended uses[0] (8-bit)
     Truncate16To8,  // defs[0] (8-bit) = low byte of uses[0] (16-bit)
+    HighByte16To8,  // defs[0] (8-bit) = high byte of uses[0] (16-bit)
 
     // Scalar 16-bit-expression subset used by the word backend.
     Move16,         // defs[0] = uses[0]

@@ -79,8 +79,7 @@ __c8_f_mixsigned:
 __c8_f_mixsigned2:
         push af
         push de
-        ld d, h
-        ld e, l
+        ex de, hl
         ld a, (__c8_p_mixsigned2_b)
         ld l, a
         rlca
@@ -204,11 +203,7 @@ __c8_f_main:
         call __c8_f_mixsigned
         ld a, l
         ld (__c8_g_out), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+1), a
         ld a, 255
         ld (__c8_p_mixsigned2_b), a
@@ -216,11 +211,7 @@ __c8_f_main:
         call __c8_f_mixsigned2
         ld a, l
         ld (__c8_g_out+2), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+3), a
         ld a, 254
         ld (__c8_p_mixadd2_b), a
@@ -228,11 +219,7 @@ __c8_f_main:
         call __c8_f_mixadd2
         ld a, l
         ld (__c8_g_out+4), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+5), a
         ld a, 254
         ld (__c8_p_mix3_c), a
@@ -242,21 +229,13 @@ __c8_f_main:
         call __c8_f_mix3
         ld a, l
         ld (__c8_g_out+6), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+7), a
         ld a, 5
         call __c8_f_mixloop
         ld a, l
         ld (__c8_g_out+8), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+9), a
         ld hl, 4660
         ld (__c8_p_callSink_b), hl
@@ -264,11 +243,7 @@ __c8_f_main:
         call __c8_f_callSink
         ld a, l
         ld (__c8_g_out+10), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+11), a
         ld hl, 4660
         ld (__c8_p_callSink8_b), hl
@@ -281,11 +256,7 @@ __c8_f_main:
         call __c8_f_callNested
         ld a, l
         ld (__c8_g_out+13), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+14), a
         ld a, 10
         ld (__c8_p_callMix3_b), a
@@ -293,11 +264,7 @@ __c8_f_main:
         call __c8_f_callMix3
         ld a, l
         ld (__c8_g_out+15), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+16), a
     ld hl, __c8_g_out
     ld de, $E000

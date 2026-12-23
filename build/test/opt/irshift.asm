@@ -213,8 +213,7 @@ __c8_f_shiftcount16:
         ld e, a
         ld hl, (__c8_p_shiftcount16_n)
         ld a, l
-        ld h, d
-        ld l, e
+        ex de, hl
         push bc
         ld b, a
         inc b
@@ -288,8 +287,7 @@ __c8_f_shgw:
         push bc
         ld de, (__c8_g_gw)
         ld a, l
-        ld h, d
-        ld l, e
+        ex de, hl
         push bc
         ld b, a
         inc b
@@ -317,8 +315,7 @@ __c8_f_shgsw:
         push bc
         ld de, (__c8_g_gsw)
         ld a, l
-        ld h, d
-        ld l, e
+        ex de, hl
         push bc
         ld b, a
         inc b
@@ -361,11 +358,7 @@ __c8_f_main:
         call __c8_f_shl16
         ld a, l
         ld (__c8_g_out+3), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+4), a
         ld a, 4
         ld (__c8_p_shr16_n), a
@@ -373,11 +366,7 @@ __c8_f_main:
         call __c8_f_shr16
         ld a, l
         ld (__c8_g_out+5), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+6), a
         ld a, 4
         ld (__c8_p_sar16_n), a
@@ -385,11 +374,7 @@ __c8_f_main:
         call __c8_f_sar16
         ld a, l
         ld (__c8_g_out+7), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+8), a
         ld a, 3
         call __c8_f_shl8c
@@ -404,31 +389,19 @@ __c8_f_main:
         call __c8_f_shr16c
         ld a, l
         ld (__c8_g_out+12), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+13), a
         ld hl, 1
         call __c8_f_shl16c
         ld a, l
         ld (__c8_g_out+14), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+15), a
         ld hl, 32768
         call __c8_f_sar16c
         ld a, l
         ld (__c8_g_out+16), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+17), a
         ld hl, 259
         ld (__c8_p_shiftcount16_n), hl
@@ -465,11 +438,7 @@ __c8_f_main:
         call __c8_f_shl16
         ld a, l
         ld (__c8_g_out+24), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+25), a
         ld a, 15
         ld (__c8_p_sar16_n), a
@@ -477,11 +446,7 @@ __c8_f_main:
         call __c8_f_sar16
         ld a, l
         ld (__c8_g_out+26), a
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+27), a
         xor a
         ld (__c8_p_shl8_n), a
@@ -507,11 +472,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+33), a
         ld hl, (__c8_g_gw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, l
+        ld a, h
         ld (__c8_g_out+34), a
         ld hl, 32768
         ld (__c8_g_gsw), hl
@@ -521,11 +482,7 @@ __c8_f_main:
         ld a, l
         ld (__c8_g_out+35), a
         ld hl, (__c8_g_gsw)
-        ld l, h
-        ld h, 0
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, h
         ld (__c8_g_out+36), a
     ld hl, __c8_g_out
     ld de, $E000
