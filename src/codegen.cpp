@@ -6119,6 +6119,7 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
     };
     auto valueTypeOf = [&](Expr* e) -> Type* {
         if (!e) return nullptr;
+        if (e->isArrayDecayed && e->type) return e->type;
         if (e->isAddrConst && e->type) {
             if (e->type->isPtr()) return e->type;
             if (e->type->isInt() && e->type->size() == 2) return e->type;
@@ -6250,6 +6251,14 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
             Type* vt = valueTypeOf(e);
             if (!vt || vt->size() != 2) return false;
             out = newAddress(e->constLabel, e->constVal);
+            return true;
+        }
+        if (e->isArrayDecayed) {
+            int addr = -1;
+            Type* objectType = nullptr;
+            if (!lowerObjectAddress(e, addr, objectType)) return false;
+            if (!objectType || !objectType->isArray()) return false;
+            out = addr;
             return true;
         }
         if (e->kind == ExprKind::Assign && e->op == Tok::Assign &&

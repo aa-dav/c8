@@ -687,11 +687,13 @@ arrays), `tests/irsign16.c8` (sign checks against zero and negation),
 `asmcache`/`asmclobber`/`asmpure`/`printu` (inline asm) now go through IR.
 `tests/video_ops.c8` covers character-cell filling, a shifted sprite blit, and
 ZX Spectrum screen address calculation.
+`tests/member_array.c8` covers array fields of structs reached through a pointer
+and their decay to pointers in different contexts.
 
 Builds without `-O` now also go through IR, but without the `-O` passes
-(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 55 tests
-it occupies 34947 bytes, with `-O` (without `IX`) 23087 bytes, with `-O2` (`IX` only
-when `BC`/`DE`/`HL` are not enough) 22951 bytes. `examples/hello.c8` weighs 1110
+(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 56 tests
+it occupies 35939 bytes, with `-O` (without `IX`) 23486 bytes, with `-O2` (`IX` only
+when `BC`/`DE`/`HL` are not enough) 23354 bytes. `examples/hello.c8` weighs 1110
 bytes without `-O`, 826 with `-O`, 826 with `-O2` (without `-s`), 449/449 bytes with `-O -s`/
 `-O2 -s`; the TAP with `-O -s` is 535 bytes, with `-O2 -s` 535 bytes.
 The allocator uses `A`, `B`, `C`, `D`, `E` and the pairs `BC`/`DE`/`HL`, taking
@@ -707,7 +709,7 @@ the first 64 bytes of the window are compared against the reference
 `tests/expected/<name>.hex`. The generated test `.asm`/`.bin`/`.tap`
 files live in `build/test`, the optimized ones in `build/test/opt` and
 `build/test/opt2`; the tests are not mixed with the examples in `examples/`.
-There are currently 55 test programs in the suite.
+There are currently 56 test programs in the suite.
 
 ```sh
 make test                  # build + tests for code, .tap, -s, IX, CSE, macros, optimization forms, and -O2

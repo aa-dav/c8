@@ -1,0 +1,89 @@
+// Array members of structs reached through a pointer decay to pointers in
+// value contexts: assignments, arguments, returns, comparisons, arithmetic,
+// dereference and 2-D sub-array access.
+
+struct S {
+    u8 tag;
+    u8 arr[8];
+    u16 words[4];
+};
+
+struct Grid {
+    u8 cells[2][4];
+};
+
+struct S s;
+struct S* p;
+struct Grid g;
+struct Grid* gp;
+u8 out[64];
+
+u8 sum_arr(u8* a, u8 n) {
+    u8 sum = 0;
+    while (n != 0) {
+        sum = sum + *a;
+        a++;
+        n = n - 1;
+    }
+    return sum;
+}
+
+u8* get_arr(struct S* q) {
+    return q->arr;
+}
+
+void fill_arr(struct S* q, u8 base) {
+    u8* a = q->arr;
+    u8 i = 0;
+    while (i < 8) {
+        a[i] = (u8)(base + i);
+        i++;
+    }
+}
+
+void main() {
+    p = &s;
+    fill_arr(p, 10);
+
+    u8* a = get_arr(p);
+    out[0] = a[0];                 // 10
+    out[1] = a[7];                 // 17
+    out[2] = sum_arr(p->arr, 8);   // 108
+
+    a = p->arr + 2;
+    out[3] = *a;                   // 12
+    out[4] = a[3];                 // 15
+    if (a > p->arr) out[5] = 0x5A;
+    if (p->arr != 0) out[6] = 0x6B;
+    out[7] = (u8)((p->arr + 8) - p->arr); // 8
+
+    *p->arr = 0x21;
+    out[8] = s.arr[0];             // 33
+    p->arr[1] = 0x32;
+    out[9] = p->arr[1];            // 50
+    a = p->arr;
+    a[3] = 0x44;
+    out[10] = s.arr[3];            // 68
+
+    u16* w = p->words;
+    w[1] = 0x1234;
+    out[11] = (u8)p->words[1];         // 0x34
+    out[12] = (u8)(p->words[1] >> 8);  // 0x12
+
+    gp = &g;
+    u8* row = gp->cells[1];
+    row[2] = 77;
+    out[13] = g.cells[1][2];       // 77
+    out[14] = gp->cells[1][2];     // 77
+    out[15] = ((u8*)p->arr)[4];    // 14
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}
