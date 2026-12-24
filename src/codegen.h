@@ -62,6 +62,7 @@ private:
     bool foldIRExpressions(ir::Function& function);
     bool foldIRCommutative(ir::Function& function);
     bool foldIRMoves(ir::Function& function);
+    bool foldIRStrengthReduce(ir::Function& function);
     bool foldIRByteExtracts(ir::Function& function);
     bool foldPostIncrements(ir::Function& function);
     void collectAsmSymbols(Stmt* s, std::unordered_map<std::string, Symbol*>& out);
@@ -96,7 +97,7 @@ private:
     std::string asmSubstitute(const std::string& line);
 
     void label(const std::string& s) { out_.push_back({s + ":", false}); }
-    void ins(const std::string& s) { out_.push_back({"        " + s, true}); }
+    void ins(const std::string& s);
     void raw(const std::string& s) { out_.push_back({s, false}); }
     void blank() { out_.push_back({"", false}); }
 

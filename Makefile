@@ -75,7 +75,7 @@ Z80_SOURCES := $(Z80_DIR)/z80.c $(Z80_DIR)/runz80.cpp
 
 export BUILD EXE RUNZ80 SJASM SJASMPLUS TAPCHECK
 
-.PHONY: all c8c harness test clean examples hello snake mword help
+.PHONY: all c8c harness test clean examples hello snake mword game help
 
 all: c8c
 
@@ -111,6 +111,9 @@ snake: $(C8C)
 
 mword: $(C8C)
 	$(EXAMPLE_MAKE) mword
+
+game: $(C8C)
+	$(EXAMPLE_MAKE) game
 
 clean:
 	rm -rf $(BUILD)

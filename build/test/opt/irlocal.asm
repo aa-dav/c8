@@ -197,12 +197,8 @@ __c8_f_setw:
 ; ---------------------------------------------------------------
 __c8_f_localw:
         push de
-        ld hl, __c8_l_localw_w_7
         ld de, 43981
-        ld (hl), e
-        inc hl
-        ld (hl), d
-        ld hl, (__c8_l_localw_w_7)
+        ex de, hl
         pop de
         ret
 
@@ -349,8 +345,6 @@ __c8_l_strinit_t_5:
 __c8_l_structops_s_6:
     ds 5
 __c8_p_setw_v:
-    ds 2
-__c8_l_localw_w_7:
     ds 2
 __c8_l_main_x_9:
     ds 1

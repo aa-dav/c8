@@ -41,6 +41,7 @@ enum class Op : uint8_t {
     Store16Ptr,     // *(uses[0]) = uses[1]; uses[0] is a pointer pair
     CopyBlock,      // copy imm bytes from operand to operand2
     CopyBlockAddr,  // copy imm bytes from uses[1] to uses[0]
+    FillBlockZero,  // fill imm bytes at uses[0] with zero; defs[0] = end pointer
     AsmBlock,       // raw inline assembly lines (operand, newline separated)
     Store8Operand,  // *(operand) = uses[0]
     Store16Operand, // *(operand) = uses[0]

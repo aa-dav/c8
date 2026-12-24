@@ -48,8 +48,7 @@ __c8_f_main:
         sbc hl, de
         ld a, (hl)
         ld (__c8_g_out+1), a
-        ld de, __c8_g_buf+2
-        ld a, (de)
+        ld a, (__c8_g_buf+2)
         ld (__c8_g_out+2), a
         ld de, __c8_g_buf+2
         dec de

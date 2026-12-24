@@ -29,10 +29,8 @@ __c8_start:
 __c8_f_inc8_dead:
         push af
         push hl
-        push hl
         ld hl, __c8_g_g8
         inc (hl)
-        pop hl
         xor a
         ld (__c8_g_g8), a
         pop hl
@@ -45,10 +43,8 @@ __c8_f_inc8_dead:
 __c8_f_dec8_dead:
         push af
         push hl
-        push hl
         ld hl, __c8_g_g8
         dec (hl)
-        pop hl
         xor a
         ld (__c8_g_g8), a
         pop hl

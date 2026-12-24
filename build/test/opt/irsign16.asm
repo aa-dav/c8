@@ -307,8 +307,6 @@ __c8_f_main:
         rr l
         sra h
         rr l
-        ld d, h
-        ld e, l
         ld a, l
         ld (__c8_g_out+11), a
         ld hl, 65531
@@ -369,8 +367,6 @@ __c8_f_main:
         rr l
         sra h
         rr l
-        ld d, h
-        ld e, l
         ld a, l
         ld (__c8_g_out+25), a
         ld hl, 65531

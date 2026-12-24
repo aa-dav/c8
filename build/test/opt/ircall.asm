@@ -101,7 +101,7 @@ __c8_f_bcall:
         ld a, 3
         ld (__c8_p_badd_b), a
         pop af
-        jr __c8_f_badd
+        jp __c8_f_badd
 
 ; ---------------------------------------------------------------
 ; bcall0
@@ -110,7 +110,7 @@ __c8_f_bcall0:
         ld a, 5
         ld (__c8_p_badd_b), a
         ld a, 4
-        jr __c8_f_badd
+        jp __c8_f_badd
 
 ; ---------------------------------------------------------------
 ; bcallmulti
@@ -122,7 +122,7 @@ __c8_f_bcallmulti:
         ld a, 2
         ld (__c8_p_bmulti_b), a
         pop af
-        jr __c8_f_bmulti
+        jp __c8_f_bmulti
 
 ; ---------------------------------------------------------------
 ; bchain
@@ -134,9 +134,8 @@ __c8_f_bchain:
         ld (__c8_p_badd_b), a
         ld a, b
         call __c8_f_binc
-        call __c8_f_badd
         pop bc
-        ret
+        jp __c8_f_badd
 
 ; ---------------------------------------------------------------
 ; bside
@@ -147,9 +146,8 @@ __c8_f_bside:
         inc b
         ld (__c8_p_badd_b), a
         ld a, b
-        call __c8_f_badd
         pop bc
-        ret
+        jp __c8_f_badd
 
 ; ---------------------------------------------------------------
 ; bexpr
@@ -295,7 +293,7 @@ __c8_f_wcall:
         ld hl, 3
         ld (__c8_p_wadd_b), hl
         pop hl
-        jr __c8_f_wadd
+        jp __c8_f_wadd
 
 ; ---------------------------------------------------------------
 ; wcall0
@@ -304,7 +302,7 @@ __c8_f_wcall0:
         ld hl, 5
         ld (__c8_p_wadd_b), hl
         ld hl, 4
-        jr __c8_f_wadd
+        jp __c8_f_wadd
 
 ; ---------------------------------------------------------------
 ; wcallmulti
@@ -316,7 +314,7 @@ __c8_f_wcallmulti:
         ld hl, 1
         ld (__c8_p_wmulti_b), hl
         pop hl
-        jr __c8_f_wmulti
+        jp __c8_f_wmulti
 
 ; ---------------------------------------------------------------
 ; wchain
@@ -327,12 +325,10 @@ __c8_f_wchain:
         ld e, l
         call __c8_f_wsub
         ld (__c8_p_wadd_b), hl
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_winc
-        call __c8_f_wadd
         pop de
-        ret
+        jp __c8_f_wadd
 
 ; ---------------------------------------------------------------
 ; wexpr
@@ -350,8 +346,7 @@ __c8_f_wexpr:
         ld c, l
         ld hl, 2
         ld (__c8_p_wadd_b), hl
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_wadd
         add hl, bc
         pop bc
@@ -450,15 +445,11 @@ __c8_f_main:
         ld (__c8_g_out+7), a
         ld a, 7
         call __c8_f_bvoidcall
-        ld d, 0
-        ld e, a
         ld (__c8_g_out+8), a
         ld a, (__c8_g_smark)
         ld (__c8_g_out+9), a
         ld a, 5
         call __c8_f_bvoidcall2
-        ld d, 0
-        ld e, a
         ld (__c8_g_out+10), a
         ld a, (__c8_g_smark)
         ld (__c8_g_out+11), a

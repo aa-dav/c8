@@ -177,7 +177,7 @@ __c8_f_castRound:
 __c8_f_callBlend:
         ld hl, (__c8_p_callBlend_b)
         ld (__c8_p_blend_b), hl
-        jr __c8_f_blend
+        jp __c8_f_blend
 
 ; ---------------------------------------------------------------
 ; callNarrow

@@ -105,6 +105,7 @@ void sinkSingleUseParamLoads(ir::Function& function,
                 case ir::Op::Store16Ptr:
                 case ir::Op::CopyBlock:
                 case ir::Op::CopyBlockAddr:
+                case ir::Op::FillBlockZero:
                     safe = false;
                     break;
                 default:
@@ -145,6 +146,42 @@ static bool isSignedType(Type* t) {
 
 CodeGen::CodeGen(Sema& sema, Diagnostics& diag, Options opts)
     : sema_(sema), diag_(diag), opts_(std::move(opts)) {}
+
+void CodeGen::ins(const std::string& s) {
+    AsmLine line{"        " + s, true};
+    if (s.rfind("call ", 0) == 0) {
+        std::string target = s.substr(5);
+        while (!target.empty() && target.front() == ' ')
+            target.erase(target.begin());
+        for (const auto& kv : sema_.globals()) {
+            Symbol* sym = kv.second;
+            if (!sym || sym->kind != SymKind::Func || !sym->sig ||
+                sym->label != target)
+                continue;
+            uint32_t use = 0;
+            uint32_t def = 0;
+            if (!sym->sig->params.empty() && sym->sig->params[0]) {
+                Type* pt = sym->sig->params[0];
+                if (pt->size() == 1)
+                    use |= 1u << 0;  // A
+                else if (pt->size() == 2)
+                    use |= (1u << 5) | (1u << 6);  // HL
+            }
+            Type* rt = sym->sig->ret;
+            if (rt && !rt->isVoid()) {
+                if (rt->size() == 1)
+                    def |= 1u << 0;  // A
+                else if (rt->size() == 2)
+                    def |= (1u << 5) | (1u << 6);  // HL
+            }
+            line.callKnown = true;
+            line.callUse = use;
+            line.callDef = def;
+            break;
+        }
+    }
+    out_.push_back(std::move(line));
+}
 
 bool CodeGen::emit(const std::vector<TopDecl*>& tops, const std::string& asmPath) {
     asmPath_ = asmPath;
@@ -806,28 +843,40 @@ void CodeGen::emitFunction(TopDecl* td, Declarator* d) {
             }
             return false;
         };
-        bool bodyA = fn->hasAsm;
-        bool bodyHL = fn->hasAsm;
-        if (!fn->hasAsm) {
-            for (size_t i = fnStart; i < fnEnd; ++i) {
-                if (!out_[i].instruction) continue;
+        bool bodyA = false;
+        bool bodyHL = false;
+        int analyzedSaveMask = 0;
+        for (size_t i = fnStart; i < fnEnd; ++i) {
+            if (out_[i].instruction) {
                 if (writesA(out_[i].text)) bodyA = true;
                 if (writesHL(out_[i].text)) bodyHL = true;
+                analyzedSaveMask |= writeMask(out_[i].text);
+                continue;
             }
+            if (!fn->hasAsm) continue;
+            std::string t = trimmed(out_[i].text);
+            bool isLabel = !t.empty() && t.back() == ':' &&
+                           t.find_first_of(" \t") == std::string::npos;
+            if (t.empty() || t[0] == ';' || isLabel)
+                continue;
+            uint32_t use = 0;
+            uint32_t def = 0;
+            if (!instructionRegisterEffects(t, use, def)) {
+                // Inline assembly is opaque: an unknown instruction, ROM
+                // call or directive may touch any register.
+                bodyA = true;
+                bodyHL = true;
+                analyzedSaveMask = 3;
+                break;
+            }
+            if (def & 0x01u) bodyA = true;
+            if (def & ((1u << 5) | (1u << 6))) bodyHL = true;
+            if (def & ((1u << 1) | (1u << 2))) analyzedSaveMask |= 1;
+            if (def & ((1u << 3) | (1u << 4))) analyzedSaveMask |= 2;
         }
         saveA = !retA && bodyA;
         saveHL = !retHL && bodyHL;
-    }
-    if (fn->name != "main") {
-        if (fn->hasAsm) {
-            // Inline asm is opaque: it may use BC/DE or RST/call ROM.
-            saveMask = 3;
-        } else {
-            for (size_t i = fnStart; i < fnEnd; ++i) {
-                if (!out_[i].instruction) continue;
-                saveMask |= writeMask(out_[i].text);
-            }
-        }
+        if (fn->name != "main") saveMask = analyzedSaveMask;
     }
     bool saveBC = (saveMask & 1) != 0;
     bool saveDE = (saveMask & 2) != 0;
@@ -1217,6 +1266,30 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                             return false;
                         }
                         if (!pairNoHL(assignment[(size_t)v]))
+                            return false;
+                    }
+                    break;
+                }
+                case ir::Op::FillBlockZero: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        in.imm < 2)
+                        return false;
+                    for (int v : in.defs) {
+                        if (v < 0 ||
+                            v >= (int)function.vregs.size() ||
+                            function.vregs[(size_t)v].width != 2)
+                            return false;
+                        std::string name;
+                        if (!pairName(assignment[(size_t)v], name))
+                            return false;
+                    }
+                    for (int v : in.uses) {
+                        if (v < 0 ||
+                            v >= (int)function.vregs.size() ||
+                            function.vregs[(size_t)v].width != 2)
+                            return false;
+                        std::string name;
+                        if (!pairName(assignment[(size_t)v], name))
                             return false;
                     }
                     break;
@@ -2089,6 +2162,27 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     ins("ldir");
                     ins("pop de");
                     ins("pop bc");
+                    break;
+                }
+                case ir::Op::FillBlockZero: {
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    loadPairToHL(src);
+                    ins("push bc");
+                    ins("push de");
+                    ins("ld (hl), 0");
+                    ins("ld d, h");
+                    ins("ld e, l");
+                    ins("inc de");
+                    ins("ld bc, " + num(in.imm - 1));
+                    ins("ldir");
+                    // LDIR advances the source in HL to end-1 and the
+                    // destination in DE to end.  The loop's post-incremented
+                    // pointer must be the latter.
+                    ins("ex de, hl");
+                    ins("pop de");
+                    ins("pop bc");
+                    if (dst != ir::Reg::HL) storeHLToPair(dst);
                     break;
                 }
                 case ir::Op::AsmBlock: {
@@ -3245,7 +3339,7 @@ bool CodeGen::foldIRConstants(ir::Function& function) {
             }
         }
     }
-    if (!changed) return true;
+    (void)changed;
     std::vector<int> useCount((size_t)nv, 0);
     for (const ir::Block& b : function.blocks) {
         for (const ir::Inst& in : b.insts) {
@@ -3367,6 +3461,7 @@ bool CodeGen::foldIRExpressions(ir::Function& function) {
             case ir::Op::Store16OperandImm:
             case ir::Op::CopyBlock:
             case ir::Op::CopyBlockAddr:
+            case ir::Op::FillBlockZero:
             case ir::Op::Call:
             case ir::Op::CallIndirectBC:
                 return true;
@@ -3976,6 +4071,181 @@ bool CodeGen::foldPostIncrements(ir::Function& function) {
     return true;
 }
 
+// Reduce constant integer multiplication to shifts and additions, and drop
+// Add16/Add8 operands whose value is a known zero constant.  The old runtime
+// call also had to save/restore its operands around every use; the inline
+// shift/add sequence needs neither BC nor DE as a call-clobbered scratch.
+bool CodeGen::foldIRStrengthReduce(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    std::vector<int> defCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int d : in.defs)
+                if (d >= 0 && d < nv) defCount[(size_t)d]++;
+        }
+    }
+    std::vector<char> isConst((size_t)nv, 0);
+    std::vector<int64_t> constValue((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            if (in.defs.size() != 1 || in.defs[0] < 0 ||
+                in.defs[0] >= nv || defCount[(size_t)in.defs[0]] != 1)
+                continue;
+            int d = in.defs[0];
+            if (in.op == ir::Op::Init8Const &&
+                function.vregs[(size_t)d].width == 1) {
+                isConst[(size_t)d] = 1;
+                constValue[(size_t)d] = in.imm & 0xFF;
+            } else if (in.op == ir::Op::Init16Const &&
+                       function.vregs[(size_t)d].width == 2) {
+                isConst[(size_t)d] = 1;
+                constValue[(size_t)d] = in.imm & 0xFFFF;
+            }
+        }
+    }
+
+    auto addVReg = [&](int width) {
+        int id = (int)function.vregs.size();
+        ir::VReg v;
+        v.width = width;
+        function.vregs.push_back(v);
+        return id;
+    };
+    auto makeMove = [](int dst, int src, int width) {
+        ir::Inst in;
+        in.op = width == 1 ? ir::Op::Move8 : ir::Op::Move16;
+        in.defs.push_back(dst);
+        in.uses.push_back(src);
+        return in;
+    };
+    auto makeConst = [](int dst, int width) {
+        ir::Inst in;
+        in.op = width == 1 ? ir::Op::Init8Const : ir::Op::Init16Const;
+        in.defs.push_back(dst);
+        in.imm = 0;
+        return in;
+    };
+    auto makeShl = [](int dst, int src, int count, int width) {
+        ir::Inst in;
+        in.op = width == 1 ? ir::Op::Shl8 : ir::Op::Shl16;
+        in.defs.push_back(dst);
+        in.uses.push_back(src);
+        in.imm = count;
+        return in;
+    };
+    auto makeAdd = [](int dst, int left, int right, int width) {
+        ir::Inst in;
+        in.op = width == 1 ? ir::Op::Add8 : ir::Op::Add16;
+        in.defs.push_back(dst);
+        in.uses.push_back(left);
+        in.uses.push_back(right);
+        return in;
+    };
+
+    bool changed = false;
+    for (ir::Block& block : function.blocks) {
+        std::vector<ir::Inst> out;
+        out.reserve(block.insts.size());
+        for (ir::Inst& in : block.insts) {
+            const bool mul8 = in.op == ir::Op::Mul8;
+            const bool mul16 = in.op == ir::Op::Mul16;
+            const bool add8 = in.op == ir::Op::Add8;
+            const bool add16 = in.op == ir::Op::Add16;
+            if ((!mul8 && !mul16 && !add8 && !add16) ||
+                in.defs.size() != 1 || in.uses.size() != 2) {
+                out.push_back(std::move(in));
+                continue;
+            }
+            const int width = (mul8 || add8) ? 1 : 2;
+            const int dst = in.defs[0];
+            const int left = in.uses[0];
+            const int right = in.uses[1];
+            if (add8 || add16) {
+                int other = -1;
+                if (left >= 0 && left < nv && isConst[(size_t)left] &&
+                    constValue[(size_t)left] == 0) {
+                    other = right;
+                } else if (right >= 0 && right < nv &&
+                           isConst[(size_t)right] &&
+                           constValue[(size_t)right] == 0) {
+                    other = left;
+                }
+                if (other >= 0 && other < (int)function.vregs.size() &&
+                    function.vregs[(size_t)other].width == width) {
+                    if (dst != other)
+                        out.push_back(makeMove(dst, other, width));
+                    changed = true;
+                    continue;
+                }
+                out.push_back(std::move(in));
+                continue;
+            }
+
+            int var = -1;
+            unsigned value = 0;
+            if (right >= 0 && right < nv && isConst[(size_t)right] &&
+                function.vregs[(size_t)right].width == width) {
+                var = left;
+                value = (unsigned)constValue[(size_t)right];
+            } else if (left >= 0 && left < nv && isConst[(size_t)left] &&
+                       function.vregs[(size_t)left].width == width) {
+                var = right;
+                value = (unsigned)constValue[(size_t)left];
+            }
+            if (var < 0 || var >= (int)function.vregs.size() ||
+                function.vregs[(size_t)var].width != width) {
+                out.push_back(std::move(in));
+                continue;
+            }
+            value &= width == 1 ? 0xFFu : 0xFFFFu;
+            const size_t savedVRegs = function.vregs.size();
+            std::vector<ir::Inst> seq;
+            std::function<int(int, unsigned, int)> build =
+                [&](int src, unsigned c, int want) -> int {
+                    if (c == 0) {
+                        int d = want >= 0 ? want : addVReg(width);
+                        seq.push_back(makeConst(d, width));
+                        return d;
+                    }
+                    if (c == 1) {
+                        if (want >= 0 && want != src)
+                            seq.push_back(makeMove(want, src, width));
+                        return want >= 0 ? want : src;
+                    }
+                    if ((c & (c - 1)) == 0) {
+                        int shift = 0;
+                        while ((1u << shift) < c) ++shift;
+                        int d = want >= 0 ? want : addVReg(width);
+                        seq.push_back(makeShl(d, src, shift, width));
+                        return d;
+                    }
+                    if ((c & 1u) == 0) {
+                        int t = build(src, c / 2, -1);
+                        int d = want >= 0 ? want : addVReg(width);
+                        seq.push_back(makeShl(d, t, 1, width));
+                        return d;
+                    }
+                    int t = build(src, c - 1, -1);
+                    int d = want >= 0 ? want : addVReg(width);
+                    seq.push_back(makeAdd(d, t, src, width));
+                    return d;
+                };
+            int result = build(var, value, dst);
+            if (result == dst && seq.size() <= 12) {
+                for (ir::Inst& ni : seq) out.push_back(std::move(ni));
+                changed = true;
+            } else {
+                function.vregs.resize(savedVRegs);
+                out.push_back(std::move(in));
+            }
+        }
+        block.insts.swap(out);
+    }
+    (void)changed;
+    return true;
+}
+
 // (u8)(x >> 8) is just the high byte of x.  The ordinary shift template
 // builds the result in HL and then extracts its low byte, producing a long
 // chain of byte copies.  Lower the pattern to a direct high-byte extraction
@@ -4078,6 +4348,14 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             return false;
         }
         if (!foldIRMoves(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRStrengthReduce(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRConstants(function)) {
             temps_.resize(tempsBefore);
             return false;
         }
@@ -7882,6 +8160,211 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
                 return true;
             }
             case StmtKind::For: {
+                if (opts_.optimize && s->init &&
+                    s->init->kind == StmtKind::Expr && s->init->expr) {
+                    auto unwrap = [](Expr* e) {
+                        while (e && e->kind == ExprKind::Cast && e->a)
+                            e = e->a;
+                        return e;
+                    };
+                    auto identSym = [&](Expr* e) -> Symbol* {
+                        e = unwrap(e);
+                        return (e && e->kind == ExprKind::Ident) ? e->sym
+                                                                   : nullptr;
+                    };
+                    Expr* ie = s->init->expr;
+                    Expr* cond = s->cond;
+                    Expr* step = s->step;
+                    Symbol* counter = nullptr;
+                    Expr* start = nullptr;
+                    Expr* limit = nullptr;
+                    if (ie->kind == ExprKind::Assign &&
+                        ie->op == Tok::Assign && ie->a && ie->b) {
+                        counter = identSym(ie->a);
+                        start = unwrap(ie->b);
+                    }
+                    if (counter && counter->kind == SymKind::Local &&
+                        counter->type &&
+                        (counter->type->size() == 1 ||
+                         counter->type->size() == 2) &&
+                        counter->type->isInt() &&
+                        !counter->type->isSigned && !counter->isVolatile &&
+                        !counter->addressTaken && start && start->isConst &&
+                        !start->isAddrConst && start->constVal == 0 &&
+                        cond && cond->kind == ExprKind::Binary &&
+                        cond->op == Tok::Lt &&
+                        identSym(cond->a) == counter) {
+                        limit = unwrap(cond->b);
+                        int width = (int)counter->type->size();
+                        bool inc = false;
+                        if (step) {
+                            if (step->kind == ExprKind::PostInc)
+                                inc = identSym(step->a) == counter;
+                            else if (step->kind == ExprKind::Unary &&
+                                     step->op == Tok::PlusPlus)
+                                inc = identSym(step->a) == counter;
+                        }
+                        if (limit && limit->isConst &&
+                            !limit->isAddrConst && limit->constVal >= 2 &&
+                            limit->constVal <= (width == 1 ? 255 : 65535) &&
+                            inc && s->body &&
+                            s->body->kind == StmtKind::Block &&
+                            s->body->stmts.size() == 2) {
+                            Stmt* st = s->body->stmts[0];
+                            Stmt* up = s->body->stmts[1];
+                            Expr* assign = st && st->kind == StmtKind::Expr
+                                               ? st->expr
+                                               : nullptr;
+                            Expr* update = up && up->kind == StmtKind::Expr
+                                               ? up->expr
+                                               : nullptr;
+                            Symbol* ptr = nullptr;
+                            Expr* value = nullptr;
+                            if (assign && assign->kind == ExprKind::Assign &&
+                                assign->op == Tok::Assign && assign->a &&
+                                assign->b) {
+                                Expr* lhs = unwrap(assign->a);
+                                value = unwrap(assign->b);
+                                if (lhs && lhs->kind == ExprKind::Unary &&
+                                    lhs->op == Tok::Star)
+                                    ptr = identSym(lhs->a);
+                            }
+                            bool ptrInc = false;
+                            if (update && ptr) {
+                                if (update->kind == ExprKind::PostInc)
+                                    ptrInc = identSym(update->a) == ptr;
+                                else if (update->kind == ExprKind::Unary &&
+                                         update->op == Tok::PlusPlus)
+                                    ptrInc = identSym(update->a) == ptr;
+                            }
+                            auto pit = ptr ? varVreg.find(ptr) : varVreg.end();
+                            auto cit = varVreg.find(counter);
+                            if (ptr && ptrInc && ptr->kind == SymKind::Local &&
+                                ptr->type && ptr->type->isPtr() &&
+                                ptr->type->base &&
+                                ptr->type->base->size() == 1 &&
+                                !ptr->isVolatile && !ptr->addressTaken &&
+                                value && value->isConst &&
+                                !value->isAddrConst &&
+                                (value->constVal & 0xFF) == 0 &&
+                                pit != varVreg.end() &&
+                                cit != varVreg.end()) {
+                                ir::Inst fb;
+                                fb.op = ir::Op::FillBlockZero;
+                                int end = newVReg(2);
+                                fb.defs.push_back(end);
+                                fb.uses.push_back(pit->second);
+                                fb.imm = limit->constVal;
+                                emit(std::move(fb));
+                                varVreg[ptr] = end;
+                                int cv = newVReg(width);
+                                ir::Inst ci;
+                                ci.op = width == 1 ? ir::Op::Init8Const
+                                                   : ir::Op::Init16Const;
+                                ci.defs.push_back(cv);
+                                ci.imm = limit->constVal;
+                                emit(std::move(ci));
+                                varVreg[counter] = cv;
+                                return true;
+                            }
+                        } else if (limit && limit->isConst &&
+                                   !limit->isAddrConst &&
+                                   limit->constVal >= 2 &&
+                                   limit->constVal <=
+                                       (width == 1 ? 255 : 65535) &&
+                                   inc && s->body &&
+                                   s->body->kind == StmtKind::Block &&
+                                   s->body->stmts.size() == 3) {
+                            auto incSym = [&](Stmt* st) -> Symbol* {
+                                if (!st || st->kind != StmtKind::Expr ||
+                                    !st->expr)
+                                    return nullptr;
+                                Expr* e = st->expr;
+                                if (e->kind == ExprKind::PostInc)
+                                    return identSym(e->a);
+                                if (e->kind == ExprKind::Unary &&
+                                    e->op == Tok::PlusPlus)
+                                    return identSym(e->a);
+                                return nullptr;
+                            };
+                            Stmt* st = s->body->stmts[0];
+                            Expr* copy = st && st->kind == StmtKind::Expr
+                                             ? st->expr
+                                             : nullptr;
+                            Symbol* dstPtr = nullptr;
+                            Symbol* srcPtr = nullptr;
+                            if (copy && copy->kind == ExprKind::Assign &&
+                                copy->op == Tok::Assign && copy->a &&
+                                copy->b) {
+                                Expr* lhs = unwrap(copy->a);
+                                Expr* rhs = unwrap(copy->b);
+                                if (lhs && lhs->kind == ExprKind::Unary &&
+                                    lhs->op == Tok::Star)
+                                    dstPtr = identSym(lhs->a);
+                                if (rhs && rhs->kind == ExprKind::Unary &&
+                                    rhs->op == Tok::Star)
+                                    srcPtr = identSym(rhs->a);
+                            }
+                            Symbol* i1 = incSym(s->body->stmts[1]);
+                            Symbol* i2 = incSym(s->body->stmts[2]);
+                            bool ptrsInc =
+                                (i1 == dstPtr && i2 == srcPtr) ||
+                                (i1 == srcPtr && i2 == dstPtr);
+                            auto okPtr = [&](Symbol* p) {
+                                return p && p->type &&
+                                       p->kind == SymKind::Local &&
+                                       p->type->isPtr() && p->type->base &&
+                                       p->type->base->size() == 1 &&
+                                       !p->isVolatile && !p->addressTaken &&
+                                       varVreg.find(p) != varVreg.end();
+                            };
+                            if (dstPtr && dstPtr != srcPtr && ptrsInc &&
+                                okPtr(srcPtr) && okPtr(dstPtr) &&
+                                varVreg.find(counter) != varVreg.end()) {
+                                // The loop body is a byte-for-byte forward
+                                // copy.  LDIR has exactly that overlap
+                                // behaviour, so it also replaces a local
+                                // counted copy loop.
+                                ir::Inst cp;
+                                cp.op = ir::Op::CopyBlockAddr;
+                                cp.uses.push_back(varVreg[dstPtr]);
+                                cp.uses.push_back(varVreg[srcPtr]);
+                                cp.imm = limit->constVal;
+                                emit(std::move(cp));
+                                int cv = newVReg(2);
+                                ir::Inst ci;
+                                ci.op = ir::Op::Init16Const;
+                                ci.defs.push_back(cv);
+                                ci.imm = limit->constVal;
+                                emit(std::move(ci));
+                                int dEnd = newVReg(2);
+                                ir::Inst da;
+                                da.op = ir::Op::Add16;
+                                da.defs.push_back(dEnd);
+                                da.uses = {varVreg[dstPtr], cv};
+                                emit(std::move(da));
+                                int sEnd = newVReg(2);
+                                ir::Inst sa;
+                                sa.op = ir::Op::Add16;
+                                sa.defs.push_back(sEnd);
+                                sa.uses = {varVreg[srcPtr], cv};
+                                emit(std::move(sa));
+                                varVreg[dstPtr] = dEnd;
+                                varVreg[srcPtr] = sEnd;
+                                int ctr = newVReg(width);
+                                ir::Inst cc;
+                                cc.op = width == 1 ? ir::Op::Init8Const
+                                                   : ir::Op::Init16Const;
+                                cc.defs.push_back(ctr);
+                                cc.imm = limit->constVal;
+                                emit(std::move(cc));
+                                varVreg[counter] = ctr;
+                                return true;
+                            }
+                        }
+
+                    }
+                }
                 if (s->init && !lowerStmt(s->init)) return false;
                 if (blockTerminated(currentBlock)) return true;
                 int condBlock = s->cond ? newBlock() : -1;

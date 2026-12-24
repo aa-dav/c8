@@ -380,7 +380,6 @@ __c8_L_print_u_ir_37:
         ld a, b
         add a, 48
         call __c8_f_print_c
-        ld c, 1
 __c8_L_print_u_ir_38:
         ld hl, 48
         ld de, (__c8_t_print_u_0)
@@ -450,7 +449,6 @@ __c8_f_print_h:
         push bc
         ex de, hl
         ld l, d
-        ld h, 0
         srl l
         srl l
         srl l
@@ -465,10 +463,8 @@ __c8_f_print_h:
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
         pop de
         call __c8_f___zxio_hexdigit
         ld h, d
@@ -487,25 +483,18 @@ __c8_f_print_h:
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
         pop de
         call __c8_f___zxio_hexdigit
         ld bc, 15
-        ld h, d
-        ld l, e
-        push de
+        ex de, hl
         ld d, b
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
-        pop de
         call __c8_f___zxio_hexdigit
         pop bc
         pop de

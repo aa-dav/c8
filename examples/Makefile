@@ -63,4 +63,7 @@ $(OPT_BINS): $(OUT)/%-O.bin: %.c8 $(C8C) | $(OUT)
 $(OPT2_BINS): $(OUT)/%-O2.bin: %.c8 $(C8C) | $(OUT)
 	$(C8C) -O2 -s -C $< -o $(OUT)/$*-O2.asm
 
+# The prototype game embeds the generated resource tables.
+$(OUT)/game.bin $(OUT)/game-O.bin $(OUT)/game-O2.bin: resources.inc
+
 $(NAMES): %: $(OUT)/%.bin $(OUT)/%-O.bin $(OUT)/%-O2.bin

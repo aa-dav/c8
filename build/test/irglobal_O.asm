@@ -79,10 +79,8 @@ __c8_L_loopg_ir_5:
         ld a, b
         cp 1
         jr c, __c8_L_loopg_ir_7
-        push hl
         ld hl, __c8_g_g
         inc (hl)
-        pop hl
         ld a, (__c8_g_g)
         ld d, a
         ld a, c
@@ -120,10 +118,8 @@ __c8_L_drain_ir_10:
         ld a, b
         add a, c
         ld b, a
-        push hl
         ld hl, __c8_g_g
         dec (hl)
-        pop hl
         jr __c8_L_drain_ir_10
 __c8_L_drain_ir_12:
         ld a, b

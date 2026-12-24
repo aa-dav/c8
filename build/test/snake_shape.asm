@@ -380,7 +380,6 @@ __c8_L_print_u_ir_37:
         ld a, b
         add a, 48
         call __c8_f_print_c
-        ld c, 1
 __c8_L_print_u_ir_38:
         ld hl, 48
         ld de, (__c8_t_print_u_0)
@@ -450,7 +449,6 @@ __c8_f_print_h:
         push bc
         ex de, hl
         ld l, d
-        ld h, 0
         srl l
         srl l
         srl l
@@ -465,10 +463,8 @@ __c8_f_print_h:
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
         pop de
         call __c8_f___zxio_hexdigit
         ld h, d
@@ -487,25 +483,18 @@ __c8_f_print_h:
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
         pop de
         call __c8_f___zxio_hexdigit
         ld bc, 15
-        ld h, d
-        ld l, e
-        push de
+        ex de, hl
         ld d, b
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
-        pop de
         call __c8_f___zxio_hexdigit
         pop bc
         pop de
@@ -612,15 +601,22 @@ __c8_f_draw_score:
 __c8_f_rnd:
         push hl
         push de
-        push bc
-        ld hl, (__c8_g_seed)
-        ld de, 75
-        call __c8_mul16
+        ld de, (__c8_g_seed)
+        ld h, d
+        ld l, e
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        add hl, de
+        add hl, hl
+        add hl, hl
+        add hl, de
+        add hl, hl
+        add hl, de
         ld de, 74
         add hl, de
         ld (__c8_g_seed), hl
         ld a, h
-        pop bc
         pop de
         pop hl
         ret
@@ -788,10 +784,9 @@ __c8_f_init_game:
         ld (__c8_p_put_char_y), a
         call __c8_f_put_char
         call __c8_f_draw_score
-        call __c8_f_place_food
         pop hl
         pop af
-        ret
+        jp __c8_f_place_food
 
 ; ---------------------------------------------------------------
 ; step
@@ -878,37 +873,29 @@ __c8_L_step_ir_86:
 __c8_L_step_ir_89:
         jr __c8_L_step_ir_85
 __c8_L_step_ir_91:
-        push hl
         ld hl, __c8_t_step_25
         dec (hl)
-        pop hl
 __c8_L_step_ir_92:
         ld a, (__c8_t_step_24)
         cp 1
         jr c, __c8_L_step_ir_100
         jr __c8_L_step_ir_104
 __c8_L_step_ir_94:
-        push hl
         ld hl, __c8_t_step_24
         inc (hl)
-        pop hl
 __c8_L_step_ir_95:
         jr __c8_L_step_ir_92
 __c8_L_step_ir_96:
         ld a, (__c8_g_dir)
         cp 2
         jr nz, __c8_L_step_ir_99
-        push hl
         ld hl, __c8_t_step_25
         inc (hl)
-        pop hl
 __c8_L_step_ir_98:
         jr __c8_L_step_ir_95
 __c8_L_step_ir_99:
-        push hl
         ld hl, __c8_t_step_24
         dec (hl)
-        pop hl
         jr __c8_L_step_ir_98
 __c8_L_step_ir_100:
         ld a, 1
@@ -1098,10 +1085,9 @@ __c8_L_game_over_ir_124:
         call __c8_f_wait_frame
         jr __c8_L_game_over_ir_124
 __c8_L_game_over_ir_126:
-        call __c8_f_init_game
         pop hl
         pop af
-        ret
+        jp __c8_f_init_game
 
 ; ---------------------------------------------------------------
 ; main
@@ -1129,23 +1115,6 @@ __c8_L_main_ir_134:
 ; ---------------------------------------------------------------
 ; runtime
 ; ---------------------------------------------------------------
-__c8_mul16:
-        ld (__c8_rt_mul_a), hl
-        ld hl, 0
-        ld b, 16
-__c8_mul16_loop:
-        add hl, hl
-        ex de, hl
-        add hl, hl
-        ex de, hl
-        jr nc, __c8_mul16_skip
-        push de
-        ld de, (__c8_rt_mul_a)
-        add hl, de
-        pop de
-__c8_mul16_skip:
-        djnz __c8_mul16_loop
-        ret
 __c8_divu8:
         ld c, a
         ld d, 0

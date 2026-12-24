@@ -266,13 +266,12 @@ __c8_L_main_ir_27:
         ld d, 0
         ld e, b
         add hl, de
-        ld e, 17
-        push bc
-        push de
-        ld a, b
-        call __c8_mul8
-        pop de
-        pop bc
+        ld a, e
+        add a, a
+        add a, a
+        add a, a
+        add a, a
+        add a, b
         add a, 3
         ld (hl), a
         inc b
@@ -351,22 +350,6 @@ __c8_L_main_ir_29:
     halt
 __c8_L_main_ir_31:
         jr __c8_L_main_ir_31
-
-; ---------------------------------------------------------------
-; runtime
-; ---------------------------------------------------------------
-__c8_mul8:
-        ld d, a
-        xor a
-        ld b, 8
-__c8_mul8_loop:
-        add a, a
-        sla e
-        jr nc, __c8_mul8_skip
-        add a, d
-__c8_mul8_skip:
-        djnz __c8_mul8_loop
-        ret
 
 ; ---------------------------------------------------------------
 ; strings and initialised data

@@ -27,13 +27,11 @@ __c8_start:
 ; first
 ; ---------------------------------------------------------------
 __c8_f_first:
-        push hl
         push de
-        ld de, 0
-        add hl, de
-        ld a, (hl)
+        ld d, h
+        ld e, l
+        ld a, (de)
         pop de
-        pop hl
         ret
 
 ; ---------------------------------------------------------------
@@ -150,10 +148,7 @@ __c8_L_copy_ir_16:
 ; ptrlit
 ; ---------------------------------------------------------------
 __c8_f_ptrlit:
-        push de
-        ld de, __c8_g_buf+3
-        ld a, (de)
-        pop de
+        ld a, (__c8_g_buf+3)
         ret
 
 ; ---------------------------------------------------------------
@@ -235,8 +230,6 @@ __c8_f_main:
         ld (__c8_g_out+18), a
         ld hl, __c8_g_words
         call __c8_f_skip
-        ld de, 0
-        add hl, de
         ld d, h
         ld e, l
         ld a, (hl)

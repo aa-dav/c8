@@ -1,0 +1,1478 @@
+// game.c8 - ZX Spectrum 48K, C8 language.
+//
+// Shows the game screens (rooms) exported by ZX ToolBox:
+//   16 x 10 metatiles of 16 x 16 pixels = 256 x 160 pixels.
+// Space switches to the next room; after the last room the first one is shown
+// again.
+//
+// Each metatile is 2 x 2 tiles (TL, TR, BL, BR) with an individual attribute
+// per tile.  Room actors are drawn on top of the tile background using the
+// OR-mask / XOR-data sprite cell format from resources.inc:
+//     screen_byte = (screen_byte | mask) ^ data
+//
+// Actors fly diagonally at 45 degrees and bounce off the playfield walls.
+// Every frame only the character cells touched by an actor's old or new
+// position are rebuilt: each cell is composed in a small buffer from its
+// background tile and all current actors, then copied to the screen once.
+
+#include "resources.inc"
+#include "zxio.inc"
+
+#define VISIBLE_COLS (2 * ROOM_WIDTH)          // 32 character columns
+#define VISIBLE_ROWS (2 * ROOM_HEIGHT)         // 20 character rows (160 px)
+#define PLAYFIELD_W (VISIBLE_COLS * 8)         // 256 pixels
+#define PLAYFIELD_H (VISIBLE_ROWS * 8)         // 160 pixels
+
+// Unpacked tile indices of the current room: 2*ROOM_HEIGHT character rows
+// of 2*ROOM_WIDTH tiles.
+u8 room_tiles[2 * ROOM_WIDTH * 2 * ROOM_HEIGHT];
+
+// Dirty character cells for the current frame.  move_actors() collects every
+// cell touched by an actor's old or new position in dirty_list[] (cell
+// offsets row * 32 + col, in discovery order) and uses cell_slot[] as a
+// dedupe map: 0 = clean, 0xFF = queued, 1..64 = slot + 1 during composition.
+// dirty_buf[] holds the final 8x8 image of every dirty cell; slot_screen[]
+// stores the screen bitmap address of each slot.  dirty_list[] doubles as
+// the slot-to-cell map used to clear cell_slot[] after the frame.
+// A 16x16 actor touches at most 3x3 cells at its old and at its new position,
+// so the two-actor rooms mark at most 36 cells per frame; 64 slots leave a
+// comfortable margin.  All cells are composed first and copied to the screen
+// only afterwards, in a single tight pass.
+#define DIRTY_BUF_CELLS 64
+u16 dirty_list[DIRTY_BUF_CELLS];
+u8 dirty_count;
+u8 dirty_buf[DIRTY_BUF_CELLS * TILE_BYTES];
+u8 cell_slot[VISIBLE_ROWS * VISIBLE_COLS];
+u8 *slot_screen[DIRTY_BUF_CELLS];
+
+// Pre-shifted sprite cache.  Both sprites exported by resources.inc are
+// 16 x 16 pixels (2 cells per row, 16 rows).  Sprites are only ever drawn on
+// even X coordinates: draw_sprite() and the actor view clear bit 0 of X, so
+// only horizontal alignments 0, 2, 4 and 6 occur.  For every sprite, that
+// reduced alignment index 0..3 (shift = index * 2) and screen byte column
+// 0..2, the cache stores 16 rows of mask/data pairs, so composition needs no
+// per-pixel shifting at run time:
+//   sprite_shifted[sprite * 4 + shift_index][col][row][mask,data]
+// The three columns are contiguous: column k starts at alignment_base +
+// k * 32 and each row is 2 bytes (mask, data).
+#define SPR_SHIFT_CELLS 2
+#define SPR_SHIFT_H 16
+#define SPR_SHIFT_COLS (SPR_SHIFT_CELLS + 1)
+#define SPR_SHIFT_COL_BYTES (SPR_SHIFT_H * 2)
+#define SPR_SHIFT_ALIGN_BYTES (SPR_SHIFT_COLS * SPR_SHIFT_COL_BYTES)
+#define SPR_SHIFT_COUNT 4
+u8 sprite_shifted[SPRITES_COUNT * SPR_SHIFT_COUNT * SPR_SHIFT_ALIGN_BYTES];
+u8 *sprite_shift_ptrs[SPRITES_COUNT * SPR_SHIFT_COUNT];
+
+// Per-actor motion state, parallel to the global rooms_actors array.  dx/dy
+// are pixel steps per frame and are always +1 or -1 (45-degree flight).
+typedef struct {
+    ZXActor *actor;
+    i8 dx;
+    i8 dy;
+} ActorMotion;
+
+ActorMotion actor_motion[ROOM_ACTORS_COUNT];
+
+// Per-frame description of one actor sprite for dirty-cell composition.
+// data points to the pre-shifted alignment for the actor's displayed x
+// (x with bit 0 cleared); its columns are laid out as described above.
+// c0..c1 and r0..r1 are the character cells touched by the displayed sprite
+// (c0 is also the starting screen byte column x >> 3).  Bounds come first so
+// the overlay pass can load them at the start of each actor.
+typedef struct {
+    u8 *data;      // +0: pre-shifted first frame for current shift
+    u8 c0;         // +2: first touched character column (x >> 3)
+    u8 c1;         // +3: last touched character column
+    u8 r0;         // +4: first touched character row
+    u8 r1;         // +5: last touched character row
+    u8 stride;     // +6: bytes per pre-shifted column (height * 2)
+    u8 height;     // +7: height in pixel rows
+    u8 top;        // +8: top pixel row
+} ActorView;
+
+ActorView actor_views[ROOM_ACTORS_COUNT];
+u8 actor_views_count;
+
+// Scratch slots shared with the per-frame assembly routines.
+ZXActor *ma_actor;
+ActorMotion *ma_motion;
+ActorView *ma_view;
+u8 ma_remaining;
+u8 ma_width;
+u8 ma_height;
+u8 ma_top;
+u8 ma_max_x;
+u8 ma_max_top;
+u8 ma_newx;
+u8 ma_newtop;
+u8 mb_c0;
+u8 mb_c1;
+u8 mb_r0;
+u8 mb_r1;
+u16 mb_idx;
+u8 mb_cols;
+u8 mb_rows;
+u16 *rd_dlist_ptr;
+u8 *rd_buf_ptr;
+u8 **rd_slot_ptr;
+u8 rd_aidx;
+ActorView *rd_view;
+u8 *ov_data;
+u8 ov_c0;
+u8 ov_c1;
+u8 ov_r0;
+u8 ov_r1;
+u8 ov_stride;
+u8 ov_height;
+u8 ov_top;
+u8 ov_col;
+u8 ov_row;
+u8 *ov_src;
+u16 ov_idx;
+u8 ov_sy;
+u8 ov_i0;
+u8 ov_count;
+
+// Screen layout of the ZX Spectrum 48K:
+//   bitmap    : 0x4000..0x57FF (256 x 192, 1 bit per pixel, 32 bytes per row)
+//   attributes: 0x5800..0x5AFF (32 x 24 bytes, ink | paper << 3 | bright << 6)
+
+// screen_addr
+// -----------
+// Computes the address of the bitmap byte on the ZX Spectrum 48K screen.
+//
+// Arguments:
+//   x - byte (character) column, 0..31; each byte holds 8 pixels.
+//   y - pixel row, 0..191 (0 = top, 191 = bottom).
+// Returns:
+//   Pointer to the screen bitmap byte at (x, y) in 0x4000..0x57FF.
+//
+// Notes:
+//   The Spectrum bitmap is not linear: the address interleaves the pixel
+//   row bits (third of screen, scanline inside the character row, character
+//   row) and the column.  Only the standard 32-column screen is supported:
+//   x must be 0..31 and y must be 0..191.  There is no bounds check; y bits
+//   outside the 0xC0 / 0x38 / 0x07 masks are ignored and x is added as-is.
+//   This helper is used by draw_room_pixels() and draw_sprite() to locate
+//   screen bitmap bytes.
+u8 *screen_addr(u8 x, u8 y) {
+    u16 a;
+
+    a = (u16)(0x4000
+        + ((u16)(y & 0xC0) << 5)
+        + ((u16)(y & 7) << 8)
+        + ((u16)(y & 0x38) << 2)
+        + x);
+    return (u8*)a;
+}
+
+// unpack_room_tiles
+// -----------------
+// Step 1 of room rendering.  Expands the room's 16 x 10 metatile map into
+// individual tile indices in the global room_tiles array.
+//
+// Arguments:
+//   room_idx - zero-based room index, 0..ROOMS_COUNT-1.  No bounds check.
+// Returns:
+//   Nothing.  Side effect: fills room_tiles[2*ROOM_HEIGHT][2*ROOM_WIDTH]
+//   (20 rows x 32 bytes = 640 bytes) with tile indices 0..TILES_COUNT-1.
+//
+// Notes:
+//   Each metatile is 2 x 2 tiles stored as TL, TR, BL, BR in m->tiles[0..3].
+//   For metatile row `my` the top tile row starts at room_tiles + my*64
+//   (room_tiles + my*4*ROOM_WIDTH), and the bottom tile row starts 32 bytes
+//   later (room_tiles + my*64 + 2*ROOM_WIDTH).  TL/TR go to the top row,
+//   BL/BR to the bottom row.  The global ZXRoom/ZXMetatile arrays from
+//   resources.inc are read only; no screen memory is touched and the
+//   previously unpacked room data is simply overwritten.
+void unpack_room_tiles(u8 room_idx) {
+    u8 *cells;
+    u8 *top;
+    u8 *bot;
+    ZXMetatile *m;
+    u8 mt;
+    u8 mx;
+    u8 my;
+
+    cells = rooms[room_idx].cells;
+
+    for (my = 0; my < ROOM_HEIGHT; my++) {
+        // First tile row of this metatile row, then its second tile row.
+        top = &room_tiles[(u16)my * (4 * ROOM_WIDTH)];
+        bot = top + 2 * ROOM_WIDTH;
+        for (mx = 0; mx < ROOM_WIDTH; mx++) {
+            mt = *cells;
+            cells++;
+            m = &metatiles[mt];
+            *top = m->tiles[0];
+            top++;
+            *top = m->tiles[1];
+            top++;
+            *bot = m->tiles[2];
+            bot++;
+            *bot = m->tiles[3];
+            bot++;
+        }
+    }
+}
+
+// hide_screen_attrs
+// -----------------
+// Step 2 of room rendering.  Makes the whole screen invisible by setting
+// every character-cell attribute (0x5800..0x5AFF, all 768 cells including
+// the 4 bottom text rows) to 0x00: black ink on black paper, no bright,
+// no flash.
+//
+// Arguments:
+//   None.
+// Returns:
+//   Nothing.  Side effect: writes all 768 attribute bytes.
+//
+// Notes:
+//   Only attributes are modified; the bitmap (0x4000..0x57FF) is left
+//   untouched.  The fill is a single LDIR using HL=0x5800, DE=0x5801,
+//   BC=0x02FF and initial byte 0.  Because ink and paper are both black,
+//   the old bitmap and the newly drawn pixels are hidden until step 4
+//   restores the room attributes.
+void hide_screen_attrs() {
+    asm {
+        ld hl, $5800
+        ld de, $5801
+        ld bc, $02FF
+        ld (hl), 0
+        ldir
+    }
+}
+
+// draw_room_pixels
+// ----------------
+// Step 3 of room rendering (C, pointer based).  Draws the bitmap pixels of
+// all 20 x 32 character cells from the tile indices in room_tiles.
+//
+// Arguments:
+//   None.  Reads the global room_tiles filled by unpack_room_tiles() and
+//   the global tile bitmap table `tiles` from resources.inc.
+// Returns:
+//   Nothing.  Side effect: writes bitmap bytes within 0x4000..0x577F for
+//   20 character rows (pixel rows 0..159).
+//
+// Notes:
+//   src walks room_tiles sequentially without indexing.  For every tile row
+//   screen_addr(0, row * 8) gives the screen address of column 0, then scr
+//   advances through the 32 character cells while src advances through the
+//   matching tile indices.  For each cell tile is set to tiles + index *
+//   TILE_BYTES and p copies TILE_BYTES scanlines; scanlines of one character
+//   cell are 0x100 bytes apart, so p is incremented by 0x100 per byte.
+//   Character rows 20..23 (pixel rows 160..191) are not drawn, and
+//   attributes are never touched by this routine.  Must be called after
+//   unpack_room_tiles(); it does not validate tile indices.
+void draw_room_pixels() {
+    u8 *src;
+    u8 *tile;
+    u8 *scr;
+    u8 *p;
+    u8 row;
+    u8 col;
+    u8 i;
+
+    src = room_tiles;
+    for (row = 0; row < 2 * ROOM_HEIGHT; row++) {
+        scr = screen_addr(0, (u8)(row * 8));
+        for (col = 0; col < 2 * ROOM_WIDTH; col++) {
+            tile = tiles + (u16)(*src) * TILE_BYTES;
+            src++;
+            p = scr;
+            for (i = 0; i < TILE_BYTES; i++) {
+                *p = *tile;
+                tile++;
+                p += 0x100;
+            }
+            scr++;
+        }
+    }
+}
+
+// apply_room_attrs
+// ----------------
+// Step 4 of room rendering (C, pointer based).  Copies the per-cell
+// attributes of the room's metatiles into the screen attribute area,
+// revealing the pixels already drawn by draw_room_pixels().
+//
+// Arguments:
+//   room_idx - zero-based room index, 0..ROOMS_COUNT-1.  No bounds check.
+// Returns:
+//   Nothing.  Side effect: writes attributes for 32 columns x 20 character
+//   rows (0x5800..0x5A7F for the visible room area).
+//
+// Notes:
+//   cells walks the 16 x 10 metatile indices starting at
+//   rooms[room_idx].cells.  top starts at the first visible attribute row
+//   (0x5800); for each metatile row bot = top + 32 is the bottom attribute
+//   row.  Each metatile has attrs[0..3] for TL, TR, BL, BR; attr walks them
+//   in order, writing TL/TR to the top row and BL/BR to the bottom row.
+//   After 16 metatiles top and bot have each advanced by 32 bytes, so
+//   top = bot moves to the next metatile row's pair of attribute rows.
+//   Only attributes are changed; bitmap bytes are not touched.  The 4
+//   bottom attribute rows (rows 20..23, 0x5A80..0x5AFF) are not written
+//   here, so they remain black-on-black after hide_screen_attrs().
+//   Call after hide_screen_attrs() and draw_room_pixels().
+void apply_room_attrs(u8 room_idx) {
+    u8 *cells;
+    u8 *top;
+    u8 *bot;
+    u8 *attr;
+    ZXMetatile *m;
+    u8 my;
+    u8 mx;
+
+    cells = rooms[room_idx].cells;
+    top = (u8*)0x5800;
+    for (my = 0; my < ROOM_HEIGHT; my++) {
+        bot = top + 32;
+        for (mx = 0; mx < ROOM_WIDTH; mx++) {
+            m = metatiles + *cells;
+            cells++;
+            attr = &m->attrs[0];
+            *top = *attr;
+            attr++;
+            top++;
+            *top = *attr;
+            attr++;
+            top++;
+            *bot = *attr;
+            attr++;
+            bot++;
+            *bot = *attr;
+            bot++;
+        }
+        top = bot;
+    }
+}
+
+// draw_sprite
+// -----------
+// Draws one sprite over the current background bitmap (C, pointer based).
+// Only the first frame is drawn regardless of the frames field.
+//
+// Arguments:
+//   x    - pixel column of the sprite's left edge, 0..255.  Only even X is
+//          drawn: bit 0 of x is cleared on entry, so cx = (x & 0xFE) >> 3
+//          is the starting screen byte column and shift = (x & 0xFE) & 7 is
+//          the even bit shift (0, 2, 4 or 6) inside the byte.  This rounding
+//          affects only drawing, not the caller's coordinates.
+//   top  - pixel row of the sprite's top edge, 0..191.  No vertical
+//          clipping is done: the caller must keep top + height <= 192.
+//   s    - pointer to a ZXSprite from resources.inc:
+//          s->cells  = width in 8-pixel cells,
+//          s->height = height in pixel rows,
+//          s->frames = number of animation frames (ignored: only the first
+//                      frame at s->data is drawn),
+//          s->data   = sprite frame bytes.
+// Returns:
+//   Nothing.  Side effect: OR/XOR-updates screen bitmap bytes under the
+//   sprite; attributes are left unchanged.
+//
+// Notes:
+//   src walks s->data row by row, reading two bytes (mask, data) per cell.
+//   For every pixel row screen_addr(cx, y) gives the starting screen byte
+//   scr, and allowed = 32 - cx is the number of columns available from cx.
+//   col counts those columns down as cells are drawn; once col reaches 0
+//   the remaining cells of the row are only skipped in src (their mask and
+//   data bytes are still consumed) so a sprite is clipped at column 32.
+//   Each cell is applied to the existing screen byte b as:
+//       b = (b | mask) ^ data
+//   so mask = 0 leaves the background bit unchanged, while mask = 1 makes
+//   the bit opaque: data = 0 sets the bit to 1 and data = 1 clears it to 0.
+//   For shift != 0 the cell is split between the current screen byte
+//   (right-shifted by shift) and, when at least two columns are left, the
+//   next byte (left-shifted by 8-shift).  The two parts occupy disjoint bit
+//   ranges, so adjacent cells written sequentially do not conflict; the
+//   spill is skipped when the cell touches the right screen edge.
+void draw_sprite(u8 x, u8 top, ZXSprite *s) {
+    u8 *src;
+    u8 *scr;
+    u8 *p;
+    u8 mask;
+    u8 data;
+    u8 shift;
+    u8 rshift;
+    u8 cx;
+    u8 allowed;
+    u8 cells;
+    u8 rows;
+    u8 y;
+    u8 col;
+    u8 row;
+    u8 cell;
+
+    x = x & 0xFE;
+    cx = x >> 3;
+    shift = x & 7;
+    rshift = 8 - shift;
+    allowed = 32 - cx;
+    cells = s->cells;
+    rows = s->height;
+    src = s->data;
+    y = top;
+
+    for (row = 0; row < rows; row++) {
+        scr = screen_addr(cx, y);
+        col = allowed;
+        for (cell = 0; cell < cells; cell++) {
+            mask = *src;
+            src++;
+            data = *src;
+            src++;
+            if (col > 0) {
+                if (shift == 0) {
+                    *scr = (*scr | mask) ^ data;
+                    scr++;
+                    col--;
+                } else {
+                    // Spill into the next screen byte if there is room.
+                    if (col >= 2) {
+                        p = scr + 1;
+                        *p = (*p | (u8)(mask << rshift))
+                            ^ (u8)(data << rshift);
+                    }
+                    p = scr;
+                    *p = (*p | (u8)(mask >> shift))
+                        ^ (u8)(data >> shift);
+                    scr++;
+                    col--;
+                }
+            }
+        }
+        y++;
+    }
+}
+
+// draw_actors
+// -----------
+// Draws all actors belonging to a room over the already drawn background.
+//
+// Arguments:
+//   room_idx - zero-based room index, 0..ROOMS_COUNT-1.  No bounds check.
+// Returns:
+//   Nothing.  Side effect: draws each actor's sprite (first frame) onto the
+//   screen bitmap via draw_sprite(); attributes stay as the room's
+//   background attributes.
+//
+// Notes:
+//   Actors are taken from rooms[room_idx].first, count = room.actors, and
+//   drawn in the order they appear in the array (later entries overlay
+//   earlier ones).  The actor's class number is used directly as an index
+//   into the global sprites[] array (class 0 -> sprites[0], class 1 ->
+//   sprites[1], ...) with no bounds check.  Actor (x, y) is the bottom-left
+//   pixel of its sprite, so the top pixel row passed to draw_sprite() is
+//   y - s->height + 1; the subtraction is u8 arithmetic, so actors must
+//   have y >= s->height - 1.  If the room has zero actors, the loop body
+//   is not executed.
+void draw_actors(u8 room_idx) {
+    ZXRoom *room;
+    ZXActor *a;
+    ZXSprite *s;
+    u8 count;
+    u8 i;
+    u8 top;
+
+    room = &rooms[room_idx];
+    a = room->first;
+    count = room->actors;
+    for (i = 0; i < count; i++) {
+        s = &sprites[a->cls];	// let's take class as sprite index
+        // Actor (x, y) is the bottom-left pixel of its sprite.
+        top = (u8)(a->y - s->height + 1);
+        draw_sprite(a->x, top, s);
+        a++;
+    }
+}
+
+// init_shifted_sprites
+// --------------------
+// Builds the pre-shifted sprite cache for all sprites in resources.inc.
+//
+// Arguments:
+//   None.
+// Returns:
+//   Nothing.  Side effect: fills sprite_shifted[] and sprite_shift_ptrs[].
+//
+// Notes:
+//   Called once at startup.  For each sprite index si, reduced alignment
+//   index shi (0..3, shift sh = shi * 2) and row (0..15) the two source
+//   cells provide (mask0,data0) and (mask1,data1).  The three output columns
+//   are stored column-major
+//   (column 0..2, each 16 rows x 2 bytes):
+//     sh == 0: col0 = cell0, col1 = cell1, col2 = 0
+//     sh != 0: col0 = cell0 >> sh
+//              col1 = (cell1 >> sh) combined with (cell0 << (8-sh))
+//              col2 = cell1 << (8-sh)
+//   Masks are combined with OR (the bit ranges are disjoint) and data
+//   bits with XOR, matching the sequential cell drawing rule.
+void init_shifted_sprites() {
+    ZXSprite *s;
+    u8 *dst;
+    u8 *dst0;
+    u8 *dst1;
+    u8 *dst2;
+    u8 *src;
+    u8 *p;
+    u8 *table;
+    u16 i;
+    u8 si;
+    u8 shi;
+    u8 sh;
+    u8 rsh;
+    u8 row;
+    u8 m0;
+    u8 d0;
+    u8 m1;
+    u8 d1;
+
+    p = &sprite_shifted[0];
+    for (i = 0; i < (u16)(SPRITES_COUNT * SPR_SHIFT_COUNT * SPR_SHIFT_ALIGN_BYTES); i++) {
+        *p = 0;
+        p++;
+    }
+
+    table = (u8*)&sprite_shift_ptrs[0];
+    for (si = 0; si < SPRITES_COUNT; si++) {
+        s = &sprites[si];
+        for (shi = 0; shi < SPR_SHIFT_COUNT; shi++) {
+            sh = (u8)(shi * 2);
+            dst = &sprite_shifted[0]
+                + (u16)(si * SPR_SHIFT_COUNT + shi) * SPR_SHIFT_ALIGN_BYTES;
+            *(u16*)table = (u16)dst;
+            table += 2;
+            rsh = (u8)(8 - sh);
+            for (row = 0; row < SPR_SHIFT_H; row++) {
+                src = s->data + (u16)row * 4;
+                m0 = *src;
+                src++;
+                d0 = *src;
+                src++;
+                m1 = *src;
+                src++;
+                d1 = *src;
+                dst0 = dst + (u16)row * 2;
+                dst1 = dst0 + SPR_SHIFT_COL_BYTES;
+                dst2 = dst1 + SPR_SHIFT_COL_BYTES;
+                if (sh == 0) {
+                    *dst0 = m0;
+                    *(dst0 + 1) = d0;
+                    *dst1 = m1;
+                    *(dst1 + 1) = d1;
+                } else {
+                    *dst0 = (u8)(m0 >> sh);
+                    *(dst0 + 1) = (u8)(d0 >> sh);
+                    *dst1 = (u8)((m1 >> sh) | (m0 << rsh));
+                    *(dst1 + 1) = (u8)((d1 >> sh) ^ (d0 << rsh));
+                    *dst2 = (u8)(m1 << rsh);
+                    *(dst2 + 1) = (u8)(d1 << rsh);
+                }
+            }
+        }
+    }
+}
+
+// init_actors
+// -----------
+// Initializes motion state for every actor in the global rooms_actors array.
+//
+// Arguments:
+//   None.
+// Returns:
+//   Nothing.  Side effect: fills actor_motion[] with actor pointers and
+//   initial diagonal velocities.
+//
+// Notes:
+//   Every velocity component is +1 or -1, so all actors move at 45 degrees.
+//   The signs alternate by actor index so different actors do not all fly
+//   in the same direction.  Actor positions themselves stay in the exported
+//   rooms_actors[] array and are updated by move_actors().
+void init_actors() {
+    ActorMotion *m;
+    u8 i;
+
+    m = &actor_motion[0];
+    for (i = 0; i < ROOM_ACTORS_COUNT; i++) {
+        m->actor = &rooms_actors[i];
+        if ((i & 1) == 0) {
+            m->dx = 1;
+        } else {
+            m->dx = -1;
+        }
+        if (((i >> 1) & 1) == 0) {
+            m->dy = 1;
+        } else {
+            m->dy = -1;
+        }
+        m++;
+    }
+}
+
+// move_actors
+// -----------
+// Moves all actors of the room by one pixel diagonally, bounces them off the
+// playfield walls, marks old and new sprite cells dirty and rebuilds the
+// per-frame actor view table.  Implemented in Z80 assembly for speed.
+//
+// Arguments:
+//   room_idx - zero-based room index, 0..ROOMS_COUNT-1.
+// Returns:
+//   Nothing.  Side effect: updates rooms_actors[] positions/velocities,
+//   queues dirty cells in dirty_list[] and fills actor_views[], sets
+//   actor_views_count.
+//
+// Notes:
+//   dirty_count is reset to zero and every dirty cell is queued once through
+//   cell_slot[] (0 -> 0xFF) in dirty_list[].  For each actor the old sprite
+//   rectangle is queued, x/top are stepped by dx/dy (+1 or -1), a wall hit
+//   reflects the coordinate to 1 pixel inside the wall and negates that
+//   velocity component, the new rectangle is queued, and the actor view is
+//   filled with the pre-shifted sprite pointer for the displayed x
+//   (x with bit 0 cleared; cache index (x >> 1) & 3).  The local
+//   __ma_mark_box helper also clears bit 0 of x and queues the cells of the
+//   displayed 2-3 by 2-3 cell rectangle.
+void move_actors(u8 room_idx) {
+    asm {
+        ; --- locate room and its actor range -------------------------
+        ld a, ({room_idx})
+        ld b, a
+        add a, a
+        add a, a
+        add a, b                    ; A = room_idx * 5
+        ld e, a
+        ld d, 0
+        ld hl, {rooms}
+        add hl, de                  ; HL = &rooms[room_idx]
+        inc hl
+        inc hl                      ; &room->actors (offset 2)
+        ld a, (hl)
+        ld ({ma_remaining}), a
+        ld ({actor_views_count}), a
+        inc hl
+        ld e, (hl)
+        inc hl
+        ld d, (hl)                  ; DE = room->first
+        ld ({ma_actor}), de
+        ld hl, {actor_views}
+        ld ({ma_view}), hl
+
+        ; --- start a new dirty list (cell_slot is cleared by pass 3) --
+        xor a
+        ld ({dirty_count}), a
+
+__ma_actor_loop:
+        ld a, ({ma_remaining})
+        or a
+        jp z, __ma_end
+
+        ; --- sprite geometry: width = cells*8, height ----------------
+        ld hl, ({ma_actor})
+        ld a, (hl)                  ; actor class == sprite index
+        ld b, a
+        add a, a
+        add a, a
+        add a, b                    ; class * 5
+        ld e, a
+        ld d, 0
+        ld hl, {sprites}
+        add hl, de                  ; HL = &sprites[class]
+        ld a, (hl)                  ; cells
+        add a, a
+        add a, a
+        add a, a                    ; width in pixels
+        ld ({ma_width}), a
+        inc hl
+        ld a, (hl)                  ; height
+        ld ({ma_height}), a
+        neg
+        add a, 160
+        ld ({ma_max_top}), a
+        ld a, ({ma_width})
+        neg
+        ld ({ma_max_x}), a
+
+        ; --- old top = y - height + 1, mark old rectangle ------------
+        ld hl, ({ma_actor})
+        inc hl                      ; &x
+        ld d, (hl)                  ; D = x
+        inc hl                      ; &y
+        ld a, (hl)
+        ld b, a
+        ld a, ({ma_height})
+        ld c, a
+        ld a, b
+        sub c
+        inc a
+        ld ({ma_top}), a
+        ld e, a                     ; E = top
+        call __ma_mark_box
+
+        ; --- motion state offset = (actor - rooms_actors) / 2 --------
+        ld hl, ({ma_actor})
+        ld de, {rooms_actors}
+        or a
+        sbc hl, de
+        srl h
+        rr l
+        ld de, {actor_motion}
+        add hl, de
+        ld ({ma_motion}), hl
+
+        ; --- step x with reflection ----------------------------------
+        ld hl, ({ma_actor})
+        inc hl
+        ld c, (hl)                  ; C = x
+        ld hl, ({ma_motion})
+        inc hl
+        inc hl
+        ld b, (hl)                  ; B = dx (+1 or -1)
+        ld a, b
+        cp 1
+        jr z, __ma_x_pos
+        ld a, c
+        or a
+        jr nz, __ma_x_neg
+        ld a, 1
+        ld ({ma_newx}), a
+        ld hl, ({ma_motion})
+        inc hl
+        inc hl
+        ld (hl), 1
+        jr __ma_x_done
+__ma_x_neg:
+        ld a, c
+        dec a
+        ld ({ma_newx}), a
+        jr __ma_x_done
+__ma_x_pos:
+        ld a, ({ma_max_x})
+        cp c
+        jr nz, __ma_x_pos_step
+        ld a, ({ma_max_x})
+        dec a
+        ld ({ma_newx}), a
+        ld hl, ({ma_motion})
+        inc hl
+        inc hl
+        ld (hl), 0xFF
+        jr __ma_x_done
+__ma_x_pos_step:
+        ld a, c
+        inc a
+        ld ({ma_newx}), a
+__ma_x_done:
+
+        ; --- step top with reflection --------------------------------
+        ld hl, ({ma_motion})
+        inc hl
+        inc hl
+        inc hl
+        ld b, (hl)                  ; B = dy
+        ld a, b
+        cp 1
+        jr z, __ma_y_pos
+        ld a, ({ma_top})
+        or a
+        jr nz, __ma_y_neg
+        ld a, 1
+        ld ({ma_newtop}), a
+        ld hl, ({ma_motion})
+        inc hl
+        inc hl
+        inc hl
+        ld (hl), 1
+        jr __ma_y_done
+__ma_y_neg:
+        ld a, ({ma_top})
+        dec a
+        ld ({ma_newtop}), a
+        jr __ma_y_done
+__ma_y_pos:
+        ld a, ({ma_max_top})
+        ld b, a
+        ld a, ({ma_top})
+        cp b
+        jr nz, __ma_y_pos_step
+        ld a, b
+        dec a
+        ld ({ma_newtop}), a
+        ld hl, ({ma_motion})
+        inc hl
+        inc hl
+        inc hl
+        ld (hl), 0xFF
+        jr __ma_y_done
+__ma_y_pos_step:
+        ld a, ({ma_top})
+        inc a
+        ld ({ma_newtop}), a
+__ma_y_done:
+
+        ; --- store new x and bottom y, mark new rectangle ------------
+        ld hl, ({ma_actor})
+        inc hl
+        ld a, ({ma_newx})
+        ld (hl), a
+        inc hl
+        ld a, ({ma_newtop})
+        ld c, a
+        ld a, ({ma_height})
+        add a, c
+        dec a
+        ld (hl), a
+        ld a, ({ma_newx})
+        ld d, a
+        ld a, ({ma_newtop})
+        ld e, a
+        call __ma_mark_box
+
+        ; --- fill view for this actor --------------------------------
+        ld hl, ({ma_actor})
+        ld a, (hl)                  ; class
+        add a, a
+        add a, a                    ; class * 4 (SPR_SHIFT_COUNT)
+        ld b, a
+        ld a, ({ma_newx})
+        srl a
+        and 3                       ; displayed alignment index ((x>>1) & 3)
+        add a, b                    ; class * 4 + shift_index
+        add a, a                    ; byte offset in pointer table
+        ld e, a
+        ld d, 0
+        ld hl, {sprite_shift_ptrs}
+        add hl, de
+        ld e, (hl)
+        inc hl
+        ld d, (hl)                  ; DE = pre-shifted data pointer
+        ld hl, ({ma_view})
+        ld (hl), e
+        inc hl
+        ld (hl), d
+        inc hl                      ; &c0 (offset 2)
+        ld a, ({ma_newx})
+        and 0xFE
+        ld b, a                     ; B = displayed x (even)
+        srl a
+        srl a
+        srl a
+        ld (hl), a                  ; c0 = displayed x >> 3
+        inc hl                      ; &c1 (offset 3)
+        ld a, ({ma_width})
+        add a, b
+        dec a
+        srl a
+        srl a
+        srl a
+        ld (hl), a                  ; c1
+        inc hl                      ; &r0 (offset 4)
+        ld a, ({ma_newtop})
+        srl a
+        srl a
+        srl a
+        ld (hl), a                  ; r0
+        inc hl                      ; &r1 (offset 5)
+        ld a, ({ma_height})
+        ld b, a
+        ld a, ({ma_newtop})
+        add a, b
+        dec a
+        srl a
+        srl a
+        srl a
+        ld (hl), a                  ; r1
+        inc hl                      ; &stride (offset 6)
+        ld a, ({ma_height})
+        add a, a
+        ld (hl), a                  ; stride = height * 2
+        inc hl                      ; &height (offset 7)
+        ld a, ({ma_height})
+        ld (hl), a                  ; height
+        inc hl                      ; &top (offset 8)
+        ld a, ({ma_newtop})
+        ld (hl), a                  ; top
+
+        ; --- advance view/actor pointers and count -------------------
+        ld hl, ({ma_view})
+        ld de, 9
+        add hl, de
+        ld ({ma_view}), hl
+        ld hl, ({ma_actor})
+        ld de, 8
+        add hl, de
+        ld ({ma_actor}), hl
+        ld a, ({ma_remaining})
+        dec a
+        ld ({ma_remaining}), a
+        jp __ma_actor_loop
+
+__ma_mark_box:
+        ; D = x, E = top; queue bounding character cells of the displayed
+        ; sprite.  Bit 0 of x is cleared because sprites are drawn on even X.
+        res 0, d
+        ld a, d
+        srl a
+        srl a
+        srl a
+        ld ({mb_c0}), a
+        ld a, ({ma_width})
+        add a, d
+        dec a
+        srl a
+        srl a
+        srl a
+        ld ({mb_c1}), a
+        ld a, e
+        srl a
+        srl a
+        srl a
+        ld ({mb_r0}), a
+        ld a, ({ma_height})
+        add a, e
+        dec a
+        srl a
+        srl a
+        srl a
+        ld ({mb_r1}), a
+
+        ; cols = c1 - c0 + 1; rows = r1 - r0 + 1
+        ld a, ({mb_c0})
+        ld b, a
+        ld a, ({mb_c1})
+        sub b
+        inc a
+        ld ({mb_cols}), a
+        ld a, ({mb_r0})
+        ld b, a
+        ld a, ({mb_r1})
+        sub b
+        inc a
+        ld ({mb_rows}), a
+
+        ; start index = r0 * 32 + c0
+        ld a, ({mb_r0})
+        ld l, a
+        ld h, 0
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        ld a, ({mb_c0})
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld ({mb_idx}), hl
+
+__mb_row_loop:
+        ld a, ({mb_rows})
+        or a
+        jp z, __mb_done
+        ld hl, ({mb_idx})
+        ex de, hl                   ; DE = first cell offset of this row
+        ld a, ({mb_cols})
+        ld b, a
+__mb_col_loop:
+        ld hl, {cell_slot}
+        add hl, de                  ; &cell_slot[idx]
+        ld a, (hl)
+        or a
+        jr nz, __mb_already
+        ld (hl), 0xFF               ; queued, not yet assigned a slot
+        ld a, ({dirty_count})
+        cp 64
+        jr nc, __mb_already
+        ld hl, {dirty_list}
+        ld a, ({dirty_count})
+        add a, a
+        add a, l
+        ld l, a
+        jr nc, __mb_list_nc
+        inc h
+__mb_list_nc:
+        ld (hl), e
+        inc hl
+        ld (hl), d
+        ld a, ({dirty_count})
+        inc a
+        ld ({dirty_count}), a
+__mb_already:
+        inc de
+        djnz __mb_col_loop
+
+        ; next row: index += 32 - cols
+        ld a, 32
+        ld b, a
+        ld a, ({mb_cols})
+        ld c, a
+        ld a, b
+        sub c
+        ld l, a
+        ld h, 0
+        add hl, de
+        ld ({mb_idx}), hl
+        ld a, ({mb_rows})
+        dec a
+        ld ({mb_rows}), a
+        jp nz, __mb_row_loop
+__mb_done:
+        ; Raw RET opcode: c8c inserts the C8 function epilogue before every
+        ; RET mnemonic, which must not happen for this internal subroutine.
+        db 0xC9
+__ma_end:
+    }
+}
+
+// redraw_dirty_cells
+// ------------------
+// Rebuilds and writes every character cell queued in dirty_list[].
+// Implemented in Z80 assembly for speed.
+//
+// Arguments:
+//   None.  Reads dirty_count, dirty_list[], room_tiles[], tiles[],
+//   actor_views[] and the 0xFF markers in cell_slot[].
+// Returns:
+//   Nothing.  Side effect: updates the marked screen bitmap cells and
+//   restores the cell_slot[] entries to 0.
+//
+// Notes:
+//   Three passes keep the time during which the screen is modified minimal.
+//   Pass 1 walks dirty_list[] in discovery order.  Every dirty cell gets the
+//   slot equal to its list index: cell_slot[] is changed from the 0xFF queue
+//   marker to slot + 1, slot_screen[] records the screen bitmap address
+//   (derived directly from the cell offset) and the 8 background tile bytes
+//   are copied into dirty_buf[].
+//   Pass 2 visits each actor view row by row.  For every bounding cell it
+//   looks up the slot in cell_slot[], then overlays the pre-shifted mask/data
+//   pairs of the active scanlines into that slot (only four even alignments
+//   exist in the cache).  Actors are processed in actor_views[] order,
+//   preserving z-order.
+//   Pass 3 copies every finished 8-byte cell from dirty_buf[] to the screen
+//   once, 8 scanlines with INC H, and clears the cell_slot[] entry of every
+//   slot using dirty_list[] as the slot-to-cell map.  Attributes are not
+//   touched.
+void redraw_dirty_cells() {
+    asm {
+        ; --- pass 1: assign slots and copy background tiles ---------
+        ld a, ({dirty_count})
+        or a
+        jp z, __rd_end
+        ld hl, {dirty_buf}
+        ld ({rd_buf_ptr}), hl
+        ld hl, {dirty_list}
+        ld ({rd_dlist_ptr}), hl
+        ld hl, {slot_screen}
+        ld ({rd_slot_ptr}), hl
+        xor a
+        ld ({rd_aidx}), a
+__rd_cell_loop:
+        ; load cell offset and advance the list pointer
+        ld hl, ({rd_dlist_ptr})
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        inc hl
+        ld ({rd_dlist_ptr}), hl     ; DE = cell offset (row * 32 + col)
+
+        ; replace the queued marker in cell_slot[] with slot + 1
+        ld hl, {cell_slot}
+        add hl, de
+        ld a, ({rd_aidx})
+        inc a
+        ld (hl), a
+
+        ; screen address:
+        ;   offset = row * 32 + col  =>  D = row >> 3, E = (row & 7) * 32 + col
+        ;   H = 0x40 | (row & 0x18), L = E
+        ld a, d
+        add a, a
+        add a, a
+        add a, a
+        or 0x40
+        ld h, a
+        ld l, e
+        ld bc, ({rd_slot_ptr})
+        ld a, l
+        ld (bc), a
+        inc bc
+        ld a, h
+        ld (bc), a
+        inc bc
+        ld ({rd_slot_ptr}), bc
+
+        ; copy 8 background tile bytes into this slot
+        ld hl, {room_tiles}
+        add hl, de
+        ld l, (hl)                  ; tile index at room_tiles[offset]
+        ld h, 0
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        ld bc, {tiles}
+        add hl, bc                  ; HL = tile bitmap
+        ld de, ({rd_buf_ptr})       ; DE = dirty_buf slot
+        ld bc, 8
+        ldir
+        ld ({rd_buf_ptr}), de       ; DE = next free slot
+
+        ld a, ({rd_aidx})
+        inc a
+        ld ({rd_aidx}), a
+        ld b, a
+        ld a, ({dirty_count})
+        cp b
+        jp nz, __rd_cell_loop
+
+        ; --- pass 2: overlay every actor view onto its cells ---------
+        ld a, ({actor_views_count})
+        or a
+        jp z, __rd_write_start
+        ld hl, {actor_views}
+        ld ({rd_view}), hl
+        ld ({rd_aidx}), a
+__ov_actor_loop:
+        ld hl, ({rd_view})
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        inc hl
+        ld ({ov_data}), de          ; column 0 row 0 source pointer
+        ld a, (hl)
+        inc hl
+        ld ({ov_c0}), a
+        ld a, (hl)
+        inc hl
+        ld ({ov_c1}), a
+        ld a, (hl)
+        inc hl
+        ld ({ov_r0}), a
+        ld a, (hl)
+        inc hl
+        ld ({ov_r1}), a
+        ld a, (hl)                  ; stride (offset 6)
+        inc hl
+        ld ({ov_stride}), a
+        ld a, (hl)
+        inc hl
+        ld ({ov_height}), a
+        ld a, (hl)                  ; top (offset 8)
+        ld ({ov_top}), a
+
+        ld a, ({ov_r0})
+        ld ({ov_row}), a
+__ov_row_loop:
+        ld a, ({ov_row})
+        ld b, a
+        ld a, ({ov_r1})
+        cp b
+        jp c, __ov_actor_next       ; row > r1
+
+        ; --- active scanline range for the whole cell row ------------
+        ld a, b
+        add a, a
+        add a, a
+        add a, a
+        ld c, a                     ; C = y0 = row * 8
+        ld a, ({ov_top})
+        ld b, a                     ; B = top
+        ld a, c                     ; A = y0
+        cp b
+        jr c, __ov_top_gt_y0        ; y0 < top
+        sub b                       ; sy = y0 - top
+        ld ({ov_sy}), a
+        xor a
+        ld ({ov_i0}), a
+        jr __ov_bounds1_done
+__ov_top_gt_y0:
+        ld a, b
+        sub c                       ; i0 = top - y0
+        ld ({ov_i0}), a
+        xor a
+        ld ({ov_sy}), a
+__ov_bounds1_done:
+        ; end = min(8, top + height - y0); count = end - i0
+        ld a, ({ov_top})
+        ld b, a
+        ld a, ({ov_height})
+        add a, b
+        sub c
+        cp 9
+        jr c, __ov_end_ok
+        ld a, 8
+__ov_end_ok:
+        ld b, a
+        ld a, ({ov_i0})
+        ld c, a
+        ld a, b
+        sub c
+        ld ({ov_count}), a
+
+        ; --- source pointer for column c0 in this row ----------------
+        ld hl, ({ov_data})
+        ld a, ({ov_sy})
+        add a, a
+        add a, l
+        ld l, a
+        jr nc, __ov_src_nc
+        inc h
+__ov_src_nc:
+        ld ({ov_src}), hl
+
+        ; --- map index of cell (row, c0) -----------------------------
+        ld a, ({ov_row})
+        ld l, a
+        ld h, 0
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        add hl, hl                  ; row * 32
+        ld a, ({ov_c0})
+        ld e, a
+        ld d, 0
+        add hl, de
+        ld ({ov_idx}), hl
+
+        ld a, ({ov_c0})
+        ld ({ov_col}), a
+__ov_col_loop:
+        ld a, ({ov_col})
+        ld b, a
+        ld a, ({ov_c1})
+        cp b
+        jp c, __ov_row_next         ; col > c1
+
+        ; --- look up the slot buffer of cell (row, col) --------------
+        ld hl, ({ov_idx})
+        ld de, {cell_slot}
+        add hl, de
+        ld a, (hl)                  ; slot + 1
+        or a
+        jp z, __ov_col_next         ; safety: queued by move_actors
+        dec a
+        ld l, a
+        ld h, 0
+        add hl, hl
+        add hl, hl
+        add hl, hl                  ; slot * 8
+        ld de, {dirty_buf}
+        add hl, de
+        ld a, ({ov_i0})
+        ld c, a
+        ld a, l
+        add a, c
+        ld l, a
+        jr nc, __ov_dst_nc
+        inc h
+__ov_dst_nc:
+        ld de, ({ov_src})           ; DE = source, HL = slot buffer + i0
+        ld a, ({ov_count})
+        ld b, a
+__ov_scan_loop:
+        ld a, (de)                  ; mask
+        inc de
+        or (hl)                     ; cell byte | mask
+        ld c, a
+        ld a, (de)                  ; data
+        inc de
+        xor c                       ; (byte | mask) ^ data
+        ld (hl), a
+        inc hl
+        djnz __ov_scan_loop
+
+__ov_col_next:
+        ; advance to the next sprite column: source += stride, idx++
+        ld hl, ({ov_src})
+        ld a, ({ov_stride})
+        add a, l
+        ld l, a
+        jr nc, __ov_col_nc
+        inc h
+__ov_col_nc:
+        ld ({ov_src}), hl
+        ld hl, ({ov_idx})
+        inc hl
+        ld ({ov_idx}), hl
+        ld a, ({ov_col})
+        inc a
+        ld ({ov_col}), a
+        jp __ov_col_loop
+__ov_row_next:
+        ld a, ({ov_row})
+        inc a
+        ld ({ov_row}), a
+        jp __ov_row_loop
+__ov_actor_next:
+        ld hl, ({rd_view})
+        ld de, 9
+        add hl, de
+        ld ({rd_view}), hl
+        ld a, ({rd_aidx})
+        dec a
+        ld ({rd_aidx}), a
+        jp nz, __ov_actor_loop
+
+        ; --- pass 3: write every finished cell to the screen once ----
+__rd_write_start:
+        ld hl, {slot_screen}
+        ld ({rd_slot_ptr}), hl
+        ld hl, {dirty_buf}
+        ld ({rd_buf_ptr}), hl
+        xor a
+        ld ({rd_aidx}), a
+__rd_write_loop:
+        ld hl, ({rd_slot_ptr})
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        inc hl
+        ld ({rd_slot_ptr}), hl      ; DE = screen bitmap address
+        ld hl, ({rd_buf_ptr})
+        ex de, hl                   ; HL = screen dest, DE = dirty_buf source
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        inc h
+        ld a, (de)
+        ld (hl), a
+        inc de
+        ex de, hl                   ; HL = dirty_buf source + 8
+        ld ({rd_buf_ptr}), hl
+
+        ; clear cell_slot[dirty_list[slot]] for the next frame
+        ld a, ({rd_aidx})
+        add a, a
+        ld l, a
+        ld h, 0
+        ld de, {dirty_list}
+        add hl, de
+        ld e, (hl)
+        inc hl
+        ld d, (hl)
+        ld hl, {cell_slot}
+        add hl, de
+        ld (hl), 0
+
+        ld a, ({rd_aidx})
+        inc a
+        ld ({rd_aidx}), a
+        ld b, a
+        ld a, ({dirty_count})
+        cp b
+        jp nz, __rd_write_loop
+__rd_end:
+    }
+}
+
+// draw_room
+// ---------
+// Performs a complete redraw of one room on the ZX Spectrum screen.
+//
+// Arguments:
+//   room_idx - zero-based room index, 0..ROOMS_COUNT-1.  No bounds check.
+// Returns:
+//   Nothing.  Side effect: redraws the room's 32 x 20 character area and
+//   overwrites room_tiles and the screen attributes.
+//
+// Notes:
+//   Used for the initial picture and when SPACE switches to another room.
+//   The redraw order is deliberate:
+//     1. unpack_room_tiles(room_idx) - fill room_tiles with tile indices;
+//     2. hide_screen_attrs()         - set all attributes black-on-black
+//                                      with a single LDIR;
+//     3. draw_room_pixels()          - write tile bitmap bytes (invisible);
+//     4. apply_room_attrs(room_idx)  - reveal the drawn pixels with colours;
+//     5. draw_actors(room_idx)       - overlay the room's sprites.
+//   The bottom 4 character rows (pixel rows 160..191) are never drawn;
+//   their attributes are cleared to black by hide_screen_attrs() and stay
+//   hidden, while their bitmap bytes are left from previous content.
+void draw_room(u8 room_idx) {
+    unpack_room_tiles(room_idx);
+    hide_screen_attrs();
+    draw_room_pixels();
+    apply_room_attrs(room_idx);
+    draw_actors(room_idx);
+}
+
+// main
+// ----
+// Program entry point (called by the C8 runtime after BSS is cleared).
+//
+// Arguments:
+//   None.
+// Returns:
+//   Never returns.  It is an infinite main loop.
+//
+// Notes:
+//   First sets the border black via port 0xFE (A=0), builds the pre-shifted
+//   sprite cache with init_shifted_sprites(), initializes actor motion with
+//   init_actors() and draws room 0 synchronously after a frame wait.
+//   Each loop iteration waits for the next display frame (wait_frame() uses
+//   EI/HALT), moves the actors and redraws only the dirty character cells
+//   immediately after the interrupt, then polls SPACE.  When SPACE is
+//   pressed, it waits for release so one press advances exactly one room,
+//   wraps the room index and performs a full draw_room() redraw.  The
+//   keyboard and frame routines come from zxio.inc and rely on the 48K ROM.
+//   Border colour is set only once; room attributes are handled by
+//   draw_room() and are unchanged by the per-frame dirty-cell updates.
+void main() {
+    u8 room;
+
+    // Black border (set once; attributes are handled by draw_room).
+    asm {
+        xor a
+        out ($FE), a
+    }
+
+    init_shifted_sprites();
+    init_actors();
+
+    room = 0;
+    wait_frame();
+    draw_room(room);
+
+    for (;;) {
+        wait_frame();
+        move_actors(room);
+        redraw_dirty_cells();
+
+        if (is_key_down(KEY_SPACE)) {
+            // Wait until SPACE is released so one press shows one screen.
+            while (is_key_down(KEY_SPACE)) {
+                wait_frame();
+            }
+            room++;
+            if (room >= ROOMS_COUNT) {
+                room = 0;
+            }
+            draw_room(room);
+        }
+    }
+}

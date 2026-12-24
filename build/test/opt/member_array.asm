@@ -100,15 +100,9 @@ __c8_f_main:
         call __c8_f_fill_arr
         ld hl, (__c8_g_p)
         call __c8_f_get_arr
-        ld d, h
-        ld e, l
-        ld bc, 0
-        add hl, bc
         ld a, (hl)
         ld (__c8_g_out), a
         ld bc, 7
-        ld h, d
-        ld l, e
         add hl, bc
         ld a, (hl)
         ld (__c8_g_out+1), a

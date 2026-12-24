@@ -148,6 +148,7 @@ uint32_t instClobberMask(const Inst& in) {
         case Op::Store16Ptr:
         case Op::CopyBlock:
         case Op::CopyBlockAddr:
+        case Op::FillBlockZero:
         case Op::SetArgHL:
         case Op::SetArgHLImm:
         case Op::Store16OperandImm:

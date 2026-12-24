@@ -28,10 +28,8 @@ __c8_start:
 ; ---------------------------------------------------------------
 __c8_f_bumpb:
         push hl
-        push hl
         ld hl, __c8_l_bumpb_c_0
         inc (hl)
-        pop hl
         ld a, (__c8_l_bumpb_c_0)
         pop hl
         ret

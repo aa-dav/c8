@@ -169,8 +169,7 @@ __c8_L_main_ir_6:
         call __c8_f_put
         ld de, 999
         ld bc, 1
-        ld h, d
-        ld l, e
+        ex de, hl
         or a
         sbc hl, bc
         jr z, __c8_L_main_ir_17
@@ -204,8 +203,7 @@ __c8_L_main_ir_12:
         sbc hl, bc
         jr z, __c8_L_main_ir_9
         ld bc, 800
-        ld h, d
-        ld l, e
+        ex de, hl
         or a
         sbc hl, bc
         jr z, __c8_L_main_ir_10

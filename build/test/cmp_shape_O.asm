@@ -120,7 +120,7 @@ __c8_f_main:
         ld hl, 0
         call __c8_f_s16le
         ld hl, 0
-        jr __c8_f_u16le
+        jp __c8_f_u16le
 
 ; ---------------------------------------------------------------
 ; strings and initialised data

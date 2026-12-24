@@ -35,13 +35,12 @@ __c8_f_make:
 ; ---------------------------------------------------------------
 __c8_f_sink:
         push af
-        push hl
         push de
-        ld de, 0
-        add hl, de
-        ld (hl), 1
+        ld d, h
+        ld e, l
+        ld a, 1
+        ld (de), a
         pop de
-        pop hl
         pop af
         ret
 
@@ -70,7 +69,7 @@ __c8_f_caller_ret:
 ; ---------------------------------------------------------------
 __c8_f_main:
         call __c8_f_caller_addr
-        jr __c8_f_caller_ret
+        jp __c8_f_caller_ret
 
 ; ---------------------------------------------------------------
 ; strings and initialised data

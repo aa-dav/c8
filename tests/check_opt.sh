@@ -337,9 +337,10 @@ else
         "snake init_game still materialises constant array addresses in DE"
 
     rnd=$(section_of "$snake_asm" rnd)
-    check "$([ "$(count_matches "$rnd" 'push bc')" -eq 1 ] &&
+    check "$([ "$(count_matches "$rnd" 'push bc')" -eq 0 ] &&
+             [ "$(count_matches "$rnd" 'call __c8_mul16')" -eq 0 ] &&
              [ "$(count_matches "$rnd" 'push de')" -eq 1 ] &&
-             [ "$(count_matches "$rnd" 'pop bc')" -eq 1 ] &&
+             [ "$(count_matches "$rnd" 'pop bc')" -eq 0 ] &&
              [ "$(count_matches "$rnd" 'pop de')" -eq 1 ] &&
              [ "$(count_matches "$rnd" 'ld l, h')" -eq 0 ] &&
              [ "$(count_matches "$rnd" 'ld e, l')" -eq 0 ] &&
@@ -393,6 +394,34 @@ else
     check "$([ "$(count_matches "$fill_o2" 'ix')" -eq 0 ] &&
              echo 1 || echo 0)" \
         "video_ops fill_cells -O2 uses IX although ordinary pairs with spills are smaller"
+fi
+
+strength_asm="$TEST_DIR/strength_opt_shape.asm"
+if ! "$C8C" -O -R 8000 tests/strength_opt.c8 -o "$strength_asm" \
+    >/dev/null 2>&1; then
+    check 0 "strength_opt shape fixture failed to compile"
+else
+    zero=$(section_of "$strength_asm" zero_buf)
+    check "$([ "$(count_matches "$zero" 'ld bc, 276')" -eq 1 ] &&
+             [ "$(count_matches "$zero" 'ldir')" -eq 1 ] &&
+             [ "$(count_matches "$zero" 'call __c8_mul')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "strength_opt zero_buf did not lower the local 16-bit zero loop to LDIR"
+
+    copy=$(section_of "$strength_asm" copy_part)
+    check "$([ "$(count_matches "$copy" 'ld bc, 277')" -ge 1 ] &&
+             [ "$(count_matches "$copy" 'ldir')" -eq 1 ] &&
+             echo 1 || echo 0)" \
+        "strength_opt copy_part did not lower the local counted copy loop to LDIR"
+
+    mul=$(section_of "$strength_asm" mulmodes)
+    mul8=$(section_of "$strength_asm" mulmodes8)
+    check "$([ "$(count_matches "$mul" 'call')" -eq 0 ] &&
+             [ "$(count_matches "$mul8" 'call')" -eq 0 ] &&
+             [ "$(count_matches "$mul" 'add hl, hl')" -ge 1 ] &&
+             [ "$(count_matches "$mul8" 'add a, a')" -ge 1 ] &&
+             echo 1 || echo 0)" \
+        "strength_opt still calls a runtime multiply helper for a constant"
 fi
 
 if [ "$fail" -ne 0 ]; then

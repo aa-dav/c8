@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <unordered_set>
 #include <vector>
@@ -13,6 +14,12 @@ namespace c8 {
 struct AsmLine {
     std::string text;
     bool instruction = false;
+    // For generated calls: the registers actually read and written according
+    // to the C8 ABI.  Unknown/external calls leave callKnown false and keep
+    // the conservative "uses everything" treatment.
+    uint32_t callUse = 0;
+    uint32_t callDef = 0;
+    bool callKnown = false;
 };
 
 struct OptimizeStats {
@@ -56,6 +63,12 @@ std::vector<AsmLine> optimizeAssembly(
 // main, which has no callee-save wrapper to benefit from freeing a pair.
 bool foldStackTemporaries(std::vector<AsmLine>& lines, size_t begin,
                           size_t& end, bool allowByteSave);
+
+// Parse one generated/raw assembly instruction and report its register
+// effects.  Returns false for an unknown form; callers must then be
+// conservative.
+bool instructionRegisterEffects(const std::string& text, uint32_t& use,
+                                uint32_t& def);
 
 // Give temporary slots of one function and one size the same address when
 // their live ranges do not overlap.

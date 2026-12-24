@@ -353,6 +353,16 @@ Layout computeLayout(const std::vector<AsmLine>& lines) {
         if (!lines[i].instruction && t.back() == ':') {
             std::string name = trim(t.substr(0, t.size() - 1));
             if (!name.empty() && name.find_first_of(" \t") == std::string::npos) {
+                // An unknown line in one function must not poison the layout
+                // of every following function.  jp/jr targets are local, so
+                // restart the relative address calculation at each function
+                // label; inline asm lines are still sized where possible.
+                if (name.rfind("__c8_f_", 0) == 0) {
+                    cur = 0;
+                    known = true;
+                    lay.addr[i] = cur;
+                    lay.known[i] = known;
+                }
                 lay.labels[name] = cur;
                 lay.labelKnown[name] = known;
                 continue;
@@ -608,6 +618,10 @@ bool convertOneJpToJr(std::vector<AsmLine>& lines, OptimizeStats& stats) {
         }
         if (!looksLikeLabel(target)) continue;
         if (!cond.empty() && !isJrCond(cond)) continue;
+        // Layout addresses restart at each function label.  Only compiler
+        // block labels are therefore relative to the current function; a
+        // cross-function tail jump must stay an absolute JP.
+        if (target.rfind("__c8_L_", 0) != 0) continue;
 
         auto it = lay.labels.find(target);
         if (it == lay.labels.end()) continue;
@@ -1764,6 +1778,27 @@ void registerUseDef(const Ins& in, uint32_t& use, uint32_t& def) {
             return;
         }
     }
+    if (m == "ldi" || m == "ldd" || m == "ldir" || m == "lddr") {
+        use = pairMaskOf("hl") | pairMaskOf("de") | pairMaskOf("bc");
+        def = use;
+        return;
+    }
+}
+
+bool instructionRegisterEffects(const std::string& text, uint32_t& use,
+                                uint32_t& def) {
+    Ins in;
+    if (!parseIns(text, in)) return false;
+    registerUseDef(in, use, def);
+    // The default of registerUseDef is "may use everything, writes nothing".
+    // A recognized no-operand form such as HALT is safe; any other such form
+    // (external CALL/RST, OUT, unknown instruction) is opaque and must make
+    // the caller use a conservative mask.
+    if (use == kAllRegs && def == 0) {
+        if (in.mn == "halt") return true;
+        return false;
+    }
+    return true;
 }
 
 bool deadPureLd(const Ins& in, uint32_t liveOut) {
@@ -1807,7 +1842,10 @@ std::vector<uint32_t> computeLiveOut(const std::vector<AsmLine>& lines,
         bool isIns = lines[i].instruction && parseIns(lines[i].text, ins);
         if (isIns) {
             registerUseDef(ins, use[i], def[i]);
-            if (userCallsPreservePairs && ins.mn == "call" &&
+            if (lines[i].callKnown) {
+                use[i] = lines[i].callUse;
+                def[i] = lines[i].callDef;
+            } else if (userCallsPreservePairs && ins.mn == "call" &&
                 ins.ops.size() == 1) {
                 std::string target = lowerCopy(ins.ops[0]);
                 if (target.rfind("__c8_f_", 0) == 0 &&
@@ -2495,6 +2533,241 @@ bool replacePairCopyWithExchange(std::vector<AsmLine>& lines,
     return false;
 }
 
+// push de; ld de,K; pop hl leaves DE=K and HL=old DE.  EX DE,HL followed by
+// the same load does the same without the stack round trip.
+bool replacePairStackSwap(std::vector<AsmLine>& lines, OptimizeStats& stats) {
+    for (size_t i = 0; i + 2 < lines.size(); ++i) {
+        if (!lines[i].instruction || !lines[i + 1].instruction ||
+            !lines[i + 2].instruction)
+            continue;
+        Ins a, b, c;
+        if (!parseIns(lines[i].text, a) || !parseIns(lines[i + 1].text, b) ||
+            !parseIns(lines[i + 2].text, c))
+            continue;
+        int value = 0;
+        if (a.mn == "push" && a.ops.size() == 1 && a.ops[0] == "de" &&
+            b.mn == "ld" && b.ops.size() == 2 && b.ops[0] == "de" &&
+            parseImmediate16(b.ops[1], value) && c.mn == "pop" &&
+            c.ops.size() == 1 && c.ops[0] == "hl") {
+            lines[i].text = "        ex de, hl";
+            lines.erase(lines.begin() + i + 2);
+            stats.rewrites++;
+            stats.removed++;
+            return true;
+        }
+        if (a.mn == "push" && a.ops.size() == 1 && a.ops[0] == "hl" &&
+            b.mn == "ld" && b.ops.size() == 2 && b.ops[0] == "hl" &&
+            parseImmediate16(b.ops[1], value) && c.mn == "pop" &&
+            c.ops.size() == 1 && c.ops[0] == "de") {
+            lines[i].text = "        ex de, hl";
+            lines.erase(lines.begin() + i + 2);
+            stats.rewrites++;
+            stats.removed++;
+            return true;
+        }
+    }
+    return false;
+}
+
+// ld de,K; push de; ... (DE fully overwritten without reading K) ...; pop de
+// can simply load K after the region.  The old value is not needed until the
+// pop, so the stack round trip and its 21 cycles disappear.  This is the
+// constant-base rematerialisation pattern left after inline arithmetic; it
+// also applies to BC and HL.
+bool sinkConstantPairAcrossPushPop(std::vector<AsmLine>& lines,
+                                   OptimizeStats& stats) {
+    for (size_t i = 0; i + 2 < lines.size(); ++i) {
+        if (!lines[i].instruction || !lines[i + 1].instruction) continue;
+        Ins load, push;
+        if (!parseIns(lines[i].text, load) || !parseIns(lines[i + 1].text, push))
+            continue;
+        if (load.mn != "ld" || load.ops.size() != 2) continue;
+        const std::string& pair = load.ops[0];
+        if (pair != "bc" && pair != "de" && pair != "hl") continue;
+        int value = 0;
+        if (!parseImmediate16(load.ops[1], value) &&
+            !looksLikeLabel(load.ops[1]))
+            continue;
+        if (push.mn != "push" || push.ops.size() != 1 ||
+            push.ops[0] != pair)
+            continue;
+        uint32_t pairMask = pairMaskOf(pair);
+        uint32_t touched = 0;
+        bool ok = false;
+        size_t j = i + 2;
+        for (; j < lines.size(); ++j) {
+            if (!lines[j].instruction) break;
+            Ins in;
+            if (!parseIns(lines[j].text, in)) break;
+            if (in.mn == "pop" && in.ops.size() == 1 && in.ops[0] == pair) {
+                ok = true;
+                break;
+            }
+            if (in.mn == "push" || in.mn == "pop" || in.mn == "call" ||
+                in.mn == "ret" || in.mn == "reti" || in.mn == "retn" ||
+                in.mn == "jp" || in.mn == "jr" || in.mn == "djnz" ||
+                in.mn == "halt" || in.mn == "exx")
+                break;
+            uint32_t use = 0, def = 0;
+            if (!instructionRegisterEffects(lines[j].text, use, def))
+                break;
+            if (use & pairMask & ~touched) break;
+            touched |= def & pairMask;
+        }
+        if (!ok || !(touched == pairMask)) continue;
+        AsmLine moved = lines[i];
+        lines[j].text = moved.text;
+        // push/pop are a balanced pair; the load has been moved to the pop
+        // position, so only the original two leading lines are removed.
+        lines.erase(lines.begin() + i, lines.begin() + i + 2);
+        stats.rewrites++;
+        stats.removed += 2;
+        return true;
+    }
+    return false;
+}
+
+// ex de,hl followed by storing DE through a fixed address changes both pairs,
+// but the stored value is just the old HL.  If HL and DE are both dead after
+// the store, store HL directly and drop the EX.
+bool removeRedundantExStore(std::vector<AsmLine>& lines,
+                            OptimizeStats& stats) {
+    std::vector<uint32_t> liveOut;
+    bool haveLive = false;
+    for (size_t i = 0; i + 1 < lines.size(); ++i) {
+        if (!lines[i].instruction || !lines[i + 1].instruction) continue;
+        Ins a, b;
+        if (!parseIns(lines[i].text, a) || !parseIns(lines[i + 1].text, b))
+            continue;
+        if (a.mn != "ex" || a.ops.size() != 2 || a.ops[0] != "de" ||
+            a.ops[1] != "hl")
+            continue;
+        if (b.mn != "ld" || b.ops.size() != 2 || b.ops[1] != "de") continue;
+        std::string mem;
+        if (!isMemOperand(b.ops[0], mem)) continue;
+        std::string lm = lowerCopy(mem);
+        if (lm == "hl" || lm == "de" || lm == "bc" || lm == "ix" ||
+            lm == "iy" || lm.rfind("ix", 0) == 0 ||
+            lm.rfind("iy", 0) == 0 || lm.rfind("hl", 0) == 0 ||
+            lm.rfind("de", 0) == 0 || lm.rfind("bc", 0) == 0)
+            continue;
+        if (!haveLive) {
+            liveOut = computeLiveOut(lines);
+            haveLive = true;
+        }
+        if (liveOut[i + 1] &
+            (pairMaskOf("hl") | pairMaskOf("de")))
+            continue;
+        lines[i].text = "        ld " + b.ops[0] + ", hl";
+        lines.erase(lines.begin() + i + 1);
+        stats.rewrites++;
+        stats.removed++;
+        return true;
+    }
+    return false;
+}
+
+// ld de,256; ld hl,(m); add hl,de is a ZX Spectrum scanline step.  Adding
+// 0x100 only changes H, so use inc h and drop the constant (if DE is dead
+// after the addition).  Codegen-generated arithmetic does not consume flags
+// across IR operations, so the different flag result of inc h is safe here.
+bool foldAddHL256(std::vector<AsmLine>& lines, OptimizeStats& stats) {
+    std::vector<uint32_t> liveOut;
+    bool haveLive = false;
+    for (size_t i = 0; i + 2 < lines.size(); ++i) {
+        if (!lines[i].instruction || !lines[i + 1].instruction ||
+            !lines[i + 2].instruction)
+            continue;
+        Ins a, b, c;
+        if (!parseIns(lines[i].text, a) || !parseIns(lines[i + 1].text, b) ||
+            !parseIns(lines[i + 2].text, c))
+            continue;
+        int value = 0;
+        if (a.mn != "ld" || a.ops.size() != 2 || a.ops[0] != "de" ||
+            !parseImmediate16(a.ops[1], value) || value != 0x100)
+            continue;
+        std::string mem;
+        if (b.mn != "ld" || b.ops.size() != 2 || b.ops[0] != "hl" ||
+            !isMemOperand(b.ops[1], mem))
+            continue;
+        std::string lm = lowerCopy(mem);
+        if (lm == "hl" || lm == "de" || lm == "bc" || lm == "ix" ||
+            lm == "iy" || lm.rfind("ix", 0) == 0 ||
+            lm.rfind("iy", 0) == 0)
+            continue;
+        if (c.mn != "add" || c.ops.size() != 2 || c.ops[0] != "hl" ||
+            c.ops[1] != "de")
+            continue;
+        if (!haveLive) {
+            liveOut = computeLiveOut(lines);
+            haveLive = true;
+        }
+        if (liveOut[i + 2] & pairMaskOf("de")) continue;
+        lines[i] = lines[i + 1];
+        lines[i + 1].text = "        inc h";
+        lines.erase(lines.begin() + i + 2);
+        stats.rewrites++;
+        stats.removed++;
+        return true;
+    }
+    return false;
+}
+
+// A wrapper epilogue can restore saved registers between a final call and
+// RET: call f; pop ...; ret.  Restore them before jumping to f instead, which
+// turns the call/ret pair into a tail jump without disturbing the outer
+// return address.
+bool foldTailCallThroughPops(std::vector<AsmLine>& lines,
+                             OptimizeStats& stats) {
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].instruction) continue;
+        Ins call;
+        if (!parseIns(lines[i].text, call) || call.mn != "call" ||
+            call.ops.size() != 1 ||
+            call.ops[0].rfind("__c8_f_", 0) != 0)
+            continue;
+        std::vector<AsmLine> pops;
+        uint32_t popWrites = 0;
+        size_t j = i + 1;
+        bool foundRet = false;
+        while (j < lines.size() && lines[j].instruction) {
+            Ins in;
+            if (!parseIns(lines[j].text, in)) break;
+            if (in.mn == "pop" && in.ops.size() == 1) {
+                pops.push_back(lines[j]);
+                uint32_t u = 0, d = 0;
+                if (!instructionRegisterEffects(lines[j].text, u, d)) {
+                    popWrites = kAllRegs;
+                } else {
+                    popWrites |= d;
+                }
+                ++j;
+                continue;
+            }
+            if (in.mn == "ret" && in.ops.empty()) {
+                foundRet = true;
+                break;
+            }
+            break;
+        }
+        if (!foundRet) continue;
+        // The pops used to happen after the callee returned.  For a tail jump
+        // they happen before entering it, so they must not overwrite an
+        // argument register of the callee (notably pop af for an A argument).
+        if (!lines[i].callKnown || (popWrites & lines[i].callUse)) continue;
+        AsmLine jp = lines[i];
+        jp.text = "        jp " + call.ops[0];
+        jp.callKnown = false;
+        lines.erase(lines.begin() + i, lines.begin() + j + 1);
+        lines.insert(lines.begin() + i, pops.begin(), pops.end());
+        lines.insert(lines.begin() + i + (long long)pops.size(), jp);
+        stats.rewrites++;
+        stats.removed++;
+        return true;
+    }
+    return false;
+}
+
 // A push/pop pair around a straight-line sequence is only needed when the
 // restored pair is read afterward.  If liveness says it is dead at the pop,
 // drop both stack instructions; the code between them is otherwise unchanged.
@@ -2516,7 +2789,12 @@ bool removeDeadStackSaves(std::vector<AsmLine>& lines,
             if (!lines[k].instruction) {
                 std::string t = trim(lines[k].text);
                 if (t.empty() || t[0] == ';') continue;
-                if (!labelNameOf(t).empty()) prologuePush = true;
+                std::string label = labelNameOf(t);
+                // Wrapper saves live directly after a function entry label.
+                // Internal IR block labels are ordinary loop/branch targets;
+                // a push there is a scratch save, not an ABI prologue.
+                if (!label.empty() && label.rfind("__c8_L_", 0) != 0)
+                    prologuePush = true;
                 break;
             }
             Ins prev;
@@ -2567,7 +2845,20 @@ bool removeDeadStackSaves(std::vector<AsmLine>& lines,
             liveOut = computeLiveOut(lines);
             haveLive = true;
         }
-        if (liveOut[pop] & pairMaskOf(r)) continue;
+        if (liveOut[pop] & pairMaskOf(r)) {
+            // The push's own use can make the pair live through a loop
+            // back-edge even though the saved value is not needed at all.
+            // Re-check the CFG with this save/restore pair neutralized: if the
+            // pair is dead without them, removing both is valid.
+            std::vector<AsmLine> masked = lines;
+            masked[i].text = "        nop";
+            masked[i].callKnown = false;
+            masked[pop].text = "        nop";
+            masked[pop].callKnown = false;
+            liveOut = computeLiveOut(masked);
+            haveLive = false;
+            if (liveOut[pop] & pairMaskOf(r)) continue;
+        }
         lines.erase(lines.begin() + pop);
         lines.erase(lines.begin() + i);
         stats.rewrites++;
@@ -3347,10 +3638,16 @@ std::vector<AsmLine> optimizeAssembly(
         while (removeRetainedSpillPair(lines, stats)) changed = true;
         while (removeRedundantTempReloads(lines, stats)) changed = true;
         while (removeDeadStackSaves(lines, stats)) changed = true;
+        while (replacePairStackSwap(lines, stats)) changed = true;
+        while (sinkConstantPairAcrossPushPop(lines, stats)) changed = true;
+        while (removeRedundantExStore(lines, stats)) changed = true;
         if (!functionBody)
             while (threadOneTrampolineLabel(lines, stats)) changed = true;
+        if (!functionBody)
+            while (foldTailCallThroughPops(lines, stats)) changed = true;
         while (removeRepeatedLoadSubtract(lines, stats)) changed = true;
         while (removeDeadPairCopyBeforeStore(lines, stats)) changed = true;
+        while (foldAddHL256(lines, stats)) changed = true;
         std::vector<AsmLine> out;
         out.reserve(lines.size());
 

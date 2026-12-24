@@ -27,9 +27,6 @@ __c8_start:
 ; calc
 ; ---------------------------------------------------------------
 __c8_f_calc:
-        push af
-        push de
-        push bc
         inc hl
         inc hl
         inc hl
@@ -39,9 +36,6 @@ __c8_f_calc:
         ld hl, (__c8_t_calc_0)
         inc hl
         inc hl
-        pop bc
-        pop de
-        pop af
         ret
 
 ; ---------------------------------------------------------------

@@ -3464,7 +3464,7 @@ __c8_L_main_ir_499:
         jr nc, __c8_L_main_ir_502
         ld hl, (__c8_t_main_0)
         ld a, l
-        ld b, a
+        ld b, l
         call __c8_f_b_s8_10
         ld c, a
         ld a, 10
@@ -3607,8 +3607,7 @@ __c8_L_main_ir_516:
 __c8_L_main_ir_518:
         ld a, b
         call __c8_f_u8_255
-        ld d, h
-        ld e, l
+        ex de, hl
         ld a, 255
         ld (__c8_p_v_u8_c), a
         ld a, b

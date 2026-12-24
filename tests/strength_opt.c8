@@ -1,0 +1,78 @@
+// Constant multiply strength reduction and local 16-bit zero-fill loops.
+
+u8 buf[300];
+u8 copybuf[300];
+u8 out[64];
+
+void zero_buf(void) {
+    u16 i;
+    u8* p = buf;
+    for (i = 0; i < 277; i++) {
+        *p = 0;
+        p++;
+    }
+    p[0] = 0xA5;
+    p[1] = 0x5A;
+    p[2] = 0x69;
+}
+
+void copy_part(void) {
+    u16 i;
+    u8* s = buf;
+    u8* d = copybuf;
+    for (i = 0; i < 277; i++) {
+        *d = *s;
+        d++;
+        s++;
+    }
+    d[0] = 0x7E;
+    s[0] = 0x81;
+}
+
+u16 mulmodes(u16 x) {
+    return x * 1 + x * 2 + x * 3 + x * 5 + x * 7 +
+           x * 9 + x * 15 + x * 64 + x * 96;
+}
+
+u8 mulmodes8(u8 x) {
+    return (u8)(x * 1 + x * 2 + x * 3 + x * 5 + x * 7 +
+                x * 9 + x * 15 + x * 64 + x * 96);
+}
+
+void main(void) {
+    u16 i;
+    u16 r;
+    u8 b;
+
+    for (i = 0; i < 300; i++) buf[i] = 0xEE;
+    zero_buf();
+    out[0] = buf[0];
+    out[1] = buf[276];
+    out[2] = buf[277];
+    out[3] = buf[278];
+    out[4] = buf[279];
+    out[5] = buf[299];
+
+    copy_part();
+    out[6] = copybuf[0];
+    out[7] = copybuf[276];
+    out[8] = copybuf[277];
+    out[9] = buf[277];
+
+    r = mulmodes(0x0123);
+    out[10] = (u8)r;
+    out[11] = (u8)(r >> 8);
+    b = mulmodes8(0x25);
+    out[12] = b;
+    out[13] = (u8)(b + 0x10);
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

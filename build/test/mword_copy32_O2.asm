@@ -380,7 +380,6 @@ __c8_L_print_u_ir_37:
         ld a, b
         add a, 48
         call __c8_f_print_c
-        ld c, 1
 __c8_L_print_u_ir_38:
         ld hl, 48
         ld de, (__c8_t_print_u_0)
@@ -450,7 +449,6 @@ __c8_f_print_h:
         push bc
         ex de, hl
         ld l, d
-        ld h, 0
         srl l
         srl l
         srl l
@@ -465,10 +463,8 @@ __c8_f_print_h:
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
         pop de
         call __c8_f___zxio_hexdigit
         ld h, d
@@ -487,25 +483,18 @@ __c8_f_print_h:
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
         pop de
         call __c8_f___zxio_hexdigit
         ld bc, 15
-        ld h, d
-        ld l, e
-        push de
+        ex de, hl
         ld d, b
         ld e, c
         ld a, h
         and d
-        ld h, a
         ld a, l
         and e
-        ld l, a
-        pop de
         call __c8_f___zxio_hexdigit
         pop bc
         pop de
@@ -578,9 +567,7 @@ __c8_L_scroll_text_area_ir_53:
         jr nc, __c8_L_scroll_text_area_ir_56
         ld a, b
         call __c8_f_char_row_addr
-        ld d, h
-        ld e, l
-        ld (__c8_t_scroll_text_area_0), de
+        ld (__c8_t_scroll_text_area_0), hl
         ld a, b
         inc a
         call __c8_f_char_row_addr
@@ -594,9 +581,7 @@ __c8_L_scroll_text_area_ir_55:
 __c8_L_scroll_text_area_ir_56:
         ld a, 23
         call __c8_f_char_row_addr
-        ld d, h
-        ld e, l
-        ld (__c8_t_scroll_text_area_0), de
+        ld (__c8_t_scroll_text_area_0), hl
         ld c, 0
         jr __c8_L_scroll_text_area_ir_61
 __c8_L_scroll_text_area_ir_57:
@@ -606,9 +591,8 @@ __c8_L_scroll_text_area_ir_57:
         ld (__c8_p_copy_32_src), ix
         ld hl, (__c8_t_scroll_text_area_0)
         call __c8_f_copy_32
-        ld de, 256
         ld hl, (__c8_t_scroll_text_area_0)
-        add hl, de
+        inc h
         ld (__c8_t_scroll_text_area_0), hl
         ld de, 256
         push ix
@@ -643,12 +627,9 @@ __c8_L_scroll_text_area_ir_65:
         inc b
         jr __c8_L_scroll_text_area_ir_65
 __c8_L_scroll_text_area_ir_68:
-        ld de, 256
         ld hl, (__c8_t_scroll_text_area_0)
-        add hl, de
-        ld d, h
-        ld e, l
-        ld (__c8_t_scroll_text_area_0), de
+        inc h
+        ld (__c8_t_scroll_text_area_0), hl
         jr __c8_L_scroll_text_area_ir_63
 __c8_L_scroll_text_area_ir_69:
         ld a, b
@@ -1848,16 +1829,14 @@ __c8_f_mark_flat_range:
         pop af
         ret
 __c8_L_mark_flat_range_ir_221:
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_flat_line
         ex de, hl
         ld h, b
         ld l, c
         call __c8_f_flat_line
         ld (__c8_p_mark_dirty_range_last), hl
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_mark_dirty_range
         pop bc
         pop de
@@ -1902,9 +1881,7 @@ __c8_L_draw_text_row_ir_224:
         add hl, hl
         add hl, hl
         add hl, hl
-        ld d, h
-        ld e, l
-        ld (__c8_t_draw_text_row_4), de
+        ld (__c8_t_draw_text_row_4), hl
         ld a, b
         add a, 2
         ld (__c8_p_locate_y), a
@@ -1929,10 +1906,8 @@ __c8_L_draw_text_row_ir_225:
         jr c, __c8_L_draw_text_row_ir_229
         jr __c8_L_draw_text_row_ir_231
 __c8_L_draw_text_row_ir_227:
-        push hl
         ld hl, __c8_t_draw_text_row_25
         inc (hl)
-        pop hl
         jr __c8_L_draw_text_row_ir_225
 __c8_L_draw_text_row_ir_228:
         pop bc
@@ -1941,15 +1916,13 @@ __c8_L_draw_text_row_ir_228:
         pop af
         ret
 __c8_L_draw_text_row_ir_229:
-        ld de, __c8_g_line_text
-        push de
         ld a, (__c8_t_draw_text_row_25)
         ld d, 0
         ld e, a
         ld (__c8_t_draw_text_row_1), de
         ld hl, (__c8_t_draw_text_row_4)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         ld c, a
@@ -2422,22 +2395,18 @@ __c8_L_remove_line_ir_293:
         ld a, b
         cp 32
         jr nc, __c8_L_remove_line_ir_291
-        ld de, __c8_g_line_text
-        push de
         ld d, 0
         ld e, b
         ld (__c8_t_remove_line_1), de
         ld hl, (__c8_t_remove_line_5)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
-        ld de, __c8_g_line_text
-        push de
         ld de, (__c8_t_remove_line_1)
         ld hl, (__c8_t_remove_line_6)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         pop hl
@@ -2547,22 +2516,18 @@ __c8_L_insert_line_at_ir_304:
         ld a, b
         cp 32
         jr nc, __c8_L_insert_line_at_ir_302
-        ld de, __c8_g_line_text
-        push de
         ld d, 0
         ld e, b
         ld (__c8_t_insert_line_at_2), de
         ld hl, (__c8_t_insert_line_at_5)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
-        ld de, __c8_g_line_text
-        push de
         ld de, (__c8_t_insert_line_at_2)
         ld hl, (__c8_t_insert_line_at_6)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         pop hl
@@ -2745,8 +2710,6 @@ __c8_L_reflow_from_ir_324:
         pop de
         add hl, de
         push hl
-        ld de, __c8_g_line_text
-        push de
         ld hl, (__c8_t_reflow_from_1)
         add hl, hl
         add hl, hl
@@ -2755,7 +2718,7 @@ __c8_L_reflow_from_ir_324:
         add hl, hl
         ld de, (__c8_t_reflow_from_3)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         pop hl
@@ -2776,8 +2739,6 @@ __c8_L_reflow_from_ir_328:
         ld a, c
         cp d
         jr nc, __c8_L_reflow_from_ir_331
-        ld de, __c8_g_line_text
-        push de
         ld hl, (__c8_t_reflow_from_1)
         add hl, hl
         add hl, hl
@@ -2788,16 +2749,14 @@ __c8_L_reflow_from_ir_328:
         ld e, c
         add hl, de
         ld (__c8_t_reflow_from_3), hl
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
-        ld de, __c8_g_line_text
-        push de
         ld d, 0
         ld e, b
         ld hl, (__c8_t_reflow_from_3)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         pop hl
@@ -2912,13 +2871,11 @@ __c8_L_insert_char_cursor_ir_339:
         sbc hl, de
         jr c, __c8_L_insert_char_cursor_ir_342
         jr z, __c8_L_insert_char_cursor_ir_342
-        ld de, __c8_g_line_text
-        push de
         ld hl, (__c8_t_insert_char_cursor_3)
         ld de, (__c8_t_insert_char_cursor_5)
         add hl, de
         ld (__c8_t_insert_char_cursor_5), hl
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
         ld de, __c8_g_line_text
@@ -2936,12 +2893,10 @@ __c8_L_insert_char_cursor_ir_339:
         dec (hl)
         jr __c8_L_insert_char_cursor_ir_339
 __c8_L_insert_char_cursor_ir_342:
-        ld de, __c8_g_line_text
-        push de
         ld de, (__c8_t_insert_char_cursor_1)
         ld hl, (__c8_t_insert_char_cursor_3)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (__c8_t_insert_char_cursor_70)
         ld (hl), a
@@ -3021,8 +2976,6 @@ __c8_L_insert_char_cursor_ir_346:
         pop af
         ret
 __c8_L_insert_char_cursor_ir_344:
-        ld de, __c8_g_line_text
-        push de
         ld hl, (__c8_t_insert_char_cursor_0)
         add hl, hl
         add hl, hl
@@ -3032,7 +2985,7 @@ __c8_L_insert_char_cursor_ir_344:
         ld (__c8_t_insert_char_cursor_5), hl
         ld de, 31
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         ld c, a
@@ -3108,13 +3061,11 @@ __c8_L_insert_char_cursor_ir_349:
         sbc hl, de
         jr c, __c8_L_insert_char_cursor_ir_352
         jr z, __c8_L_insert_char_cursor_ir_352
-        ld de, __c8_g_line_text
-        push de
         ld hl, (__c8_t_insert_char_cursor_3)
         ld de, (__c8_t_insert_char_cursor_5)
         add hl, de
         ld (__c8_t_insert_char_cursor_5), hl
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
         ld de, __c8_g_line_text
@@ -3132,12 +3083,10 @@ __c8_L_insert_char_cursor_ir_349:
         dec (hl)
         jr __c8_L_insert_char_cursor_ir_349
 __c8_L_insert_char_cursor_ir_352:
-        ld de, __c8_g_line_text
-        push de
         ld de, (__c8_t_insert_char_cursor_1)
         ld hl, (__c8_t_insert_char_cursor_3)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (__c8_t_insert_char_cursor_70)
         ld (hl), a
@@ -3214,14 +3163,12 @@ __c8_L_insert_newline_cursor_ir_354:
         pop hl
         add hl, de
         push hl
-        ld de, __c8_g_line_text
-        push de
         ld de, (__c8_t_insert_newline_cursor_2)
         ld hl, (__c8_t_insert_newline_cursor_3)
         add hl, de
         ld de, (__c8_t_insert_newline_cursor_1)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         ld a, (hl)
         pop hl
@@ -3286,15 +3233,13 @@ __c8_L_insert_newline_cursor_ir_360:
         ld a, (__c8_t_insert_newline_cursor_36)
         cp c
         jr nc, __c8_L_insert_newline_cursor_ir_363
-        ld de, __c8_g_line_text
-        push de
         ld a, (__c8_t_insert_newline_cursor_36)
         ld d, 0
         ld e, a
         ld (__c8_t_insert_newline_cursor_2), de
         ld hl, (__c8_t_insert_newline_cursor_3)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
         ld de, __c8_g_scratch
@@ -3397,14 +3342,12 @@ __c8_L_delete_char_flat_ir_370:
         or a
         sbc hl, de
         jr nc, __c8_L_delete_char_flat_ir_373
-        ld de, __c8_g_line_text
-        push de
         ld d, 0
         ld e, b
         ld hl, (__c8_t_delete_char_flat_3)
         add hl, de
         ld (__c8_t_delete_char_flat_2), hl
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
         pop ix
@@ -3688,13 +3631,12 @@ __c8_L_after_cursor_move_ir_410:
         call __c8_f_mark_all_dirty
 __c8_L_after_cursor_move_ir_412:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_after_cursor_move_ir_413:
         call __c8_f_mark_dirty_line
         ld hl, (__c8_g_cur_line)
@@ -3703,8 +3645,7 @@ __c8_L_after_cursor_move_ir_413:
         cp 1
         jr nz, __c8_L_after_cursor_move_ir_415
         ld (__c8_p_mark_flat_range_hi), ix
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_mark_flat_range
         ld hl, (__c8_g_sel_hi)
         ld (__c8_p_mark_flat_range_hi), hl
@@ -4021,8 +3962,7 @@ __c8_f_go_home:
         ld (__c8_p_after_cursor_move_old_hi), ix
         ld (__c8_p_after_cursor_move_old_lo), bc
         ld (__c8_p_after_cursor_move_old_mode), a
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_after_cursor_move
         pop ix
         pop bc
@@ -4038,12 +3978,10 @@ __c8_f_go_end:
         push af
         push hl
         push de
-        push bc
         push ix
         ld hl, (__c8_g_cur_line)
         push hl
         ld a, (__c8_g_sel_mode)
-        ld b, a
         ld hl, (__c8_g_sel_lo)
         push hl
         ld ix, (__c8_g_sel_hi)
@@ -4063,7 +4001,6 @@ __c8_f_go_end:
         pop hl
         call __c8_f_after_cursor_move
         pop ix
-        pop bc
         pop de
         pop hl
         pop af
@@ -4096,10 +4033,9 @@ __c8_f_new_document:
         ld (__c8_g_find_hi), hl
         call __c8_f_mark_all_dirty
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 
 ; ---------------------------------------------------------------
 ; mark_selection
@@ -4186,12 +4122,11 @@ __c8_L_mark_selection_ir_461:
         call __c8_f_mark_all_dirty
 __c8_L_mark_selection_ir_464:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 
 ; ---------------------------------------------------------------
 ; clear_selection_and_mark
@@ -4252,12 +4187,11 @@ __c8_f_edit_insert_char:
         call __c8_f_mark_all_dirty
 __c8_L_edit_insert_char_ir_472:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_edit_insert_char_ir_473:
         ld a, c
         cp 32
@@ -4294,10 +4228,9 @@ __c8_f_edit_insert_newline:
         call __c8_f_mark_all_dirty
 __c8_L_edit_insert_newline_ir_480:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_edit_insert_newline_ir_481:
         call __c8_f_mark_dirty_from
         jr __c8_L_edit_insert_newline_ir_480
@@ -4335,22 +4268,20 @@ __c8_L_edit_backspace_ir_483:
         ld hl, (__c8_g_cur_line)
         call __c8_f_mark_dirty_line
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_edit_backspace_ir_485:
         call __c8_f_mark_all_dirty
 __c8_L_edit_backspace_ir_486:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_edit_backspace_ir_487:
         ld hl, (__c8_g_line_count)
         or a
@@ -4373,8 +4304,7 @@ __c8_L_edit_backspace_ir_491:
         ld hl, (__c8_g_cur_line)
         ex de, hl
 __c8_L_edit_backspace_ir_492:
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_mark_dirty_from
         jr __c8_L_edit_backspace_ir_486
 
@@ -4405,8 +4335,7 @@ __c8_L_delete_selection_fixed_ir_495:
         ld de, (__c8_t_delete_selection_fixed_1)
         or a
         sbc hl, de
-        ex de, hl
-        ld (__c8_t_delete_selection_fixed_2), de
+        ld (__c8_t_delete_selection_fixed_2), hl
         ld hl, (__c8_g_cur_line)
         ld b, h
         ld c, l
@@ -4418,8 +4347,7 @@ __c8_L_delete_selection_fixed_ir_495:
         ld (__c8_p_flat_pos_col), hl
         ld hl, (__c8_g_cur_line)
         call __c8_f_flat_pos
-        ex de, hl
-        ld (__c8_t_delete_selection_fixed_0), de
+        ld (__c8_t_delete_selection_fixed_0), hl
         ld hl, (__c8_t_delete_selection_fixed_2)
         ld a, h
         or l
@@ -4437,13 +4365,12 @@ __c8_L_delete_selection_fixed_ir_496:
         ld hl, (__c8_g_cur_line)
         call __c8_f_mark_dirty_line
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_delete_selection_fixed_ir_498:
         ld de, (__c8_t_delete_selection_fixed_2)
         ld hl, (__c8_t_delete_selection_fixed_3)
@@ -4468,8 +4395,7 @@ __c8_L_delete_selection_fixed_ir_501:
         ld de, (__c8_t_delete_selection_fixed_2)
         or a
         sbc hl, de
-        ex de, hl
-        ld (__c8_t_delete_selection_fixed_0), de
+        ld (__c8_t_delete_selection_fixed_0), hl
 __c8_L_delete_selection_fixed_ir_503:
         ld hl, (__c8_t_delete_selection_fixed_0)
         call __c8_f_flat_to_cursor
@@ -4489,8 +4415,7 @@ __c8_L_delete_selection_fixed_ir_504:
         sbc hl, de
         jr c, __c8_L_delete_selection_fixed_ir_506
         ld hl, (__c8_t_delete_selection_fixed_1)
-        ex de, hl
-        ld (__c8_t_delete_selection_fixed_0), de
+        ld (__c8_t_delete_selection_fixed_0), hl
 __c8_L_delete_selection_fixed_ir_506:
         jr __c8_L_delete_selection_fixed_ir_503
 __c8_L_delete_selection_fixed_ir_507:
@@ -4504,13 +4429,12 @@ __c8_L_delete_selection_fixed_ir_508:
         call __c8_f_mark_all_dirty
 __c8_L_delete_selection_fixed_ir_510:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_delete_selection_fixed_ir_511:
         ld hl, (__c8_t_delete_selection_fixed_0)
         call __c8_f_mark_dirty_from
@@ -4547,7 +4471,7 @@ __c8_L_copy_selection_fixed_ir_514:
         sbc hl, de
         ld b, h
         ld c, l
-        ld a, b
+        ld a, h
         or c
         jr z, __c8_L_copy_selection_fixed_ir_515
         ld (__c8_p_extract_range_end), ix
@@ -4555,11 +4479,9 @@ __c8_L_copy_selection_fixed_ir_514:
         ld l, e
         call __c8_f_extract_range
         ld ix, (__c8_g_cur_line)
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_flat_line
-        ld d, h
-        ld e, l
+        ex de, hl
         xor a
         ld (__c8_g_sel_mode), a
         call __c8_f_update_sel
@@ -4581,13 +4503,12 @@ __c8_L_copy_selection_fixed_ir_515:
         ld hl, (__c8_g_cur_line)
         call __c8_f_mark_dirty_line
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_copy_selection_fixed_ir_517:
         ld b, d
         ld c, e
@@ -4598,13 +4519,12 @@ __c8_L_copy_selection_fixed_ir_518:
         call __c8_f_mark_all_dirty
 __c8_L_copy_selection_fixed_ir_520:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_copy_selection_fixed_ir_521:
         ld h, b
         ld l, c
@@ -4638,10 +4558,8 @@ __c8_L_move_selection_fixed_ir_524:
         ld de, (__c8_t_move_selection_fixed_0)
         or a
         sbc hl, de
-        ld d, h
-        ld e, l
-        ld (__c8_t_move_selection_fixed_3), de
-        ld a, d
+        ld (__c8_t_move_selection_fixed_3), hl
+        ld a, h
         or l
         jr z, __c8_L_move_selection_fixed_ir_525
         ld hl, (__c8_t_move_selection_fixed_4)
@@ -4659,9 +4577,7 @@ __c8_L_move_selection_fixed_ir_524:
         ld (__c8_p_flat_pos_col), hl
         ld hl, (__c8_g_cur_line)
         call __c8_f_flat_pos
-        ld d, h
-        ld e, l
-        ld (__c8_t_move_selection_fixed_1), de
+        ld (__c8_t_move_selection_fixed_1), hl
         xor a
         ld (__c8_g_sel_mode), a
         call __c8_f_update_sel
@@ -4675,13 +4591,12 @@ __c8_L_move_selection_fixed_ir_525:
         ld hl, (__c8_g_cur_line)
         call __c8_f_mark_dirty_line
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_move_selection_fixed_ir_527:
         ld de, (__c8_t_move_selection_fixed_3)
         ld hl, (__c8_t_move_selection_fixed_5)
@@ -4706,8 +4621,7 @@ __c8_L_move_selection_fixed_ir_530:
         ld de, (__c8_t_move_selection_fixed_3)
         or a
         sbc hl, de
-        ex de, hl
-        ld (__c8_t_move_selection_fixed_1), de
+        ld (__c8_t_move_selection_fixed_1), hl
 __c8_L_move_selection_fixed_ir_532:
         ld hl, (__c8_t_move_selection_fixed_1)
         call __c8_f_flat_to_cursor
@@ -4729,8 +4643,7 @@ __c8_L_move_selection_fixed_ir_533:
         sbc hl, de
         jr c, __c8_L_move_selection_fixed_ir_535
         ld hl, (__c8_t_move_selection_fixed_0)
-        ex de, hl
-        ld (__c8_t_move_selection_fixed_1), de
+        ld (__c8_t_move_selection_fixed_1), hl
 __c8_L_move_selection_fixed_ir_535:
         jr __c8_L_move_selection_fixed_ir_532
 __c8_L_move_selection_fixed_ir_536:
@@ -4752,13 +4665,12 @@ __c8_L_move_selection_fixed_ir_539:
         call __c8_f_mark_all_dirty
 __c8_L_move_selection_fixed_ir_541:
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_move_selection_fixed_ir_542:
         ld hl, (__c8_t_move_selection_fixed_0)
         call __c8_f_mark_dirty_from
@@ -4824,22 +4736,18 @@ __c8_L_add_build_line_ir_547:
         ld a, c
         cp b
         jr nc, __c8_L_add_build_line_ir_550
-        ld de, __c8_g_line_text
-        push de
         ld d, 0
         ld e, c
         ld (__c8_t_add_build_line_0), de
         ld hl, (__c8_t_add_build_line_4)
         add hl, de
-        pop de
+        ld de, __c8_g_line_text
         add hl, de
         push hl
-        ld de, __c8_g_clip
-        push de
         ld de, (__c8_t_add_build_line_0)
         ld hl, (__c8_t_add_build_line_3)
         add hl, de
-        pop de
+        ld de, __c8_g_clip
         add hl, de
         ld a, (hl)
         pop hl
@@ -5482,10 +5390,8 @@ __c8_L_input_filename_ir_659:
         jr c, __c8_L_input_filename_ir_657
         jp __c8_L_input_filename_ir_633
 __c8_L_input_filename_ir_655:
-        push hl
         ld hl, __c8_g_file_len
         dec (hl)
-        pop hl
 __c8_L_input_filename_ir_656:
         jp __c8_L_input_filename_ir_633
 __c8_L_input_filename_ir_657:
@@ -5506,10 +5412,8 @@ __c8_L_input_filename_ir_662:
         add hl, de
         ld a, c
         ld (hl), a
-        push hl
         ld hl, __c8_g_file_len
         inc (hl)
-        pop hl
         jp __c8_L_input_filename_ir_633
 
 ; ---------------------------------------------------------------
@@ -5588,12 +5492,10 @@ __c8_L_input_search_ir_679:
         jr c, __c8_L_input_search_ir_682
         jr __c8_L_input_search_ir_665
 __c8_L_input_search_ir_680:
-        push hl
         ld hl, __c8_g_search_len
         dec (hl)
-        pop hl
 __c8_L_input_search_ir_681:
-        jp __c8_L_input_search_ir_665
+        jr __c8_L_input_search_ir_665
 __c8_L_input_search_ir_682:
         ld a, b
         cp 97
@@ -5612,10 +5514,8 @@ __c8_L_input_search_ir_687:
         add hl, de
         ld a, b
         ld (hl), a
-        push hl
         ld hl, __c8_g_search_len
         inc (hl)
-        pop hl
         jp __c8_L_input_search_ir_665
 
 ; ---------------------------------------------------------------
@@ -5772,13 +5672,11 @@ __c8_L_find_forward_ir_711:
         ld a, b
         cp c
         jr nc, __c8_L_find_forward_ir_713
-        ld de, __c8_g_clip
-        push de
         ld d, 0
         ld e, b
         ld hl, (__c8_t_find_forward_0)
         add hl, de
-        pop de
+        ld de, __c8_g_clip
         add hl, de
         ld a, (hl)
         ld c, a
@@ -5887,13 +5785,11 @@ __c8_L_find_backward_ir_731:
         ld a, b
         cp c
         jr nc, __c8_L_find_backward_ir_733
-        ld de, __c8_g_clip
-        push de
         ld d, 0
         ld e, b
         ld hl, (__c8_t_find_backward_0)
         add hl, de
-        pop de
+        ld de, __c8_g_clip
         add hl, de
         ld a, (hl)
         ld c, a
@@ -5956,9 +5852,7 @@ __c8_f_do_find:
         or a
         jr z, __c8_L_do_find_ir_744
         call __c8_f_serialize_document
-        ld d, h
-        ld e, l
-        ld (__c8_t_do_find_2), de
+        ld (__c8_t_do_find_2), hl
         ld a, (__c8_g_sel_mode)
         cp 2
         jr nz, __c8_L_do_find_ir_748
@@ -5991,12 +5885,11 @@ __c8_L_do_find_ir_744:
         ld a, 1
         ld (__c8_g_dirty_rows+21), a
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_do_find_ir_746:
         ld a, b
         or a
@@ -6012,19 +5905,16 @@ __c8_L_do_find_ir_748:
         ld (__c8_p_flat_pos_col), hl
         ld hl, (__c8_g_cur_line)
         call __c8_f_flat_pos
-        ex de, hl
-        ld (__c8_t_do_find_0), de
+        ld (__c8_t_do_find_0), hl
         jr __c8_L_do_find_ir_747
 __c8_L_do_find_ir_754:
         ld hl, (__c8_g_find_lo)
-        ex de, hl
-        ld (__c8_t_do_find_0), de
+        ld (__c8_t_do_find_0), hl
 __c8_L_do_find_ir_755:
         jr __c8_L_do_find_ir_747
 __c8_L_do_find_ir_756:
         ld hl, (__c8_g_find_hi)
-        ex de, hl
-        ld (__c8_t_do_find_0), de
+        ld (__c8_t_do_find_0), hl
         jr __c8_L_do_find_ir_755
 __c8_L_do_find_ir_757:
         ld hl, (__c8_t_do_find_0)
@@ -6096,24 +5986,22 @@ __c8_L_do_find_ir_765:
         ld a, 1
         ld (__c8_g_dirty_rows+21), a
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_do_find_ir_766:
         call __c8_f_mark_all_dirty
 __c8_L_do_find_ir_767:
         ld a, 1
         ld (__c8_g_dirty_rows+21), a
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 __c8_L_do_find_ir_768:
         ld hl, (__c8_t_do_find_5)
         call __c8_f_mark_dirty_line
@@ -6324,10 +6212,9 @@ __c8_f_show_help:
         call __c8_f_wait_any_key
         call __c8_f_mark_all_dirty
         call __c8_f_flush_dirty
-        call __c8_f_draw_status
         pop de
         pop af
-        ret
+        jp __c8_f_draw_status
 
 ; ---------------------------------------------------------------
 ; goto_line_dialog
@@ -6410,19 +6297,18 @@ __c8_L_goto_line_dialog_ir_785:
         jr z, __c8_L_goto_line_dialog_ir_789
         jp __c8_L_goto_line_dialog_ir_774
 __c8_L_goto_line_dialog_ir_787:
-        ld de, 10
         ld hl, (__c8_t_goto_line_dialog_0)
-        push bc
-        call __c8_mul16
-        pop bc
+        add hl, hl
+        add hl, hl
+        ld de, (__c8_t_goto_line_dialog_0)
+        add hl, de
+        add hl, hl
         ld a, b
         sub 48
         ld d, 0
         ld e, a
         add hl, de
-        ld d, h
-        ld e, l
-        ld (__c8_t_goto_line_dialog_0), de
+        ld (__c8_t_goto_line_dialog_0), hl
         ld c, 1
 __c8_L_goto_line_dialog_ir_788:
         jp __c8_L_goto_line_dialog_ir_774
@@ -6434,9 +6320,7 @@ __c8_L_goto_line_dialog_ir_789:
         ld de, 10
         ld hl, (__c8_t_goto_line_dialog_0)
         call __c8_divu16
-        ld d, h
-        ld e, l
-        ld (__c8_t_goto_line_dialog_0), de
+        ld (__c8_t_goto_line_dialog_0), hl
         ld c, 1
 __c8_L_goto_line_dialog_ir_792:
         jp __c8_L_goto_line_dialog_ir_774
@@ -6460,18 +6344,16 @@ __c8_L_goto_line_dialog_ir_796:
         ld (__c8_p_after_cursor_move_old_hi), ix
         ld (__c8_p_after_cursor_move_old_lo), bc
         ld (__c8_p_after_cursor_move_old_mode), a
-        ld h, d
-        ld l, e
+        ex de, hl
         call __c8_f_after_cursor_move
         ld a, 1
         ld (__c8_g_dirty_rows+21), a
-        call __c8_f_flush_dirty
         pop ix
         pop bc
         pop de
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 
 ; ---------------------------------------------------------------
 ; do_save
@@ -6491,10 +6373,9 @@ __c8_f_do_save:
         ld a, 1
         ld (__c8_g_dirty_rows+21), a
         call __c8_f_draw_status
-        call __c8_f_flush_dirty
         pop hl
         pop af
-        ret
+        jp __c8_f_flush_dirty
 
 ; ---------------------------------------------------------------
 ; do_load
@@ -6847,7 +6728,7 @@ __c8_L_main_ir_890:
 __c8_L_main_ir_892:
         ld a, b
         or a
-        jr nz, __c8_L_main_ir_906
+        jp nz, __c8_f_restore_keyboard
         jr __c8_L_main_ir_909
 __c8_L_main_ir_893:
         ld a, (__c8_t_main_0)
@@ -6905,9 +6786,6 @@ __c8_L_main_ir_905:
         ld a, (__c8_t_main_0)
         call __c8_f_handle_hotkey
         jr __c8_L_main_ir_904
-__c8_L_main_ir_906:
-        ld c, 1
-        jp __c8_f_restore_keyboard
 __c8_L_main_ir_908:
         ld a, 255
         ld (__c8_g_last_hot), a
@@ -6917,7 +6795,7 @@ __c8_L_main_ir_908:
 __c8_L_main_ir_909:
         ld a, e
         or a
-        jr nz, __c8_L_main_ir_906
+        jp nz, __c8_f_restore_keyboard
         jr __c8_L_main_ir_908
 __c8_L_main_ir_910:
         ld a, (__c8_t_main_1)
@@ -6992,23 +6870,6 @@ __c8_L_main_ir_933:
 ; ---------------------------------------------------------------
 ; runtime
 ; ---------------------------------------------------------------
-__c8_mul16:
-        ld (__c8_rt_mul_a), hl
-        ld hl, 0
-        ld b, 16
-__c8_mul16_loop:
-        add hl, hl
-        ex de, hl
-        add hl, hl
-        ex de, hl
-        jr nc, __c8_mul16_skip
-        push de
-        ld de, (__c8_rt_mul_a)
-        add hl, de
-        pop de
-__c8_mul16_skip:
-        djnz __c8_mul16_loop
-        ret
 __c8_divu16:
         ld bc, 0
         ld a, 16

@@ -63,7 +63,7 @@ __c8_f_addv:
 ; tail
 ; ---------------------------------------------------------------
 __c8_f_tail:
-        jr __c8_f_addv
+        jp __c8_f_addv
 
 ; ---------------------------------------------------------------
 ; main
@@ -183,7 +183,6 @@ __c8_L_main_ir_30:
 __c8_L_main_ir_31:
         ld a, d
         add a, 10
-        ld d, a
 __c8_L_main_ir_32:
         call __c8_f_put
         ld a, 10
@@ -194,13 +193,8 @@ __c8_L_main_ir_32:
         sub 3
         ld d, a
         call __c8_f_put
-        ld e, 2
-        push bc
-        push de
         ld a, d
-        call __c8_mul8
-        pop de
-        pop bc
+        add a, a
         ld d, a
         call __c8_f_put
         ld e, 5
@@ -340,10 +334,8 @@ __c8_L_main_shl_59:
 __c8_L_main_shlc_60:
         djnz __c8_L_main_shl_59
         pop bc
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
-        ld a, e
+        ld (__c8_t_main_0), hl
+        ld a, l
         call __c8_f_put
         ld hl, (__c8_t_main_0)
         sra h
@@ -396,18 +388,14 @@ __c8_L_main_shlc_60:
         push bc
         call __c8_divu16
         pop bc
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, l
         call __c8_f_put
         ld hl, (__c8_t_main_0)
         ld de, (__c8_t_main_2)
         push bc
         call __c8_modu16
         pop bc
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, l
         call __c8_f_put
         ld de, 65513
         ld (__c8_t_main_6), de
@@ -416,18 +404,14 @@ __c8_L_main_shlc_60:
         push bc
         call __c8_divs16
         pop bc
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, l
         call __c8_f_put
         ld de, (__c8_t_main_2)
         ld hl, (__c8_t_main_6)
         push bc
         call __c8_mods16
         pop bc
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, l
         call __c8_f_put
         ld hl, (__c8_t_main_0)
         ld a, h
@@ -437,7 +421,6 @@ __c8_L_main_shlc_60:
 __c8_L_main_ir_33:
         ld a, d
         add a, 20
-        ld d, a
         jp __c8_L_main_ir_32
 __c8_L_main_ir_34:
         ld a, 1
@@ -528,18 +511,6 @@ __c8_L_main_ir_51:
 ; ---------------------------------------------------------------
 ; runtime
 ; ---------------------------------------------------------------
-__c8_mul8:
-        ld d, a
-        xor a
-        ld b, 8
-__c8_mul8_loop:
-        add a, a
-        sla e
-        jr nc, __c8_mul8_skip
-        add a, d
-__c8_mul8_skip:
-        djnz __c8_mul8_loop
-        ret
 __c8_divu8:
         ld c, a
         ld d, 0

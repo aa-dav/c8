@@ -14,7 +14,8 @@ The project is under development. The tree currently contains:
 - `docs/CODEGEN_en.md` — the memory model, calling conventions, and code generation.
 - `src/` — the compiler.
 - `include/` — the `zxio.inc` library for text output and keyboard input.
-- `examples/` — examples: `hello.c8`, `snake.c8`, and the text editor `mword.c8`.
+- `examples/` — examples: `hello.c8`, `snake.c8`, the text editor `mword.c8`,
+  and the sprite-game prototype `game.c8`.
 - `tests/` — tests.
 
 ## Building
@@ -83,7 +84,7 @@ macro before parsing begins; without `=VALUE` its value is 1.
 A ready-made build example is `make hello`: it builds `hello.c8` in three
 variants, always with `-s`: `build/hello.*` (without optimization),
 `build/hello-O.*` (`-O -s`), and `build/hello-O2.*` (`-O2 -s`). `make snake` and
-`make mword` work the same way, and `make examples` builds all the examples. A
+`make mword` and `make game` work the same way, and `make examples` builds all the examples. A
 separate Makefile for the examples is in `examples/Makefile`.
 
 `examples/snake.c8` is a Snake game: a 32×22 field in rows 0…21,
@@ -92,6 +93,16 @@ every 4 frames. It is built like a regular example:
 
 ```sh
 ./build/c8c -O -s -C examples/snake.c8 -o build/snake.asm
+```
+
+`examples/game.c8` is a ZX Spectrum 48K game prototype: three rooms of
+16×10 metatiles, actor sprites flying diagonally and bouncing off walls, a
+pre-shifted sprite cache, and redraw of only the changed character cells.
+Its source tables are included from `examples/resources.inc`; Space switches
+the room. It is built in the same way:
+
+```sh
+./build/c8c -O -s -C examples/game.c8 -o build/game.asm
 ```
 
 The compiler writes `.asm`; at the end of the file are `savebin` (for
@@ -689,13 +700,15 @@ arrays), `tests/irsign16.c8` (sign checks against zero and negation),
 ZX Spectrum screen address calculation.
 `tests/member_array.c8` covers array fields of structs reached through a pointer
 and their decay to pointers in different contexts.
+`tests/strength_opt.c8` covers multiplication by constants and local fill/copy
+loops with a 16-bit counter.
 
 Builds without `-O` now also go through IR, but without the `-O` passes
-(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 56 tests
-it occupies 35939 bytes, with `-O` (without `IX`) 23486 bytes, with `-O2` (`IX` only
-when `BC`/`DE`/`HL` are not enough) 23354 bytes. `examples/hello.c8` weighs 1110
-bytes without `-O`, 826 with `-O`, 826 with `-O2` (without `-s`), 449/449 bytes with `-O -s`/
-`-O2 -s`; the TAP with `-O -s` is 535 bytes, with `-O2 -s` 535 bytes.
+(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 57 tests
+it occupies 36824 bytes, with `-O` (without `IX`) 23458 bytes, with `-O2` (`IX` only
+when `BC`/`DE`/`HL` are not enough) 23319 bytes. `examples/hello.c8` weighs 1110
+bytes without `-O`, 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/
+`-O2 -s`; the TAP with `-O -s` is 533 bytes, with `-O2 -s` 533 bytes.
 The allocator uses `A`, `B`, `C`, `D`, `E` and the pairs `BC`/`DE`/`HL`, taking
 clobber constraints into account; `IX` is available only as a reserve pair in `-O2`, while `IY`
 is deliberately reserved for the platform and the wrapper. The direct AST emitter has been removed,
@@ -709,7 +722,7 @@ the first 64 bytes of the window are compared against the reference
 `tests/expected/<name>.hex`. The generated test `.asm`/`.bin`/`.tap`
 files live in `build/test`, the optimized ones in `build/test/opt` and
 `build/test/opt2`; the tests are not mixed with the examples in `examples/`.
-There are currently 56 test programs in the suite.
+There are currently 57 test programs in the suite.
 
 ```sh
 make test                  # build + tests for code, .tap, -s, IX, CSE, macros, optimization forms, and -O2
