@@ -266,7 +266,7 @@ void hide_screen_attrs() {
 //   cell are 0x100 bytes apart, so p is incremented by 0x100 per byte.
 //   Character rows 20..23 (pixel rows 160..191) are not drawn, and
 //   attributes are never touched by this routine.  Must be called after
-//   unpack_room_tiles(); it does not validate tile indices.
+//   unpack_room_tiles(); it does not validate tile indices. 
 void draw_room_pixels() {
     u8 *src;
     u8 *tile;
