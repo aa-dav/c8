@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 3472
+        ld bc, 3469
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -246,6 +246,7 @@ __c8_f_draw_room_pixels:
         push hl
         push de
         push bc
+        push ix
         ld de, __c8_g_room_tiles
         ld (__c8_t_draw_room_pixels_0), de
         xor a
@@ -261,7 +262,8 @@ __c8_L_draw_room_pixels_ir_13:
         ld (__c8_p_screen_addr_y), a
         xor a
         call __c8_f_screen_addr
-        ld (__c8_t_draw_room_pixels_2), hl
+        push hl
+        pop ix
         ld c, 32
         jr __c8_L_draw_room_pixels_ir_17
 __c8_L_draw_room_pixels_ir_15:
@@ -270,6 +272,7 @@ __c8_L_draw_room_pixels_ir_15:
         ld (__c8_t_draw_room_pixels_1), a
         jr __c8_L_draw_room_pixels_ir_13
 __c8_L_draw_room_pixels_ir_16:
+        pop ix
         pop bc
         pop de
         pop hl
@@ -288,7 +291,8 @@ __c8_L_draw_room_pixels_ir_17:
         add hl, hl
         add hl, de
         ex de, hl
-        ld hl, (__c8_t_draw_room_pixels_2)
+        push ix
+        pop hl
         ld b, 8
         jr __c8_L_draw_room_pixels_ir_20
 __c8_L_draw_room_pixels_ir_18:
@@ -301,9 +305,7 @@ __c8_L_draw_room_pixels_ir_20:
         ld (hl), a
         inc h
         djnz __c8_L_draw_room_pixels_ir_20
-        ld hl, (__c8_t_draw_room_pixels_2)
-        inc hl
-        ld (__c8_t_draw_room_pixels_2), hl
+        inc ix
         jr __c8_L_draw_room_pixels_ir_18
 
 ; ---------------------------------------------------------------
@@ -326,23 +328,19 @@ __c8_f_apply_room_attrs:
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_apply_room_attrs_1), de
+        ld (__c8_t_apply_room_attrs_0), de
         ld de, 22528
-        ld (__c8_t_apply_room_attrs_3), de
-        ld a, 10
-        ld (__c8_t_apply_room_attrs_0), a
+        ld (__c8_t_apply_room_attrs_2), de
+        ld c, 10
 __c8_L_apply_room_attrs_ir_24:
         ld de, 32
-        ld hl, (__c8_t_apply_room_attrs_3)
+        ld hl, (__c8_t_apply_room_attrs_2)
         add hl, de
-        ld (__c8_t_apply_room_attrs_5), hl
+        ld (__c8_t_apply_room_attrs_3), hl
         ld b, 16
         jr __c8_L_apply_room_attrs_ir_27
 __c8_L_apply_room_attrs_ir_25:
-        ld hl, __c8_t_apply_room_attrs_0
-        dec (hl)
-        ld a, (hl)
-        or a
+        dec c
         jr nz, __c8_L_apply_room_attrs_ir_24
         pop bc
         pop de
@@ -350,10 +348,10 @@ __c8_L_apply_room_attrs_ir_25:
         pop af
         ret
 __c8_L_apply_room_attrs_ir_27:
-        ld hl, (__c8_t_apply_room_attrs_1)
+        ld hl, (__c8_t_apply_room_attrs_0)
         ld a, (hl)
         inc hl
-        ld (__c8_t_apply_room_attrs_1), hl
+        ld (__c8_t_apply_room_attrs_0), hl
         ld d, 0
         ld e, a
         ld h, d
@@ -369,28 +367,28 @@ __c8_L_apply_room_attrs_ir_27:
         ex de, hl
         ld a, (de)
         inc de
+        ld hl, (__c8_t_apply_room_attrs_2)
+        ld (hl), a
+        inc hl
+        ld (__c8_t_apply_room_attrs_2), hl
+        ld a, (de)
+        inc de
+        ld (hl), a
+        inc hl
+        ld (__c8_t_apply_room_attrs_2), hl
+        ld a, (de)
+        inc de
         ld hl, (__c8_t_apply_room_attrs_3)
         ld (hl), a
         inc hl
         ld (__c8_t_apply_room_attrs_3), hl
         ld a, (de)
-        inc de
         ld (hl), a
         inc hl
         ld (__c8_t_apply_room_attrs_3), hl
-        ld a, (de)
-        inc de
-        ld hl, (__c8_t_apply_room_attrs_5)
-        ld (hl), a
-        inc hl
-        ld (__c8_t_apply_room_attrs_5), hl
-        ld a, (de)
-        ld (hl), a
-        inc hl
-        ld (__c8_t_apply_room_attrs_5), hl
         djnz __c8_L_apply_room_attrs_ir_27
-        ld hl, (__c8_t_apply_room_attrs_5)
-        ld (__c8_t_apply_room_attrs_3), hl
+        ld hl, (__c8_t_apply_room_attrs_3)
+        ld (__c8_t_apply_room_attrs_2), hl
         jr __c8_L_apply_room_attrs_ir_25
 
 ; ---------------------------------------------------------------
@@ -617,8 +615,8 @@ __c8_f_draw_actors:
         inc hl
         ld d, (hl)
         ld (__c8_t_draw_actors_0), de
-        ld de, 2
         pop hl
+        ld de, 2
         add hl, de
         ld a, (hl)
         ld b, a
@@ -2154,15 +2152,11 @@ __c8_t_draw_room_pixels_0:
     ds 2
 __c8_t_draw_room_pixels_1:
     ds 1
-__c8_t_draw_room_pixels_2:
-    ds 2
 __c8_t_apply_room_attrs_0:
-    ds 1
-__c8_t_apply_room_attrs_1:
+    ds 2
+__c8_t_apply_room_attrs_2:
     ds 2
 __c8_t_apply_room_attrs_3:
-    ds 2
-__c8_t_apply_room_attrs_5:
     ds 2
 __c8_t_draw_sprite_0:
     ds 1

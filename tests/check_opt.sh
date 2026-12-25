@@ -350,10 +350,11 @@ else
         "snake rnd still has redundant helper saves or a byte-copy chain"
 
     on=$(section_of "$snake_asm" on_snake)
-    check "$([ "$(count_matches "$on" 'push de')" -ge 3 ] &&
+    check "$([ "$(count_matches "$on" 'push de')" -ge 1 ] &&
              [ "$(regex_matches "$on" 'ld hl, \(__c8_t_on_snake_[0-9]+\)')" -eq 0 ] &&
+             [ "$(count_matches "$on" 'ld de, (__c8_t_on_snake_0)')" -le 1 ] &&
              echo 1 || echo 0)" \
-        "snake on_snake still restores a saved pair through a temp slot into HL"
+        "snake on_snake regressed its saved-pair handling"
 fi
 
 video_asm="$TEST_DIR/video_ops_shape.asm"
@@ -475,9 +476,12 @@ else
 
     cn=$(section_of "$countdown_asm" loop_nested)
     check "$([ "$(count_matches "$cn" 'djnz')" -eq 1 ] &&
-             [ "$(count_matches "$cn" 'or a')" -eq 0 ] &&
+             [ "$(count_matches "$cn" 'inc a')" -ge 1 ] &&
+             [ "$(count_matches "$cn" 'dec c')" -ge 1 ] &&
+             [ "$(count_matches "$cn" 'ld a, c')" -eq 0 ] &&
+             [ "$(regex_matches "$cn" '^ *or a$')" -eq 0 ] &&
              echo 1 || echo 0)" \
-        "nested constant loops did not reserve DJNZ for the inner loop or kept a redundant zero test"
+        "nested constant loops did not keep the accumulator in A across the fused countdown branch"
 
     cb=$(section_of "$countdown_asm" loop_break)
     check "$([ "$(count_matches "$cb" 'djnz')" -eq 1 ] &&

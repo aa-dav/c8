@@ -316,6 +316,8 @@ void addOperandForbiddenRegs(const Inst& in,
 
 }  // namespace
 
+uint32_t clobberMask(const Inst& in) { return instClobberMask(in); }
+
 bool clobbersHL(const Inst& in) {
     const uint32_t hl = (1u << (int)Reg::H) | (1u << (int)Reg::L) |
                         (1u << (int)Reg::HL);
@@ -698,6 +700,13 @@ bool allocate(const Function& function, std::vector<Reg>& assignment,
                     if (in.uses.size() >= 1)
                         setHint(in.uses[0], Reg::HL);
                     defHint(Reg::HL);
+                    break;
+                case Op::IncDecBranch8:
+                    // Keep A free for the accumulator that this fused branch
+                    // no longer clobbers.  C is the natural loop-counter
+                    // register when B is already holding an inner DJNZ.
+                    if (in.uses.size() >= 1)
+                        setHint(in.uses[0], Reg::C);
                     break;
                 case Op::Add8:
                 case Op::And8:

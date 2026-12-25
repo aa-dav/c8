@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 46
+        ld bc, 44
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -62,17 +62,15 @@ __c8_L_main_ir_6:
         ld a, b
         cp 16
         jr nc, __c8_L_main_ir_9
-        ld de, __c8_g_out
-        ld (__c8_t_main_1), de
         ld d, 0
         ld e, b
-        ld hl, (__c8_t_main_1)
+        ld hl, __c8_g_out
         add hl, de
-        ld (__c8_t_main_2), hl
+        ld (__c8_t_main_1), hl
         ld hl, __c8_g_buf
         add hl, de
         ld a, (hl)
-        ld hl, (__c8_t_main_2)
+        ld hl, (__c8_t_main_1)
         ld (hl), a
         inc b
         jr __c8_L_main_ir_6
@@ -101,8 +99,6 @@ __c8_g_buf:
 __c8_g_out:
     ds 16
 __c8_t_main_1:
-    ds 2
-__c8_t_main_2:
     ds 2
 __c8_rt_mul_a:
     ds 2

@@ -63,6 +63,7 @@ enum class Op : uint8_t {
     Dec16,          // uses[0] = uses[0] - 1, result in defs[0]
     Inc8,           // byte uses[0] + 1, result in defs[0]
     Dec8,           // byte uses[0] - 1, result in defs[0]
+    IncDecBranch8,  // in-place uses[0]/defs[0] += imm (±1); branch on Z
     Djnz,           // decrement uses[0] (B) and branch to target
 
     // Scalar byte-expression subset used by the general byte backend.
@@ -99,6 +100,7 @@ enum class Op : uint8_t {
 
     // Scalar 16-bit-expression subset used by the word backend.
     Move16,         // defs[0] = uses[0]
+    Exchange16,     // defs[0] = old uses[0]; source pair is dead afterwards
     Add16,          // defs[0] = uses[0] + uses[1]
     Add16HighImm,   // defs[0] = uses[0] + imm*256 (imm in -4..-1,1..4)
     Sub16,          // defs[0] = uses[0] - uses[1]
@@ -200,6 +202,7 @@ std::string regName(Reg reg);
 bool isPair(Reg reg);
 bool clobbersA(const Inst& in);
 bool clobbersHL(const Inst& in);
+uint32_t clobberMask(const Inst& in);
 
 }  // namespace ir
 }  // namespace c8

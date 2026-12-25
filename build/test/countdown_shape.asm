@@ -95,19 +95,18 @@ __c8_L_loop16_after_ir_13:
 ; ---------------------------------------------------------------
 __c8_f_loop_nested:
         push bc
-        ld c, 0
-        ld a, 4
+        xor a
+        ld c, 4
 __c8_L_loop_nested_ir_17:
         ld b, 3
         jr __c8_L_loop_nested_ir_20
 __c8_L_loop_nested_ir_18:
-        dec a
+        dec c
         jr nz, __c8_L_loop_nested_ir_17
-        ld a, c
         pop bc
         ret
 __c8_L_loop_nested_ir_20:
-        inc c
+        inc a
         djnz __c8_L_loop_nested_ir_20
         jr __c8_L_loop_nested_ir_18
 

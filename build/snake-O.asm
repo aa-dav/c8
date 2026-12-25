@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 547
+        ld bc, 543
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -448,21 +448,17 @@ __c8_L_on_snake_ir_50:
         ld a, (__c8_t_on_snake_5)
         cp d
         jr nc, __c8_L_on_snake_ir_52
-        ld de, __c8_g_snake_x
-        push de
         ld a, (__c8_t_on_snake_6)
         ld d, 0
         ld e, a
         ld (__c8_t_on_snake_0), de
-        pop hl
+        ld hl, __c8_g_snake_x
         add hl, de
         ld a, (hl)
         cp b
         jr nz, __c8_L_on_snake_ir_54
-        ld de, __c8_g_snake_y
-        push de
         ld de, (__c8_t_on_snake_0)
-        pop hl
+        ld hl, __c8_g_snake_y
         add hl, de
         ld a, (hl)
         cp c
@@ -617,24 +613,20 @@ __c8_f_step:
 __c8_L_step_ir_64:
         ld a, (__c8_g_next_dir)
         ld (__c8_g_dir), a
-        ld de, __c8_g_snake_x
-        push de
+        ld hl, __c8_g_snake_x
         ld a, (__c8_g_head_idx)
         ld d, 0
         ld e, a
-        pop hl
         add hl, de
         ld a, (hl)
-        ld (__c8_t_step_24), a
-        ld de, __c8_g_snake_y
-        push de
+        ld b, a
+        ld hl, __c8_g_snake_y
         ld a, (__c8_g_head_idx)
         ld d, 0
         ld e, a
-        pop hl
         add hl, de
         ld a, (hl)
-        ld (__c8_t_step_25), a
+        ld c, a
         ld a, (__c8_g_dir)
         or a
         jr z, __c8_L_step_ir_80
@@ -680,29 +672,25 @@ __c8_L_step_ir_75:
 __c8_L_step_ir_78:
         jr __c8_L_step_ir_74
 __c8_L_step_ir_80:
-        ld hl, __c8_t_step_25
-        dec (hl)
+        dec c
 __c8_L_step_ir_81:
-        ld a, (__c8_t_step_24)
+        ld a, b
         cp 1
         jr c, __c8_L_step_ir_89
         jr __c8_L_step_ir_93
 __c8_L_step_ir_83:
-        ld hl, __c8_t_step_24
-        inc (hl)
+        inc b
 __c8_L_step_ir_84:
         jr __c8_L_step_ir_81
 __c8_L_step_ir_85:
         ld a, (__c8_g_dir)
         cp 2
         jr nz, __c8_L_step_ir_88
-        ld hl, __c8_t_step_25
-        inc (hl)
+        inc c
 __c8_L_step_ir_87:
         jr __c8_L_step_ir_84
 __c8_L_step_ir_88:
-        ld hl, __c8_t_step_24
-        dec (hl)
+        dec b
         jr __c8_L_step_ir_87
 __c8_L_step_ir_89:
         ld a, 1
@@ -713,25 +701,25 @@ __c8_L_step_ir_89:
         pop af
         ret
 __c8_L_step_ir_90:
-        ld a, (__c8_t_step_25)
+        ld a, c
         ld (__c8_p_on_snake_y), a
-        ld a, (__c8_t_step_24)
+        ld a, b
         call __c8_f_on_snake
         or a
         jr nz, __c8_L_step_ir_94
         jr __c8_L_step_ir_95
 __c8_L_step_ir_91:
-        ld a, (__c8_t_step_25)
+        ld a, c
         cp 21
         jr nc, __c8_L_step_ir_89
         jr __c8_L_step_ir_90
 __c8_L_step_ir_92:
-        ld a, (__c8_t_step_25)
+        ld a, c
         cp 2
         jr c, __c8_L_step_ir_89
         jr __c8_L_step_ir_91
 __c8_L_step_ir_93:
-        ld a, (__c8_t_step_24)
+        ld a, b
         cp 31
         jr nc, __c8_L_step_ir_89
         jr __c8_L_step_ir_92
@@ -745,71 +733,64 @@ __c8_L_step_ir_94:
         ret
 __c8_L_step_ir_95:
         ld a, (__c8_g_food_x)
-        ld b, a
-        ld a, (__c8_t_step_24)
-        cp b
+        ld d, a
+        ld a, b
+        cp d
         jr nz, __c8_L_step_ir_97
         ld a, (__c8_g_food_y)
-        ld b, a
-        ld a, (__c8_t_step_25)
-        cp b
+        ld d, a
+        ld a, c
+        cp d
         jr nz, __c8_L_step_ir_97
-        ld b, 1
+        ld a, 1
+        ld (__c8_t_step_0), a
         jr __c8_L_step_ir_98
 __c8_L_step_ir_97:
-        ld b, 0
+        xor a
+        ld (__c8_t_step_0), a
 __c8_L_step_ir_98:
         ld a, (__c8_g_head_idx)
-        ld c, a
+        ld (__c8_t_step_1), a
         ld a, (__c8_g_head_idx)
         inc a
         and 255
         ld (__c8_g_head_idx), a
-        ld de, __c8_g_snake_x
-        push de
+        ld hl, __c8_g_snake_x
         ld a, (__c8_g_head_idx)
         ld d, 0
         ld e, a
-        pop hl
         add hl, de
-        ld a, (__c8_t_step_24)
+        ld a, b
         ld (hl), a
-        ld de, __c8_g_snake_y
-        push de
+        ld hl, __c8_g_snake_y
         ld a, (__c8_g_head_idx)
         ld d, 0
         ld e, a
-        pop hl
         add hl, de
-        ld a, (__c8_t_step_25)
+        ld a, c
         ld (hl), a
         ld hl, __c8_g_snake_len
         inc (hl)
         ld a, 111
         ld (__c8_p_put_char_c), a
-        ld de, __c8_g_snake_y
-        push de
+        ld hl, __c8_g_snake_y
+        ld a, (__c8_t_step_1)
         ld d, 0
-        ld e, c
-        ld (__c8_t_step_1), de
-        pop hl
+        ld e, a
         add hl, de
         ld a, (hl)
         ld (__c8_p_put_char_y), a
-        ld de, __c8_g_snake_x
-        push de
-        ld de, (__c8_t_step_1)
-        pop hl
+        ld hl, __c8_g_snake_x
         add hl, de
         ld a, (hl)
         call __c8_f_put_char
         ld a, 79
         ld (__c8_p_put_char_c), a
-        ld a, (__c8_t_step_25)
+        ld a, c
         ld (__c8_p_put_char_y), a
-        ld a, (__c8_t_step_24)
-        call __c8_f_put_char
         ld a, b
+        call __c8_f_put_char
+        ld a, (__c8_t_step_0)
         or a
         jr z, __c8_L_step_ir_102
         ld hl, (__c8_g_score)
@@ -826,21 +807,17 @@ __c8_L_step_ir_101:
 __c8_L_step_ir_102:
         ld a, 32
         ld (__c8_p_put_char_c), a
-        ld de, __c8_g_snake_y
-        push de
+        ld hl, __c8_g_snake_y
         ld a, (__c8_g_tail_idx)
         ld d, 0
         ld e, a
-        pop hl
         add hl, de
         ld a, (hl)
         ld (__c8_p_put_char_y), a
-        ld de, __c8_g_snake_x
-        push de
+        ld hl, __c8_g_snake_x
         ld a, (__c8_g_tail_idx)
         ld d, 0
         ld e, a
-        pop hl
         add hl, de
         ld a, (hl)
         call __c8_f_put_char
@@ -1005,11 +982,9 @@ __c8_t_on_snake_5:
     ds 1
 __c8_t_on_snake_6:
     ds 1
-__c8_t_step_1:
-    ds 2
-__c8_t_step_24:
+__c8_t_step_0:
     ds 1
-__c8_t_step_25:
+__c8_t_step_1:
     ds 1
 __c8_rt_mul_a:
     ds 2

@@ -104,6 +104,8 @@ __c8_f_main:
         call __c8_f_fill_arr
         ld hl, (__c8_g_p)
         call __c8_f_get_arr
+        ex de, hl
+        ex de, hl
         ld a, (hl)
         ld (__c8_g_out), a
         ld bc, 7
@@ -120,11 +122,12 @@ __c8_f_main:
         inc hl
         ld de, 2
         add hl, de
-        ld d, h
-        ld e, l
+        ex de, hl
         ld a, (de)
         ld (__c8_g_out+3), a
         ld bc, 3
+        ld h, d
+        ld l, e
         add hl, bc
         ld a, (hl)
         ld (__c8_g_out+4), a
@@ -174,7 +177,9 @@ __c8_L_main_ir_13:
         ld (__c8_g_out+9), a
         ld hl, (__c8_g_p)
         inc hl
+        ex de, hl
         ld bc, 3
+        ex de, hl
         add hl, bc
         ld (hl), 68
         ld a, (__c8_g_s+4)

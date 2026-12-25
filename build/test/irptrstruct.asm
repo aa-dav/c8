@@ -110,16 +110,16 @@ __c8_L_step_ir_2:
 __c8_f_main:
 __c8_L_main_ir_3:
         xor a
-        ld (__c8_t_main_6), a
+        ld (__c8_t_main_5), a
         jp __c8_L_main_ir_4
 __c8_L_main_ir_4:
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         cp 4
         jp c, __c8_L_main_ir_5
         jp __c8_L_main_ir_7
 __c8_L_main_ir_5:
         ld de, __c8_g_arr
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         ld h, 0
         ld l, a
         ld bc, 4
@@ -136,11 +136,11 @@ __c8_L_main_ir_5:
         ld l, e
         add hl, bc
         ld b, 10
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         add a, b
         ld (hl), a
         ld de, __c8_g_arr
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         ld h, 0
         ld l, a
         ld bc, 4
@@ -159,7 +159,7 @@ __c8_L_main_ir_5:
         ld bc, 1
         add hl, bc
         ld b, 1
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         add a, b
         ld d, 0
         ld e, a
@@ -167,7 +167,7 @@ __c8_L_main_ir_5:
         inc hl
         ld (hl), d
         ld de, __c8_g_arr
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         ld h, 0
         ld l, a
         ld bc, 4
@@ -186,14 +186,14 @@ __c8_L_main_ir_5:
         ld bc, 3
         add hl, bc
         ld b, 20
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         add a, b
         ld (hl), a
         jp __c8_L_main_ir_6
 __c8_L_main_ir_6:
-        ld a, (__c8_t_main_6)
+        ld a, (__c8_t_main_5)
         inc a
-        ld (__c8_t_main_6), a
+        ld (__c8_t_main_5), a
         jp __c8_L_main_ir_4
 __c8_L_main_ir_7:
         ld de, __c8_g_arr
@@ -285,8 +285,6 @@ __c8_L_main_ir_7:
         ld (hl), a
         ld de, 3
         ld (__c8_t_main_0), de
-        ld de, __c8_g_arr
-        ld (__c8_t_main_2), de
         ld de, 4
         ld hl, (__c8_t_main_0)
         push bc
@@ -296,7 +294,7 @@ __c8_L_main_ir_7:
         pop bc
         ld d, h
         ld e, l
-        ld hl, (__c8_t_main_2)
+        ld hl, __c8_g_arr
         add hl, de
         ld d, h
         ld e, l
@@ -497,7 +495,7 @@ __c8_t_main_0:
     ds 2
 __c8_t_main_2:
     ds 2
-__c8_t_main_6:
+__c8_t_main_5:
     ds 1
 __c8_rt_mul_a:
     ds 2

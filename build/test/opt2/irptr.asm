@@ -230,8 +230,9 @@ __c8_f_main:
         ld (__c8_g_out+18), a
         ld hl, __c8_g_words
         call __c8_f_skip
-        ld d, h
-        ld e, l
+        ex de, hl
+        ld h, d
+        ld l, e
         ld a, (hl)
         inc hl
         ld h, (hl)

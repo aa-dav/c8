@@ -641,21 +641,17 @@ __c8_L_on_snake_ir_61:
         ld a, (__c8_t_on_snake_5)
         cp d
         jr nc, __c8_L_on_snake_ir_63
-        ld de, __c8_g_snake_x
-        push de
         ld a, (__c8_t_on_snake_6)
         ld d, 0
         ld e, a
         ld (__c8_t_on_snake_0), de
-        pop hl
+        ld hl, __c8_g_snake_x
         add hl, de
         ld a, (hl)
         cp b
         jr nz, __c8_L_on_snake_ir_65
-        ld de, __c8_g_snake_y
-        push de
         ld de, (__c8_t_on_snake_0)
-        pop hl
+        ld hl, __c8_g_snake_y
         add hl, de
         ld a, (hl)
         cp c

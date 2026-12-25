@@ -67,6 +67,8 @@ private:
     bool foldIRByteExtracts(ir::Function& function);
     bool foldPostIncrements(ir::Function& function);
     bool foldPointerPostIncrement(ir::Function& function);
+    bool foldIncDecBranches(ir::Function& function);
+    bool foldTempCopyForward(ir::Function& function);
     void collectAsmSymbols(Stmt* s, std::unordered_map<std::string, Symbol*>& out);
     void emitData();
     void emitBss();

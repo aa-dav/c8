@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 197
+        ld bc, 193
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -117,27 +117,24 @@ __c8_f_countcopy:
         push de
         push bc
         ld de, __c8_g_dst
-        ld (__c8_t_countcopy_1), de
-        ld de, __c8_g_src
-        ld bc, (__c8_t_countcopy_1)
+        ld bc, __c8_g_src
         push bc
         push de
-        ex de, hl
-        ld d, b
-        ld e, c
+        ld h, b
+        ld l, c
         ld bc, 6
         ldir
         pop de
         pop bc
-        ld bc, 6
-        ld hl, (__c8_t_countcopy_1)
-        add hl, bc
-        push hl
-        ex de, hl
-        add hl, bc
+        ld de, 6
+        ld hl, __c8_g_dst
+        add hl, de
+        ld b, h
+        ld c, l
+        ld hl, __c8_g_src
+        add hl, de
         ld a, 170
-        pop hl
-        ld (hl), a
+        ld (bc), a
         ld a, 6
         pop bc
         pop de
@@ -841,8 +838,6 @@ __c8_p_pick2_b:
 __c8_l_main_words_32:
     ds 6
 __c8_l_main_bbuf_38:
-    ds 2
-__c8_t_countcopy_1:
     ds 2
 __c8_rt_mul_a:
     ds 2

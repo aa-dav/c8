@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 686
+        ld bc, 684
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -67,10 +67,8 @@ __c8_f_copy_part:
         push hl
         push de
         push bc
-        ld de, __c8_g_buf
-        ld (__c8_t_copy_part_0), de
         ld de, __c8_g_copybuf
-        ld bc, (__c8_t_copy_part_0)
+        ld bc, __c8_g_buf
         push bc
         push de
         ld h, b
@@ -83,7 +81,7 @@ __c8_f_copy_part:
         ex de, hl
         add hl, bc
         ex de, hl
-        ld hl, (__c8_t_copy_part_0)
+        ld hl, __c8_g_buf
         add hl, bc
         ld a, 126
         ld (de), a
@@ -322,8 +320,6 @@ __c8_g_copybuf:
     ds 300
 __c8_g_out:
     ds 64
-__c8_t_copy_part_0:
-    ds 2
 __c8_rt_mul_a:
     ds 2
 __c8_rt_cnt:

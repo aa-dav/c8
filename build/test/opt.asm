@@ -365,8 +365,6 @@ __c8_L_main_shlc_56:
         ld hl, 512
         ld (__c8_t_main_0), hl
         ld hl, (__c8_t_main_0)
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
         push bc
         ld b, d
         inc b

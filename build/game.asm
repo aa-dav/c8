@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 3484
+        ld bc, 3482
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -439,8 +439,6 @@ __c8_f_apply_room_attrs:
         push de
         push bc
 __c8_L_apply_room_attrs_ir_26:
-        ld de, __c8_g_rooms
-        ld (__c8_t_apply_room_attrs_0), de
         ld h, 0
         ld l, a
         ld de, 5
@@ -451,7 +449,7 @@ __c8_L_apply_room_attrs_ir_26:
         pop bc
         ld d, h
         ld e, l
-        ld hl, (__c8_t_apply_room_attrs_0)
+        ld hl, __c8_g_rooms
         add hl, de
         ld e, (hl)
         inc hl
@@ -473,7 +471,7 @@ __c8_L_apply_room_attrs_ir_28:
         add hl, bc
         ld d, h
         ld e, l
-        ld (__c8_t_apply_room_attrs_5), de
+        ld (__c8_t_apply_room_attrs_4), de
         xor a
         ld (__c8_t_apply_room_attrs_2), a
         jp __c8_L_apply_room_attrs_ir_31
@@ -535,18 +533,18 @@ __c8_L_apply_room_attrs_ir_32:
         inc hl
         ld (__c8_t_apply_room_attrs_3), hl
         ld a, (de)
-        ld hl, (__c8_t_apply_room_attrs_5)
+        ld hl, (__c8_t_apply_room_attrs_4)
         ld (hl), a
         inc de
-        ld hl, (__c8_t_apply_room_attrs_5)
+        ld hl, (__c8_t_apply_room_attrs_4)
         inc hl
-        ld (__c8_t_apply_room_attrs_5), hl
+        ld (__c8_t_apply_room_attrs_4), hl
         ld a, (de)
-        ld hl, (__c8_t_apply_room_attrs_5)
+        ld hl, (__c8_t_apply_room_attrs_4)
         ld (hl), a
-        ld hl, (__c8_t_apply_room_attrs_5)
+        ld hl, (__c8_t_apply_room_attrs_4)
         inc hl
-        ld (__c8_t_apply_room_attrs_5), hl
+        ld (__c8_t_apply_room_attrs_4), hl
         jp __c8_L_apply_room_attrs_ir_33
 __c8_L_apply_room_attrs_ir_33:
         ld a, (__c8_t_apply_room_attrs_2)
@@ -554,7 +552,7 @@ __c8_L_apply_room_attrs_ir_33:
         ld (__c8_t_apply_room_attrs_2), a
         jp __c8_L_apply_room_attrs_ir_31
 __c8_L_apply_room_attrs_ir_34:
-        ld hl, (__c8_t_apply_room_attrs_5)
+        ld hl, (__c8_t_apply_room_attrs_4)
         ld d, h
         ld e, l
         ld (__c8_t_apply_room_attrs_3), de
@@ -804,8 +802,6 @@ __c8_f_draw_actors:
         push de
         push bc
 __c8_L_draw_actors_ir_59:
-        ld de, __c8_g_rooms
-        ld (__c8_t_draw_actors_2), de
         ld h, 0
         ld l, a
         ld de, 5
@@ -816,20 +812,20 @@ __c8_L_draw_actors_ir_59:
         pop bc
         ld d, h
         ld e, l
-        ld hl, (__c8_t_draw_actors_2)
+        ld hl, __c8_g_rooms
         add hl, de
         ld d, h
         ld e, l
-        ld (__c8_t_draw_actors_4), de
+        ld (__c8_t_draw_actors_3), de
         ld bc, 3
-        ld hl, (__c8_t_draw_actors_4)
+        ld hl, (__c8_t_draw_actors_3)
         add hl, bc
         ld e, (hl)
         inc hl
         ld d, (hl)
         ld (__c8_t_draw_actors_2), de
         ld bc, 2
-        ld hl, (__c8_t_draw_actors_4)
+        ld hl, (__c8_t_draw_actors_3)
         add hl, bc
         ld a, (hl)
         ld (__c8_t_draw_actors_0), a
@@ -863,14 +859,14 @@ __c8_L_draw_actors_ir_61:
         add hl, bc
         ld d, h
         ld e, l
-        ld (__c8_t_draw_actors_4), de
+        ld (__c8_t_draw_actors_3), de
         ld bc, 2
         ld hl, (__c8_t_draw_actors_2)
         add hl, bc
         ld a, (hl)
         ld d, a
         ld bc, 1
-        ld hl, (__c8_t_draw_actors_4)
+        ld hl, (__c8_t_draw_actors_3)
         add hl, bc
         ld a, (hl)
         ld b, a
@@ -878,7 +874,7 @@ __c8_L_draw_actors_ir_61:
         sub b
         ld b, 1
         add a, b
-        ld hl, (__c8_t_draw_actors_4)
+        ld hl, (__c8_t_draw_actors_3)
         ld (__c8_p_draw_sprite_s), hl
         ld (__c8_p_draw_sprite_top), a
         ld bc, 1
@@ -995,8 +991,6 @@ __c8_L_init_shifted_sprites_ir_74:
         pop de
         pop bc
         ld (__c8_t_init_shifted_sprites_6), a
-        ld de, __c8_g_sprite_shifted
-        ld (__c8_t_init_shifted_sprites_2), de
         ld e, 4
         ld a, (__c8_t_init_shifted_sprites_3)
         push bc
@@ -1019,7 +1013,7 @@ __c8_L_init_shifted_sprites_ir_74:
         pop bc
         ld d, h
         ld e, l
-        ld hl, (__c8_t_init_shifted_sprites_2)
+        ld hl, __c8_g_sprite_shifted
         add hl, de
         ld d, h
         ld e, l
@@ -1277,10 +1271,6 @@ __c8_f_init_actors:
 __c8_L_init_actors_ir_100:
         ld de, __c8_g_actor_motion
         ld (__c8_t_init_actors_0), de
-        ld hl, (__c8_t_init_actors_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_init_actors_0), de
         xor a
         ld b, a
         jp __c8_L_init_actors_ir_101
@@ -1290,8 +1280,6 @@ __c8_L_init_actors_ir_101:
         jp c, __c8_L_init_actors_ir_102
         jp __c8_L_init_actors_ir_104
 __c8_L_init_actors_ir_102:
-        ld de, __c8_g_rooms_actors
-        ld (__c8_t_init_actors_2), de
         ld h, 0
         ld l, b
         ld de, 8
@@ -1302,7 +1290,7 @@ __c8_L_init_actors_ir_102:
         pop bc
         ld d, h
         ld e, l
-        ld hl, (__c8_t_init_actors_2)
+        ld hl, __c8_g_rooms_actors
         add hl, de
         ld d, h
         ld e, l
@@ -2558,7 +2546,7 @@ __c8_t_apply_room_attrs_2:
     ds 1
 __c8_t_apply_room_attrs_3:
     ds 2
-__c8_t_apply_room_attrs_5:
+__c8_t_apply_room_attrs_4:
     ds 2
 __c8_t_draw_sprite_0:
     ds 1
@@ -2590,7 +2578,7 @@ __c8_t_draw_actors_1:
     ds 1
 __c8_t_draw_actors_2:
     ds 2
-__c8_t_draw_actors_4:
+__c8_t_draw_actors_3:
     ds 2
 __c8_t_init_shifted_sprites_0:
     ds 2
@@ -2621,8 +2609,6 @@ __c8_t_init_shifted_sprites_12:
 __c8_t_init_shifted_sprites_13:
     ds 2
 __c8_t_init_actors_0:
-    ds 2
-__c8_t_init_actors_2:
     ds 2
 __c8_rt_mul_a:
     ds 2
