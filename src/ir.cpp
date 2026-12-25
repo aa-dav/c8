@@ -192,7 +192,11 @@ uint32_t instClobberMask(const Inst& in) {
         case Op::Not8:
         case Op::Load8Ptr:
         case Op::Load16Ptr:
+        case Op::Load8PtrPostInc:
         case Op::Store8Ptr:
+        case Op::Store8PtrPostInc:
+        case Op::Load16PtrPostInc:
+        case Op::Store16PtrPostInc:
         case Op::Store8Operand:
         case Op::Store8OperandImm:
         case Op::Init8Operand:

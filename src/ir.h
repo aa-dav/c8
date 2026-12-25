@@ -39,6 +39,10 @@ enum class Op : uint8_t {
     Store8Ptr,      // *(uses[0]) = uses[1]; uses[0] is a pointer pair
     Load16Ptr,      // defs[0] = *(uses[0]); uses[0] is a pointer pair
     Store16Ptr,     // *(uses[0]) = uses[1]; uses[0] is a pointer pair
+    Load8PtrPostInc,  // defs[0] = old *uses[0], uses[0]=defs[1]=ptr+imm
+    Store8PtrPostInc, // old *uses[0] = uses[1], uses[0]=defs[0]=ptr+imm
+    Load16PtrPostInc,  // defs[0] = old *(u16*)uses[0], uses[0]=defs[1]=ptr+2
+    Store16PtrPostInc, // old *(u16*)uses[0] = uses[1], uses[0]=defs[0]=ptr+2
     CopyBlock,      // copy imm bytes from operand to operand2
     CopyBlockAddr,  // copy imm bytes from uses[1] to uses[0]
     FillBlockZero,  // fill imm bytes at uses[0] with zero; defs[0] = end pointer

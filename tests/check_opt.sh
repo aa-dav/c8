@@ -424,6 +424,30 @@ else
         "strength_opt still calls a runtime multiply helper for a constant"
 fi
 
+ptrinc_asm="$TEST_DIR/ptr_postinc_shape.asm"
+if ! "$C8C" -O -R 8000 tests/ptr_postinc.c8 -o "$ptrinc_asm" \
+    >/dev/null 2>&1; then
+    check 0 "ptr_postinc shape fixture failed to compile"
+else
+    fused=$(section_of "$ptrinc_asm" copy_fused)
+    check "$([ "$(count_matches "$fused" 'ld de, (__c8_t_copy_fused_0)')" -eq 0 ] &&
+             [ "$(count_matches "$fused" 'ld a, (hl)')" -ge 5 ] &&
+             [ "$(count_matches "$fused" 'inc hl')" -ge 4 ] &&
+             [ "$(count_matches "$fused" 'dec hl')" -ge 1 ] &&
+             [ "$(count_matches "$fused" 'ld (de), a')" -ge 5 ] &&
+             [ "$(count_matches "$fused" 'inc de')" -ge 5 ] &&
+             echo 1 || echo 0)" \
+        "ptr_postinc did not fuse byte load/store with pointer increment/decrement"
+
+    fused16=$(section_of "$ptrinc_asm" copy16_fused)
+    check "$([ "$(count_matches "$fused16" 'ld a, (bc)')" -ge 6 ] &&
+             [ "$(count_matches "$fused16" 'ld (de), a')" -ge 6 ] &&
+             [ "$(count_matches "$fused16" 'inc bc')" -ge 6 ] &&
+             [ "$(count_matches "$fused16" 'inc de')" -ge 6 ] &&
+             echo 1 || echo 0)" \
+        "ptr_postinc did not fuse u16 load/store with pointer increment"
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo "optimization checks failed: $fail"
     exit 1

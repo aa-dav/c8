@@ -37,9 +37,9 @@ __c8_L_sum_arr_ir_1:
         or a
         jr z, __c8_L_sum_arr_ir_3
         ld a, (hl)
+        inc hl
         add a, c
         ld c, a
-        inc hl
         dec b
         jr __c8_L_sum_arr_ir_1
 __c8_L_sum_arr_ir_3:

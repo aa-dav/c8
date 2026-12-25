@@ -1228,6 +1228,58 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                         return false;
                     break;
                 }
+                case ir::Op::Load8PtrPostInc: {
+                    if (in.defs.size() != 2 || in.uses.size() != 1 ||
+                        (in.imm != 1 && in.imm != -1) ||
+                        in.defs[1] != in.uses[0] ||
+                        !byteReg(assignment[(size_t)in.defs[0]])) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Store8PtrPostInc: {
+                    if (in.defs.size() != 1 || in.uses.size() != 2 ||
+                        (in.imm != 1 && in.imm != -1) ||
+                        in.defs[0] != in.uses[0] ||
+                        !byteReg(assignment[(size_t)in.uses[1]])) {
+                        return false;
+                    }
+                    std::string name;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    break;
+                }
+                case ir::Op::Load16PtrPostInc: {
+                    if (in.defs.size() != 2 || in.uses.size() != 1 ||
+                        in.imm != 2 || in.defs[1] != in.uses[0])
+                        return false;
+                    std::string hi, lo, name;
+                    if (!pairBytes(assignment[(size_t)in.defs[0]], hi, lo))
+                        return false;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    if (assignment[(size_t)in.defs[0]] ==
+                        assignment[(size_t)in.uses[0]])
+                        return false;
+                    break;
+                }
+                case ir::Op::Store16PtrPostInc: {
+                    if (in.defs.size() != 1 || in.uses.size() != 2 ||
+                        in.imm != 2 || in.defs[0] != in.uses[0])
+                        return false;
+                    std::string hi, lo, name;
+                    if (!pairBytes(assignment[(size_t)in.uses[1]], hi, lo))
+                        return false;
+                    if (!pairName(assignment[(size_t)in.uses[0]], name))
+                        return false;
+                    if (assignment[(size_t)in.uses[0]] ==
+                        assignment[(size_t)in.uses[1]])
+                        return false;
+                    break;
+                }
                 case ir::Op::Load16Ptr: {
                     std::string name;
                     if (in.defs.size() != 1 || in.uses.size() != 1 ||
@@ -2059,6 +2111,66 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     if (src != ir::Reg::A)
                         ins("ld a, " + ir::regName(src));
                     ins("ld " + memOperand(ptr) + ", a");
+                    break;
+                }
+                case ir::Op::Load8PtrPostInc: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ins("ld a, " + memOperand(ptr));
+                    ins((in.imm == 1 ? "inc " : "dec ") +
+                        ir::regName(ptr));
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
+                case ir::Op::Store8PtrPostInc: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[1]];
+                    if (src != ir::Reg::A)
+                        ins("ld a, " + ir::regName(src));
+                    ins("ld " + memOperand(ptr) + ", a");
+                    ins((in.imm == 1 ? "inc " : "dec ") +
+                        ir::regName(ptr));
+                    break;
+                }
+                case ir::Op::Load16PtrPostInc: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    std::string dhi, dlo;
+                    pairBytes(dst, dhi, dlo);
+                    if (ptr == ir::Reg::HL) {
+                        ins("ld " + dlo + ", (hl)");
+                        ins("inc hl");
+                        ins("ld " + dhi + ", (hl)");
+                        ins("inc hl");
+                    } else {
+                        ins("ld a, " + memOperand(ptr));
+                        ins("inc " + ir::regName(ptr));
+                        ins("ld " + dlo + ", a");
+                        ins("ld a, " + memOperand(ptr));
+                        ins("inc " + ir::regName(ptr));
+                        ins("ld " + dhi + ", a");
+                    }
+                    break;
+                }
+                case ir::Op::Store16PtrPostInc: {
+                    ir::Reg ptr = assignment[(size_t)in.uses[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[1]];
+                    std::string shi, slo;
+                    pairBytes(src, shi, slo);
+                    if (ptr == ir::Reg::HL) {
+                        ins("ld (hl), " + slo);
+                        ins("inc hl");
+                        ins("ld (hl), " + shi);
+                        ins("inc hl");
+                    } else {
+                        ins("ld a, " + slo);
+                        ins("ld " + memOperand(ptr) + ", a");
+                        ins("inc " + ir::regName(ptr));
+                        ins("ld a, " + shi);
+                        ins("ld " + memOperand(ptr) + ", a");
+                        ins("inc " + ir::regName(ptr));
+                    }
                     break;
                 }
                 case ir::Op::Load16Ptr: {
@@ -4323,6 +4435,137 @@ bool CodeGen::foldIRByteExtracts(ir::Function& function) {
     return true;
 }
 
+// Fuse *p / *p = x with the following pointer post-update.  For byte pointers
+// that is Inc16/Dec16 on the pointer vreg; for u16 pointers it is the Add16
+// by two emitted for p++.  Keeping the update as a separate IR op loses the
+// old pointer after the load/store and forces the pointer temp slot to be
+// loaded a second time.  The fused ops access through the old pointer and
+// advance the same pointer vreg in place.
+bool CodeGen::foldPointerPostIncrement(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0) return true;
+    std::vector<int> useCount((size_t)nv, 0), defCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int u : in.uses)
+                if (u >= 0 && u < nv) useCount[(size_t)u]++;
+            for (int d : in.defs)
+                if (d >= 0 && d < nv) defCount[(size_t)d]++;
+        }
+    }
+    std::vector<char> constTwo((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            if (in.op != ir::Op::Init16Const || in.defs.size() != 1)
+                continue;
+            int d = in.defs[0];
+            if (d >= 0 && d < nv && defCount[(size_t)d] == 1 &&
+                function.vregs[(size_t)d].width == 2 && in.imm == 2)
+                constTwo[(size_t)d] = 1;
+        }
+    }
+    auto has = [](const std::vector<int>& v, int x) {
+        for (int y : v)
+            if (y == x) return true;
+        return false;
+    };
+    for (ir::Block& block : function.blocks) {
+        auto& insts = block.insts;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            const ir::Inst mem = insts[i];
+            bool is16 = mem.op == ir::Op::Load16Ptr ||
+                        mem.op == ir::Op::Store16Ptr;
+            bool isLoad = mem.op == ir::Op::Load8Ptr ||
+                          mem.op == ir::Op::Load16Ptr;
+            bool isStore = mem.op == ir::Op::Store8Ptr ||
+                           mem.op == ir::Op::Store16Ptr;
+            if (!isLoad && !isStore) continue;
+            if (mem.uses.empty() || !mem.forced.empty()) continue;
+            int ptr = mem.uses[0];
+            if (ptr < 0 || ptr >= nv ||
+                function.vregs[(size_t)ptr].width != 2)
+                continue;
+            if (isLoad && mem.defs.size() != 1) continue;
+            if (isStore && (mem.defs.size() != 0 || mem.uses.size() != 2))
+                continue;
+            std::vector<size_t> deadMoves;
+            bool found = false;
+            ir::Inst update;
+            size_t j = i + 1;
+            for (; j < insts.size(); ++j) {
+                const ir::Inst& in = insts[j];
+                if (in.defs.size() == 1 && in.defs[0] == ptr &&
+                    in.forced.empty()) {
+                    bool isUpdate = false;
+                    if (!is16 && in.uses.size() == 1 &&
+                        in.uses[0] == ptr &&
+                        (in.op == ir::Op::Inc16 ||
+                         in.op == ir::Op::Dec16)) {
+                        isUpdate = true;
+                    } else if (is16 && in.op == ir::Op::Add16 &&
+                               in.uses.size() == 2) {
+                        int other = -1;
+                        if (in.uses[0] == ptr) other = in.uses[1];
+                        else if (in.uses[1] == ptr) other = in.uses[0];
+                        if (other >= 0 && other < nv &&
+                            constTwo[(size_t)other])
+                            isUpdate = true;
+                    }
+                    if (isUpdate) {
+                        found = true;
+                        update = in;
+                        break;
+                    }
+                }
+                if (in.targetBlock >= 0 || in.altBlock >= 0 ||
+                    in.op == ir::Op::Jump || in.op == ir::Op::Call ||
+                    in.op == ir::Op::CallIndirectBC ||
+                    in.op == ir::Op::AsmBlock)
+                    break;
+                if (!has(in.uses, ptr) && !has(in.defs, ptr)) continue;
+                // A PostInc statement can leave the dead "old value" copy
+                // just before the Inc16.  It reads the old pointer, but it is
+                // dead and disappears with the increment.
+                bool deadMove =
+                    in.op == ir::Op::Move16 && in.defs.size() == 1 &&
+                    in.uses.size() == 1 && in.uses[0] == ptr &&
+                    in.defs[0] != ptr && in.forced.empty() &&
+                    in.defs[0] >= 0 && in.defs[0] < nv &&
+                    useCount[(size_t)in.defs[0]] == 0 &&
+                    defCount[(size_t)in.defs[0]] == 1 &&
+                    function.vregs[(size_t)in.defs[0]].width == 2;
+                if (deadMove) {
+                    deadMoves.push_back(j);
+                    continue;
+                }
+                break;
+            }
+            if (!found) continue;
+            int delta = is16
+                            ? 2
+                            : (update.op == ir::Op::Inc16 ? 1 : -1);
+            ir::Inst fused = mem;
+            if (isLoad) {
+                fused.op = is16 ? ir::Op::Load16PtrPostInc
+                                : ir::Op::Load8PtrPostInc;
+                fused.defs = {mem.defs[0], ptr};
+                fused.uses = {ptr};
+            } else {
+                fused.op = is16 ? ir::Op::Store16PtrPostInc
+                                : ir::Op::Store8PtrPostInc;
+                fused.defs = {ptr};
+                fused.uses = mem.uses;
+            }
+            fused.imm = delta;
+            insts[i] = std::move(fused);
+            deadMoves.push_back(j);
+            for (auto it = deadMoves.rbegin(); it != deadMoves.rend(); ++it)
+                insts.erase(insts.begin() + (long long)*it);
+        }
+    }
+    return true;
+}
+
 bool CodeGen::allocateIRWithSpills(ir::Function& function,
                                    std::vector<ir::Reg>& assignment) {
     size_t tempsBefore = temps_.size();
@@ -4360,6 +4603,14 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             return false;
         }
         if (!foldIRByteExtracts(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldPointerPostIncrement(function)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (!foldIRConstants(function)) {
             temps_.resize(tempsBefore);
             return false;
         }

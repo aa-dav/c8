@@ -1,0 +1,102 @@
+// Byte pointer loads/stores followed by p++/p-- must keep the advanced
+// pointer value for subsequent statements.
+
+u8 src[8] = {10, 20, 30, 40, 50, 60, 70, 80};
+u8 dst[8];
+u16 src16[4] = {0x1234, 0x5678, 0x9ABC, 0xDEF0};
+u16 dst16[4];
+u8 out[64];
+
+void copy_fused(void) {
+    u8* p = src;
+    u8* q = dst;
+    u8 a;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    *q = 0x55;
+    q++;
+
+    a = *p;
+    p--;
+    out[0] = a;
+    out[1] = *p;
+    out[2] = (u8)(p - src);
+    out[3] = (u8)(q - dst);
+    out[4] = dst[0];
+    out[5] = dst[3];
+    out[6] = dst[4];
+    out[7] = dst[5];
+}
+
+void copy16_fused(void) {
+    u16* p = src16;
+    u16* q = dst16;
+    u16 a;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    a = *p;
+    p++;
+    *q = a;
+    q++;
+
+    out[12] = (u8)a;
+    out[13] = (u8)(a >> 8);
+    out[14] = (u8)dst16[0];
+    out[15] = (u8)(dst16[0] >> 8);
+    out[16] = (u8)dst16[2];
+    out[17] = (u8)(dst16[2] >> 8);
+
+    a = *p;
+    p--;
+    out[18] = (u8)a;
+    out[19] = (u8)(a >> 8);
+    out[20] = (u8)*p;
+    out[21] = (u8)(*p >> 8);
+}
+
+void main(void) {
+    copy_fused();
+    copy16_fused();
+    out[8] = src[0];
+    out[9] = src[3];
+    out[10] = dst[0];
+    out[11] = dst[4];
+
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {
+    }
+}

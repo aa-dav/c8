@@ -115,8 +115,8 @@ __c8_L_blit_shift3_ir_11:
         jr nc, __c8_L_blit_shift3_ir_13
         ld hl, (__c8_t_blit_shift3_1)
         ld a, (hl)
-        ld d, a
         inc hl
+        ld d, a
         ld (__c8_t_blit_shift3_1), hl
         add a, a
         add a, a
@@ -187,9 +187,9 @@ __c8_L_checksum_ir_19:
         or a
         jr z, __c8_L_checksum_ir_21
         ld a, (hl)
+        inc hl
         add a, c
         ld c, a
-        inc hl
         dec b
         jr __c8_L_checksum_ir_19
 __c8_L_checksum_ir_21:

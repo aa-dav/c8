@@ -258,10 +258,10 @@ __c8_L_main_ir_25:
         jr nc, __c8_L_main_ir_28
         ld hl, (__c8_t_main_0)
         ld a, (hl)
-        add a, b
-        ld b, a
         inc hl
         ld (__c8_t_main_0), hl
+        add a, b
+        ld b, a
         inc c
         jr __c8_L_main_ir_25
 __c8_L_main_ir_28:
