@@ -963,9 +963,9 @@ An implicit return from a non-void function (a reachable fallthrough without a `
 also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of the block.
 The value in this case is undefined.
 
-On a set of 58 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 37593 bytes, with `-O` (without `IX`) — 23795, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 23651 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+On a set of 59 tests, a build without `-O` (IR without folding, `IX` prohibited)
+takes 36227 bytes, with `-O` (without `IX`) — 23873, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 23867 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/`-O2 -s`; the TAP with
 `-O -s` is 533 bytes, and with `-O2 -s` — 533 bytes.
 

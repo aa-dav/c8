@@ -694,6 +694,11 @@ bool allocate(const Function& function, std::vector<Reg>& assignment,
                 case Op::Load16Ptr:
                     defHint(Reg::DE);
                     break;
+                case Op::Add16HighImm:
+                    if (in.uses.size() >= 1)
+                        setHint(in.uses[0], Reg::HL);
+                    defHint(Reg::HL);
+                    break;
                 case Op::Add8:
                 case Op::And8:
                 case Op::Or8:

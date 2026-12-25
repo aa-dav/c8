@@ -149,8 +149,6 @@ __c8_L_main_ir_4:
 __c8_L_main_ir_5:
         inc c
         dec b
-        ld a, b
-        or a
         jr nz, __c8_L_main_ir_5
         ld a, c
         call __c8_f_put

@@ -100,6 +100,7 @@ enum class Op : uint8_t {
     // Scalar 16-bit-expression subset used by the word backend.
     Move16,         // defs[0] = uses[0]
     Add16,          // defs[0] = uses[0] + uses[1]
+    Add16HighImm,   // defs[0] = uses[0] + imm*256 (imm in -4..-1,1..4)
     Sub16,          // defs[0] = uses[0] - uses[1]
     Shl16,
     Shr16,

@@ -117,28 +117,27 @@ __c8_f_countcopy:
         push de
         push bc
         ld de, __c8_g_dst
-        ld (__c8_t_countcopy_0), de
-        ld de, __c8_g_src
         ld (__c8_t_countcopy_1), de
-        ld de, (__c8_t_countcopy_0)
+        ld de, __c8_g_src
         ld bc, (__c8_t_countcopy_1)
         push bc
         push de
-        ld h, b
-        ld l, c
+        ex de, hl
+        ld d, b
+        ld e, c
         ld bc, 6
         ldir
         pop de
         pop bc
-        ld de, 6
-        ld hl, (__c8_t_countcopy_0)
-        add hl, de
-        ld b, h
-        ld c, l
+        ld bc, 6
         ld hl, (__c8_t_countcopy_1)
-        add hl, de
+        add hl, bc
+        push hl
+        ex de, hl
+        add hl, bc
         ld a, 170
-        ld (bc), a
+        pop hl
+        ld (hl), a
         ld a, 6
         pop bc
         pop de
@@ -237,27 +236,15 @@ __c8_f_initfrom:
 ; loopinit
 ; ---------------------------------------------------------------
 __c8_f_loopinit:
-        push de
         push bc
-        ld c, 0
-        ld b, 0
+        xor a
+        ld b, 3
 __c8_L_loopinit_ir_25:
-        ld a, b
-        cp 3
-        jr nc, __c8_L_loopinit_ir_28
-        ld d, 1
-        ld a, d
-        inc a
-        ld d, a
-        ld a, c
-        add a, d
-        ld c, a
-        inc b
-        jr __c8_L_loopinit_ir_25
-__c8_L_loopinit_ir_28:
-        ld a, c
+        ld c, 1
+        inc c
+        add a, c
+        djnz __c8_L_loopinit_ir_25
         pop bc
-        pop de
         ret
 
 ; ---------------------------------------------------------------
@@ -392,17 +379,17 @@ __c8_f_walkpost:
 __c8_f_countdown:
         push af
         push hl
-__c8_L_countdown_ir_39:
+__c8_L_countdown_ir_38:
         ld a, h
         or l
-        jr z, __c8_L_countdown_ir_41
+        jr z, __c8_L_countdown_ir_40
         dec hl
         push hl
         ld hl, __c8_g_gcount
         inc (hl)
         pop hl
-        jr __c8_L_countdown_ir_39
-__c8_L_countdown_ir_41:
+        jr __c8_L_countdown_ir_38
+__c8_L_countdown_ir_40:
         pop hl
         pop af
         ret
@@ -424,10 +411,10 @@ __c8_f_early:
         push af
         ld a, h
         or l
-        jr z, __c8_L_early_ir_45
+        jr z, __c8_L_early_ir_44
         pop af
         ret
-__c8_L_early_ir_45:
+__c8_L_early_ir_44:
         ld hl, 0
         pop af
         ret
@@ -441,28 +428,28 @@ __c8_f_pick2:
         ld de, (__c8_p_pick2_b)
         ld a, h
         or l
-        jr z, __c8_L_pick2_ir_49
+        jr z, __c8_L_pick2_ir_48
         ld d, h
         ld e, l
-__c8_L_pick2_ir_48:
+__c8_L_pick2_ir_47:
         ex de, hl
         pop de
         pop af
         ret
-__c8_L_pick2_ir_49:
+__c8_L_pick2_ir_48:
         ld de, 7
-        jr __c8_L_pick2_ir_48
+        jr __c8_L_pick2_ir_47
 
 ; ---------------------------------------------------------------
 ; down
 ; ---------------------------------------------------------------
 __c8_f_down:
         push af
-__c8_L_down_ir_51:
+__c8_L_down_ir_50:
         dec hl
         ld a, h
         or l
-        jr nz, __c8_L_down_ir_51
+        jr nz, __c8_L_down_ir_50
         pop af
         ret
 
@@ -472,11 +459,11 @@ __c8_L_down_ir_51:
 __c8_f_gt:
         push af
         ld hl, 3
-__c8_L_gt_ir_55:
+__c8_L_gt_ir_54:
         dec hl
         ld a, h
         or l
-        jr nz, __c8_L_gt_ir_55
+        jr nz, __c8_L_gt_ir_54
         pop af
         ret
 
@@ -748,8 +735,8 @@ __c8_f_main:
     ld bc, 64
     ldir
     halt
-__c8_L_main_ir_65:
-        jr __c8_L_main_ir_65
+__c8_L_main_ir_64:
+        jr __c8_L_main_ir_64
 
 ; ---------------------------------------------------------------
 ; runtime
@@ -854,8 +841,6 @@ __c8_p_pick2_b:
 __c8_l_main_words_32:
     ds 6
 __c8_l_main_bbuf_38:
-    ds 2
-__c8_t_countcopy_0:
     ds 2
 __c8_t_countcopy_1:
     ds 2

@@ -31,28 +31,25 @@ __c8_f_find:
         push de
         push bc
 __c8_L_find_ir_0:
-        ld d, h
-        ld e, l
-        ld hl, 0
         ld (__c8_t_find_0), hl
+        ld de, 0
         jp __c8_L_find_ir_1
 __c8_L_find_ir_1:
         ld bc, 16
-        ld hl, (__c8_t_find_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp c, __c8_L_find_ir_2
         jp __c8_L_find_ir_3
 __c8_L_find_ir_2:
         ld hl, __c8_g_lens
-        ld bc, (__c8_t_find_0)
-        add hl, bc
+        add hl, de
         ld l, (hl)
         ld h, 0
         ld b, h
         ld c, l
-        ld h, d
-        ld l, e
+        ld hl, (__c8_t_find_0)
         or a
         sbc hl, bc
         jp c, __c8_L_find_ir_4
@@ -64,21 +61,17 @@ __c8_L_find_ir_3:
         pop af
         ret
 __c8_L_find_ir_4:
-        ld hl, (__c8_t_find_0)
+        ex de, hl
         pop bc
         pop de
         pop af
         ret
 __c8_L_find_ir_5:
-        ld h, d
-        ld l, e
+        ld hl, (__c8_t_find_0)
         or a
         sbc hl, bc
-        ld d, h
-        ld e, l
-        ld hl, (__c8_t_find_0)
-        inc hl
         ld (__c8_t_find_0), hl
+        inc de
         jp __c8_L_find_ir_1
 
 ; ---------------------------------------------------------------

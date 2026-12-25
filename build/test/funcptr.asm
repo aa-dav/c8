@@ -120,44 +120,40 @@ __c8_L_callw_ir_6:
 __c8_f_main:
 __c8_L_main_ir_7:
         ld de, __c8_f_noargs
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
-        ld de, __c8_f_byte1
-        ld (__c8_t_main_2), de
-        ld de, __c8_f_word1
+        ld hl, __c8_f_byte1
+        ld (__c8_t_main_1), hl
+        ld hl, __c8_f_word1
+        ld (__c8_t_main_0), hl
         ld hl, __c8_g_out
         ld bc, 0
         add hl, bc
         ld b, h
         ld c, l
-        ld hl, (__c8_t_main_0)
+        ld h, d
+        ld l, e
         call __c8_call_hl
         ld (bc), a
         ld hl, __c8_g_out
         ld bc, 1
         add hl, bc
-        ld b, h
-        ld c, l
+        ld d, h
+        ld e, l
         ld a, 41
-        ld hl, (__c8_t_main_2)
+        ld hl, (__c8_t_main_1)
         call __c8_call_hl
-        ld (bc), a
+        ld (de), a
         ld hl, __c8_g_out
         ld bc, 2
         add hl, bc
-        ld b, h
-        ld c, l
+        ld d, h
+        ld e, l
         ld hl, 1000
+        ld bc, (__c8_t_main_0)
         push bc
-        ld b, d
-        ld c, e
         call __c8_call_bc
         pop bc
         ld a, l
-        ld (bc), a
+        ld (de), a
         ld hl, __c8_g_out
         ld bc, 3
         add hl, bc
@@ -260,7 +256,7 @@ __c8_l_main_w_2:
     ds 2
 __c8_t_main_0:
     ds 2
-__c8_t_main_2:
+__c8_t_main_1:
     ds 2
 __c8_rt_mul_a:
     ds 2

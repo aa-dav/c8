@@ -69,6 +69,7 @@ bool foldStackTemporaries(std::vector<AsmLine>& lines, size_t begin,
 // conservative.
 bool instructionRegisterEffects(const std::string& text, uint32_t& use,
                                 uint32_t& def);
+int instructionSizeBytes(const std::string& text);
 
 // Give temporary slots of one function and one size the same address when
 // their live ranges do not overlap.

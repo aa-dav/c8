@@ -391,9 +391,10 @@ if ! "$C8C" -O2 -R 8000 tests/video_ops.c8 -o "$video_o2_asm" \
     check 0 "video_ops -O2 shape fixture failed to compile"
 else
     fill_o2=$(section_of "$video_o2_asm" fill_cells)
-    check "$([ "$(count_matches "$fill_o2" 'ix')" -eq 0 ] &&
+    check "$([ "$(count_matches "$fill_o2" 'push ix')" -ge 1 ] &&
+             [ "$(count_matches "$fill_o2" 'pop ix')" -ge 1 ] &&
              echo 1 || echo 0)" \
-        "video_ops fill_cells -O2 uses IX although ordinary pairs with spills are smaller"
+        "video_ops fill_cells -O2 lost its smaller IX-backed allocation"
 fi
 
 strength_asm="$TEST_DIR/strength_opt_shape.asm"
@@ -446,6 +447,60 @@ else
              [ "$(count_matches "$fused16" 'inc de')" -ge 6 ] &&
              echo 1 || echo 0)" \
         "ptr_postinc did not fuse u16 load/store with pointer increment"
+fi
+
+countdown_asm="$TEST_DIR/countdown_shape.asm"
+if ! "$C8C" -O -R 8000 tests/countdown.c8 -o "$countdown_asm" \
+    >/dev/null 2>&1; then
+    check 0 "countdown shape fixture failed to compile"
+else
+    c8=$(section_of "$countdown_asm" loop8_unused)
+    check "$([ "$(count_matches "$c8" 'djnz')" -eq 1 ] &&
+             [ "$(count_matches "$c8" 'cp 7')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "countdown did not turn a constant u8 loop with an unused counter into DJNZ"
+
+    ca=$(section_of "$countdown_asm" loop8_after)
+    check "$([ "$(count_matches "$ca" 'djnz')" -eq 1 ] &&
+             [ "$(count_matches "$ca" 'add a, 5')" -ge 1 ] &&
+             echo 1 || echo 0)" \
+        "countdown did not preserve the original counter value used after the loop"
+
+    c16=$(section_of "$countdown_asm" loop16_big)
+    check "$([ "$(count_matches "$c16" 'ld de, 300')" -eq 1 ] &&
+             [ "$(count_matches "$c16" 'dec de')" -ge 1 ] &&
+             [ "$(count_matches "$c16" 'djnz')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "countdown did not use a 16-bit zero test for a count above 255"
+
+    cn=$(section_of "$countdown_asm" loop_nested)
+    check "$([ "$(count_matches "$cn" 'djnz')" -eq 1 ] &&
+             [ "$(count_matches "$cn" 'or a')" -eq 0 ] &&
+             echo 1 || echo 0)" \
+        "nested constant loops did not reserve DJNZ for the inner loop or kept a redundant zero test"
+
+    cb=$(section_of "$countdown_asm" loop_break)
+    check "$([ "$(count_matches "$cb" 'djnz')" -eq 1 ] &&
+             echo 1 || echo 0)" \
+        "countdown broke a constant loop with a break statement"
+
+    ch=$(section_of "$countdown_asm" add_high_bytes)
+    check "$([ "$(count_matches "$ch" 'ld de, 256')" -eq 0 ] &&
+             [ "$(count_matches "$ch" 'ld de, 512')" -eq 0 ] &&
+             [ "$(count_matches "$ch" 'ld de, 1024')" -eq 0 ] &&
+             [ "$(count_matches "$ch" 'inc h')" -ge 7 ] &&
+             echo 1 || echo 0)" \
+        "high-byte add did not fold 256/512/1024 into inc h"
+
+    lp=$(section_of "$countdown_asm" loop_pointers)
+    check "$([ "$(count_matches "$lp" '__c8_t_loop_pointers_')" -eq 0 ] &&
+             [ "$(count_matches "$lp" 'djnz')" -eq 1 ] &&
+             [ "$(count_matches "$lp" 'ld a, (de)')" -ge 1 ] &&
+             [ "$(count_matches "$lp" 'ld (hl), a')" -ge 1 ] &&
+             [ "$(count_matches "$lp" 'inc de')" -ge 1 ] &&
+             [ "$(count_matches "$lp" 'inc h')" -ge 1 ] &&
+             echo 1 || echo 0)" \
+        "loop_pointers did not keep both loop-carried pointers in registers"
 fi
 
 if [ "$fail" -ne 0 ]; then

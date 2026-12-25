@@ -33,60 +33,44 @@ __c8_f_copy_fused:
         push bc
 __c8_L_copy_fused_ir_0:
         ld de, __c8_g_src
-        ld (__c8_t_copy_fused_0), de
-        ld de, __c8_g_dst
-        ld (__c8_t_copy_fused_1), de
+        ld hl, __c8_g_dst
+        ld (__c8_t_copy_fused_0), hl
+        ld a, (de)
+        inc de
         ld hl, (__c8_t_copy_fused_0)
-        ld a, (hl)
+        ld (hl), a
         ld hl, (__c8_t_copy_fused_0)
         inc hl
         ld (__c8_t_copy_fused_0), hl
-        ld hl, (__c8_t_copy_fused_1)
-        ld (hl), a
-        ld hl, (__c8_t_copy_fused_1)
-        inc hl
-        ld (__c8_t_copy_fused_1), hl
+        ld a, (de)
+        inc de
         ld hl, (__c8_t_copy_fused_0)
-        ld a, (hl)
+        ld (hl), a
         ld hl, (__c8_t_copy_fused_0)
         inc hl
         ld (__c8_t_copy_fused_0), hl
-        ld hl, (__c8_t_copy_fused_1)
-        ld (hl), a
-        ld hl, (__c8_t_copy_fused_1)
-        inc hl
-        ld (__c8_t_copy_fused_1), hl
+        ld a, (de)
+        inc de
         ld hl, (__c8_t_copy_fused_0)
-        ld a, (hl)
+        ld (hl), a
         ld hl, (__c8_t_copy_fused_0)
         inc hl
         ld (__c8_t_copy_fused_0), hl
-        ld hl, (__c8_t_copy_fused_1)
-        ld (hl), a
-        ld hl, (__c8_t_copy_fused_1)
-        inc hl
-        ld (__c8_t_copy_fused_1), hl
+        ld a, (de)
+        inc de
         ld hl, (__c8_t_copy_fused_0)
-        ld a, (hl)
+        ld (hl), a
         ld hl, (__c8_t_copy_fused_0)
         inc hl
         ld (__c8_t_copy_fused_0), hl
-        ld hl, (__c8_t_copy_fused_1)
-        ld (hl), a
-        ld hl, (__c8_t_copy_fused_1)
-        inc hl
-        ld (__c8_t_copy_fused_1), hl
         ld a, 85
-        ld hl, (__c8_t_copy_fused_1)
+        ld hl, (__c8_t_copy_fused_0)
         ld (hl), a
-        ld hl, (__c8_t_copy_fused_1)
+        ld hl, (__c8_t_copy_fused_0)
         inc hl
-        ld (__c8_t_copy_fused_1), hl
-        ld hl, (__c8_t_copy_fused_0)
-        ld a, (hl)
-        ld hl, (__c8_t_copy_fused_0)
-        dec hl
         ld (__c8_t_copy_fused_0), hl
+        ld a, (de)
+        dec de
         ld hl, __c8_g_out
         ld bc, 0
         add hl, bc
@@ -94,27 +78,27 @@ __c8_L_copy_fused_ir_0:
         ld hl, __c8_g_out
         ld bc, 1
         add hl, bc
-        ld de, (__c8_t_copy_fused_0)
         ld a, (de)
         ld (hl), a
         ld hl, __c8_g_out
         ld bc, 2
         add hl, bc
-        ld d, h
-        ld e, l
+        ld (__c8_t_copy_fused_5), hl
         ld bc, __c8_g_src
-        ld hl, (__c8_t_copy_fused_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         ld a, l
-        ld (de), a
+        ld hl, (__c8_t_copy_fused_5)
+        ld (hl), a
         ld hl, __c8_g_out
         ld bc, 3
         add hl, bc
         ld d, h
         ld e, l
         ld bc, __c8_g_dst
-        ld hl, (__c8_t_copy_fused_1)
+        ld hl, (__c8_t_copy_fused_0)
         or a
         sbc hl, bc
         ld a, l
@@ -122,43 +106,43 @@ __c8_L_copy_fused_ir_0:
         ld hl, __c8_g_out
         ld bc, 4
         add hl, bc
-        ld d, h
-        ld e, l
+        ld (__c8_t_copy_fused_0), hl
         ld hl, __c8_g_dst
         ld bc, 0
         add hl, bc
         ld a, (hl)
-        ld (de), a
+        ld hl, (__c8_t_copy_fused_0)
+        ld (hl), a
         ld hl, __c8_g_out
         ld bc, 5
         add hl, bc
-        ld d, h
-        ld e, l
+        ld (__c8_t_copy_fused_0), hl
         ld hl, __c8_g_dst
         ld bc, 3
         add hl, bc
         ld a, (hl)
-        ld (de), a
+        ld hl, (__c8_t_copy_fused_0)
+        ld (hl), a
         ld hl, __c8_g_out
         ld bc, 6
         add hl, bc
-        ld d, h
-        ld e, l
+        ld (__c8_t_copy_fused_0), hl
         ld hl, __c8_g_dst
         ld bc, 4
         add hl, bc
         ld a, (hl)
-        ld (de), a
+        ld hl, (__c8_t_copy_fused_0)
+        ld (hl), a
         ld hl, __c8_g_out
         ld bc, 7
         add hl, bc
-        ld d, h
-        ld e, l
+        ld (__c8_t_copy_fused_0), hl
         ld hl, __c8_g_dst
         ld bc, 5
         add hl, bc
         ld a, (hl)
-        ld (de), a
+        ld hl, (__c8_t_copy_fused_0)
+        ld (hl), a
         pop bc
         pop de
         pop hl
@@ -472,7 +456,7 @@ __c8_l_copy16_fused_a_5:
     ds 2
 __c8_t_copy_fused_0:
     ds 2
-__c8_t_copy_fused_1:
+__c8_t_copy_fused_5:
     ds 2
 __c8_t_copy16_fused_0:
     ds 2

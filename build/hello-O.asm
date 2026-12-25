@@ -155,7 +155,6 @@ __c8_L_print_u_ir_26:
         ld a, b
         add a, 48
         call __c8_f_print_c
-        ld c, 1
 __c8_L_print_u_ir_27:
         ld hl, 48
         ld de, (__c8_t_print_u_0)

@@ -32,31 +32,28 @@ __c8_f_fixed_loop:
         push bc
 __c8_L_fixed_loop_ir_0:
         ld de, 0
-        ld hl, 0
-        ld (__c8_t_fixed_loop_0), hl
+        ld (__c8_t_fixed_loop_0), de
+        ld de, 0
         jp __c8_L_fixed_loop_ir_1
 __c8_L_fixed_loop_ir_1:
         ld bc, 5
-        ld hl, (__c8_t_fixed_loop_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp c, __c8_L_fixed_loop_ir_2
         jp __c8_L_fixed_loop_ir_4
 __c8_L_fixed_loop_ir_2:
         ld bc, 3
-        ld h, d
-        ld l, e
+        ld hl, (__c8_t_fixed_loop_0)
         add hl, bc
-        ld d, h
-        ld e, l
+        ld (__c8_t_fixed_loop_0), hl
         jp __c8_L_fixed_loop_ir_3
 __c8_L_fixed_loop_ir_3:
-        ld hl, (__c8_t_fixed_loop_0)
-        inc hl
-        ld (__c8_t_fixed_loop_0), hl
+        inc de
         jp __c8_L_fixed_loop_ir_1
 __c8_L_fixed_loop_ir_4:
-        ex de, hl
+        ld hl, (__c8_t_fixed_loop_0)
         pop bc
         pop de
         pop af
@@ -70,17 +67,17 @@ __c8_f_counted_loop:
         push de
         push bc
 __c8_L_counted_loop_ir_5:
-        ld d, h
-        ld e, l
-        ld hl, 0
-        ld (__c8_t_counted_loop_1), hl
-        ld hl, 0
         ld (__c8_t_counted_loop_0), hl
+        ld de, 0
+        ld (__c8_t_counted_loop_1), de
+        ld de, 0
         jp __c8_L_counted_loop_ir_6
 __c8_L_counted_loop_ir_6:
-        ld hl, (__c8_t_counted_loop_0)
+        ld bc, (__c8_t_counted_loop_0)
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
+        sbc hl, bc
         jp c, __c8_L_counted_loop_ir_7
         jp __c8_L_counted_loop_ir_9
 __c8_L_counted_loop_ir_7:
@@ -90,9 +87,7 @@ __c8_L_counted_loop_ir_7:
         ld (__c8_t_counted_loop_1), hl
         jp __c8_L_counted_loop_ir_8
 __c8_L_counted_loop_ir_8:
-        ld hl, (__c8_t_counted_loop_0)
-        inc hl
-        ld (__c8_t_counted_loop_0), hl
+        inc de
         jp __c8_L_counted_loop_ir_6
 __c8_L_counted_loop_ir_9:
         ld hl, (__c8_t_counted_loop_1)

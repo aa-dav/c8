@@ -47,7 +47,8 @@ private:
         int64_t count = 0;
     };
     bool matchCountedLoopHeader(Stmt* loop, Symbol*& counter, int64_t& count,
-                                std::vector<Stmt*>& bodyStmts) const;
+                                std::vector<Stmt*>& bodyStmts,
+                                bool allowWide = false) const;
     bool matchCountedCopyLoop(Stmt* loop, CountedCopyLoop& out) const;
     bool tryEmitCountedCopyFunction(TopDecl* td, Symbol* fn);
     bool tryEmitCountedFillFunction(TopDecl* td, Symbol* fn);

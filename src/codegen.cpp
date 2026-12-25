@@ -585,6 +585,19 @@ static bool returnsOnlyParam(Stmt* body, Symbol* p) {
     return ret->expr->kind == ExprKind::Ident && ret->expr->sym == p;
 }
 
+static bool stmtContainsKind(Stmt* s, StmtKind kind) {
+    if (!s) return false;
+    if (s->kind == kind) return true;
+    if (stmtContainsKind(s->init, kind) ||
+        stmtContainsKind(s->then, kind) ||
+        stmtContainsKind(s->els, kind) ||
+        stmtContainsKind(s->body, kind))
+        return true;
+    for (Stmt* child : s->stmts)
+        if (stmtContainsKind(child, kind)) return true;
+    return false;
+}
+
 // ---------------------------------------------------------------------------
 // Conservative side-effect analysis used by the IR backends.
 // ---------------------------------------------------------------------------
@@ -952,7 +965,8 @@ void CodeGen::collectAsmSymbols(Stmt* s,
 // how the pointers and counter are materialized.
 bool CodeGen::matchCountedLoopHeader(Stmt* loop, Symbol*& counter,
                                      int64_t& count,
-                                     std::vector<Stmt*>& bodyStmts) const {
+                                     std::vector<Stmt*>& bodyStmts,
+                                     bool allowWide) const {
     if (!loop || loop->kind != StmtKind::For) return false;
     auto unwrap = [](Expr* e) {
         while (e && e->kind == ExprKind::Cast && e->a) e = e->a;
@@ -973,7 +987,9 @@ bool CodeGen::matchCountedLoopHeader(Stmt* loop, Symbol*& counter,
         start->constVal != 0) {
         return false;
     }
-    if (!counter->type || counter->type->size() != 1 ||
+    int counterWidth = counter->type ? (int)counter->type->size() : 0;
+    if (!counter->type ||
+        (counterWidth != 1 && !(allowWide && counterWidth == 2)) ||
         counter->type->isSigned || counter->isVolatile ||
         counter->addressTaken || counter->kind != SymKind::Local ||
         counter->label.empty()) {
@@ -986,8 +1002,10 @@ bool CodeGen::matchCountedLoopHeader(Stmt* loop, Symbol*& counter,
         return false;
     }
     Expr* limit = unwrap(cond->b);
+    int64_t maxCount =
+        allowWide && counterWidth == 2 ? 65535 : 255;
     if (!limit || !limit->isConst || limit->isAddrConst ||
-        limit->constVal <= 0 || limit->constVal > 255) {
+        limit->constVal <= 0 || limit->constVal > maxCount) {
         return false;
     }
 
@@ -1586,6 +1604,20 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                         !pairName(assignment[(size_t)in.uses[0]], name)) {
                         return false;
                     }
+                    break;
+                }
+                case ir::Op::Add16HighImm: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        in.imm == 0 || in.imm < -4 || in.imm > 4)
+                        return false;
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    auto normalPair = [](ir::Reg r) {
+                        return r == ir::Reg::BC || r == ir::Reg::DE ||
+                               r == ir::Reg::HL;
+                    };
+                    if (!normalPair(src) || !normalPair(dst))
+                        return false;
                     break;
                 }
                 case ir::Op::Add16:
@@ -2619,6 +2651,19 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     movePair(dst, src);
                     break;
                 }
+                case ir::Op::Add16HighImm: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    if (dst != src) movePair(dst, src);
+                    std::string hi = dst == ir::Reg::BC
+                                         ? "b"
+                                         : dst == ir::Reg::DE ? "d" : "h";
+                    int n = (int)in.imm;
+                    int count = n < 0 ? -n : n;
+                    for (int k = 0; k < count; ++k)
+                        ins(std::string(n > 0 ? "inc " : "dec ") + hi);
+                    break;
+                }
                 case ir::Op::Add16:
                 case ir::Op::Sub16: {
                     ir::Reg left = assignment[(size_t)in.uses[0]];
@@ -3288,17 +3333,34 @@ bool CodeGen::foldIRConstants(ir::Function& function) {
                     widthOf(in.defs[0]) != 2) {
                     continue;
                 }
-                if (!isConst16[(size_t)left] && isConst16[(size_t)right] &&
-                    constVal[(size_t)right] == 1) {
-                    in.op = ir::Op::Inc16;
-                    in.uses = {left};
-                    changed = true;
+                int var = -1;
+                int constant = -1;
+                if (!isConst16[(size_t)left] &&
+                    isConst16[(size_t)right]) {
+                    var = left;
+                    constant = right;
                 } else if (isConst16[(size_t)left] &&
-                           !isConst16[(size_t)right] &&
-                           constVal[(size_t)left] == 1) {
-                    in.op = ir::Op::Inc16;
-                    in.uses = {right};
-                    changed = true;
+                           !isConst16[(size_t)right]) {
+                    var = right;
+                    constant = left;
+                }
+                if (var >= 0) {
+                    unsigned cv =
+                        (unsigned)constVal[(size_t)constant] & 0xFFFFu;
+                    if (cv == 1) {
+                        in.op = ir::Op::Inc16;
+                        in.uses = {var};
+                        changed = true;
+                    } else if (cv != 0 && (cv & 0xFFu) == 0) {
+                        unsigned hi = (cv >> 8) & 0xFFu;
+                        int repeats = hi <= 128 ? (int)hi : 256 - (int)hi;
+                        if (repeats >= 1 && repeats <= 4) {
+                            in.op = ir::Op::Add16HighImm;
+                            in.uses = {var};
+                            in.imm = hi <= 128 ? repeats : -repeats;
+                            changed = true;
+                        }
+                    }
                 }
             } else if (in.op == ir::Op::Sub16) {
                 if (in.defs.size() != 1 || in.uses.size() != 2) continue;
@@ -3535,6 +3597,7 @@ bool CodeGen::foldIRExpressions(ir::Function& function) {
             case ir::Op::SignExtend8:
             case ir::Op::Truncate16To8:
             case ir::Op::HighByte16To8:
+            case ir::Op::Add16HighImm:
             case ir::Op::Add16:
             case ir::Op::Sub16:
             case ir::Op::And16:
@@ -4638,19 +4701,135 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             for (const auto& f : in.forced) forced.insert(f.first);
         }
     }
-    std::unordered_set<int> spilled;
-    std::unordered_set<int> spillTemps;
+    // Estimate how often each block executes from loop nesting depth.  Spill
+    // cost must reflect that: values used in an inner loop are much more
+    // expensive to reload than cold setup code even when both have the same
+    // number of textual uses.  The old heuristic ignored block frequency and
+    // always sacrificed width-2 vregs before considering byte vregs.
+    std::vector<int> blockWeight(function.blocks.size(), 1);
+    {
+        const int nb = (int)function.blocks.size();
+        std::vector<int> color((size_t)nb, 0), parent((size_t)nb, -1);
+        std::vector<int> loopDepth((size_t)nb, 0);
+        std::function<void(int)> dfs = [&](int u) {
+            color[(size_t)u] = 1;
+            for (int s : function.blocks[(size_t)u].succ) {
+                if (s < 0 || s >= nb) continue;
+                if (color[(size_t)s] == 0) {
+                    parent[(size_t)s] = u;
+                    dfs(s);
+                } else if (color[(size_t)s] == 1) {
+                    for (int x = u; x >= 0 && x != s; x = parent[(size_t)x])
+                        loopDepth[(size_t)x]++;
+                    loopDepth[(size_t)s]++;
+                }
+            }
+            color[(size_t)u] = 2;
+        };
+        for (int b = 0; b < nb; ++b)
+            if (color[(size_t)b] == 0) dfs(b);
+        for (int b = 0; b < nb; ++b) {
+            int d = loopDepth[(size_t)b];
+            if (d > 4) d = 4;
+            blockWeight[(size_t)b] = 1 << d;
+        }
+    }
+    // Approximate live-range length (in instructions) for a spill cost that
+    // charges a value per instruction it occupies a register, not merely per
+    // textual use.  This makes long-lived, cold-through-loop values the first
+    // spill candidates and keeps short-lived hot loop operands in registers.
+    const int initialVRegs = (int)function.vregs.size();
+    const int blockCount = (int)function.blocks.size();
+    std::vector<int> liveSpan((size_t)initialVRegs, 0);
+    {
+        std::vector<std::vector<char>> use((size_t)blockCount,
+                                           std::vector<char>((size_t)initialVRegs, 0));
+        std::vector<std::vector<char>> def((size_t)blockCount,
+                                           std::vector<char>((size_t)initialVRegs, 0));
+        std::vector<std::vector<char>> liveIn((size_t)blockCount,
+                                              std::vector<char>((size_t)initialVRegs, 0));
+        std::vector<std::vector<char>> liveOut((size_t)blockCount,
+                                               std::vector<char>((size_t)initialVRegs, 0));
+        for (int b = 0; b < blockCount; ++b) {
+            for (const ir::Inst& in : function.blocks[(size_t)b].insts) {
+                for (int u : in.uses)
+                    if (u >= 0 && u < initialVRegs &&
+                        !def[(size_t)b][(size_t)u])
+                        use[(size_t)b][(size_t)u] = 1;
+                for (int d : in.defs)
+                    if (d >= 0 && d < initialVRegs)
+                        def[(size_t)b][(size_t)d] = 1;
+            }
+        }
+        bool changed = true;
+        while (changed) {
+            changed = false;
+            for (int b = blockCount - 1; b >= 0; --b) {
+                for (int v = 0; v < initialVRegs; ++v) {
+                    char out = 0;
+                    for (int s : function.blocks[(size_t)b].succ)
+                        if (s >= 0 && s < blockCount)
+                            out = (char)(out || liveIn[(size_t)s][(size_t)v]);
+                    if (out != liveOut[(size_t)b][(size_t)v]) {
+                        liveOut[(size_t)b][(size_t)v] = out;
+                        changed = true;
+                    }
+                    char in = (char)(use[(size_t)b][(size_t)v] ||
+                                     (out && !def[(size_t)b][(size_t)v]));
+                    if (in != liveIn[(size_t)b][(size_t)v]) {
+                        liveIn[(size_t)b][(size_t)v] = in;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        for (int b = 0; b < blockCount; ++b) {
+            std::vector<char> live = liveOut[(size_t)b];
+            const auto& insts = function.blocks[(size_t)b].insts;
+            for (int i = (int)insts.size() - 1; i >= 0; --i) {
+                const ir::Inst& in = insts[(size_t)i];
+                for (int v = 0; v < initialVRegs; ++v)
+                    if (live[(size_t)v]) liveSpan[(size_t)v]++;
+                for (int u : in.uses)
+                    if (u >= 0 && u < initialVRegs &&
+                        !live[(size_t)u]) {
+                        liveSpan[(size_t)u]++;
+                        live[(size_t)u] = 1;
+                    }
+                for (int d : in.defs)
+                    if (d >= 0 && d < initialVRegs &&
+                        !live[(size_t)d])
+                        liveSpan[(size_t)d]++;
+                for (int d : in.defs)
+                    if (d >= 0 && d < initialVRegs)
+                        live[(size_t)d] = 0;
+                for (int u : in.uses)
+                    if (u >= 0 && u < initialVRegs)
+                        live[(size_t)u] = 1;
+            }
+        }
+    }
+    const ir::Function spillBase = function;
+    size_t spillTempStart = temps_.size();
+    int spillTempCounter = tempCounter_;
+    auto runSpillStrategy = [&](ir::Function& fn,
+                                std::vector<ir::Reg>& assign,
+                                bool useWeighted) -> bool {
+        std::unordered_set<int> spilled;
+        std::unordered_set<int> spillTemps;
     auto addVReg = [&](int width) {
-        int id = (int)function.vregs.size();
+        int id = (int)fn.vregs.size();
         ir::VReg v;
         v.width = width;
-        function.vregs.push_back(v);
+        fn.vregs.push_back(v);
         return id;
     };
     while (true) {
-        if (ir::allocate(function, assignment, opts_.optimize)) return true;
-        std::vector<int> score(function.vregs.size(), 0);
-        for (const ir::Block& b : function.blocks) {
+        if (ir::allocate(fn, assign, opts_.optimize)) return true;
+        std::vector<int> score(fn.vregs.size(), 0);
+        for (size_t bb = 0; bb < fn.blocks.size(); ++bb) {
+            const ir::Block& b = fn.blocks[bb];
+            int weight = blockWeight[bb];
             for (const ir::Inst& in : b.insts) {
                 for (int v : in.uses) {
                     if (v < 0 || v >= (int)score.size()) continue;
@@ -4658,7 +4837,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
                         forced.count(v)) {
                         continue;
                     }
-                    score[(size_t)v]++;
+                    score[(size_t)v] += useWeighted ? weight : 1;
                 }
                 for (int v : in.defs) {
                     if (v < 0 || v >= (int)score.size()) continue;
@@ -4666,31 +4845,50 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
                         forced.count(v)) {
                         continue;
                     }
-                    score[(size_t)v]++;
+                    score[(size_t)v] += useWeighted ? weight : 1;
                 }
             }
         }
         int best = -1;
-        for (int passWidth = 2; passWidth >= 1 && best < 0; --passWidth) {
-            for (int v = 0; v < (int)function.vregs.size(); ++v) {
-                if (function.vregs[(size_t)v].width != passWidth) continue;
+        if (useWeighted) {
+            double bestCost = 0.0;
+            for (int v = 0; v < (int)fn.vregs.size(); ++v) {
                 if (spilled.count(v) || spillTemps.count(v) ||
-                    forced.count(v)) {
+                    forced.count(v))
                     continue;
-                }
                 if (score[(size_t)v] <= 0) continue;
-                if (best < 0 || score[(size_t)v] > score[(size_t)best])
+                int span = v < (int)liveSpan.size()
+                               ? std::max(1, liveSpan[(size_t)v])
+                               : 1;
+                double cost = (double)score[(size_t)v] / (double)span;
+                if (best < 0 || cost < bestCost ||
+                    (cost == bestCost &&
+                     fn.vregs[(size_t)v].width >
+                         fn.vregs[(size_t)best].width)) {
                     best = v;
+                    bestCost = cost;
+                }
+            }
+        } else {
+            for (int passWidth = 2; passWidth >= 1 && best < 0;
+                 --passWidth) {
+                for (int v = 0; v < (int)fn.vregs.size(); ++v) {
+                    if (fn.vregs[(size_t)v].width != passWidth) continue;
+                    if (spilled.count(v) || spillTemps.count(v) ||
+                        forced.count(v))
+                        continue;
+                    if (score[(size_t)v] <= 0) continue;
+                    if (best < 0 ||
+                        score[(size_t)v] > score[(size_t)best])
+                        best = v;
+                }
             }
         }
-        if (best < 0) {
-            temps_.resize(tempsBefore);
-            return false;
-        }
-        int width = function.vregs[(size_t)best].width;
+        if (best < 0) return false;
+        int width = fn.vregs[(size_t)best].width;
         std::string label = allocTemp((size_t)width);
         spilled.insert(best);
-        for (ir::Block& b : function.blocks) {
+        for (ir::Block& b : fn.blocks) {
             std::vector<ir::Inst> out;
             out.reserve(b.insts.size() * 3);
             for (ir::Inst& in : b.insts) {
@@ -4750,6 +4948,81 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             b.insts = std::move(out);
         }
     }
+    };
+    ir::Function oldFn = spillBase;
+    ir::Function newFn = spillBase;
+    std::vector<ir::Reg> oldAssign, newAssign;
+    bool oldOk = runSpillStrategy(oldFn, oldAssign, false);
+    size_t oldTempCounter = tempCounter_;
+    std::vector<CodeGen::Temp> oldTemps(
+        temps_.begin() + (long long)spillTempStart, temps_.end());
+    temps_.resize(spillTempStart);
+    tempCounter_ = spillTempCounter;
+    bool newOk = runSpillStrategy(newFn, newAssign, true);
+    size_t newTempCounter = tempCounter_;
+    std::vector<CodeGen::Temp> newTemps(
+        temps_.begin() + (long long)spillTempStart, temps_.end());
+    temps_.resize(spillTempStart);
+    tempCounter_ = spillTempCounter;
+    if (!oldOk && !newOk) {
+        temps_.resize(tempsBefore);
+        return false;
+    }
+    bool chooseNew = !oldOk;
+    if (oldOk && newOk) {
+        auto optimizedBodyBytes =
+            [&](const ir::Function& fn,
+                const std::vector<ir::Reg>& assign) -> long long {
+                const size_t outStart = out_.size();
+                const int labelStart = labelCounter_;
+                const bool ixStart = usesIX_;
+                bool ok = emitIRFunction(fn, assign);
+                std::vector<AsmLine> probe(
+                    out_.begin() + (long long)outStart, out_.end());
+                out_.resize(outStart);
+                labelCounter_ = labelStart;
+                usesIX_ = ixStart;
+                if (!ok) return (long long)1 << 60;
+                if (opts_.optimize) {
+                    OptimizeStats probeStats;
+                    probe = optimizeAssembly(std::move(probe), probeStats,
+                                             {}, {}, true);
+                    size_t probeEnd = probe.size();
+                    foldStackTemporaries(probe, 0, probeEnd,
+                                         currentFunc_ != "main");
+                    probe.resize(probeEnd);
+                }
+                long long bytes = 0;
+                for (const AsmLine& line : probe)
+                    if (line.instruction)
+                        bytes += instructionSizeBytes(line.text);
+                if (currentFunc_ != "main") {
+                    for (ir::Reg r : assign)
+                        if (r == ir::Reg::IX) {
+                            bytes += 4;  // push/pop ix in the wrapper
+                            break;
+                        }
+                }
+                return bytes;
+            };
+        const long long oldBytes =
+            optimizedBodyBytes(oldFn, oldAssign);
+        const long long newBytes =
+            optimizedBodyBytes(newFn, newAssign);
+        chooseNew = newBytes < oldBytes;
+    }
+    if (chooseNew) {
+        temps_.insert(temps_.end(), newTemps.begin(), newTemps.end());
+        tempCounter_ = newTempCounter;
+        function = std::move(newFn);
+        assignment = std::move(newAssign);
+    } else {
+        temps_.insert(temps_.end(), oldTemps.begin(), oldTemps.end());
+        tempCounter_ = oldTempCounter;
+        function = std::move(oldFn);
+        assignment = std::move(oldAssign);
+    }
+    return true;
 }
 
 // Recognize the common "copy N bytes" helper and lower it to a dedicated IR
@@ -5344,6 +5617,13 @@ bool CodeGen::tryEmitByteFunction(TopDecl* td, Symbol* fn) {
     std::vector<int> continueBlocks;
     std::vector<char> deadBlocks(1, 0);
     std::unordered_map<Symbol*, int> varVreg;
+    std::unordered_map<Symbol*, int> funcSymbolCounts;
+    {
+        std::unordered_set<Symbol*> taken;
+        std::vector<Symbol*> locals;
+        std::unordered_set<Symbol*> seen;
+        collectSymbolInfo(td->body, funcSymbolCounts, taken, locals, seen);
+    }
     auto newVReg = [&](int width) {
         int id = (int)function.vregs.size();
         ir::VReg v;
@@ -5407,7 +5687,8 @@ bool CodeGen::tryEmitByteFunction(TopDecl* td, Symbol* fn) {
         const auto& insts = function.blocks[(size_t)block].insts;
         if (insts.empty()) return false;
         ir::Op op = insts.back().op;
-        return op == ir::Op::Jump || op == ir::Op::CmpBranch8 ||
+        return op == ir::Op::Jump || op == ir::Op::Djnz ||
+               op == ir::Op::CmpBranch8 ||
                op == ir::Op::CmpBranch8Imm ||
                op == ir::Op::TruthBranch8 || op == ir::Op::Return8 ||
                op == ir::Op::Return8Imm || op == ir::Op::Return16Imm ||
@@ -6147,6 +6428,96 @@ bool CodeGen::tryEmitByteFunction(TopDecl* td, Symbol* fn) {
                 return true;
             }
             case StmtKind::For: {
+                if (opts_.optimize) {
+                    Symbol* countedCounter = nullptr;
+                    int64_t fixedCount = 0;
+                    std::vector<Stmt*> countedBody;
+                    if (matchCountedLoopHeader(s, countedCounter, fixedCount,
+                                                countedBody) &&
+                        countedCounter && fixedCount > 0) {
+                        auto refCount = [&](Stmt* node) -> int {
+                            if (!node) return 0;
+                            std::unordered_map<Symbol*, int> c;
+                            std::unordered_set<Symbol*> t;
+                            std::vector<Symbol*> ls;
+                            std::unordered_set<Symbol*> sn;
+                            collectSymbolInfo(node, c, t, ls, sn);
+                            auto it = c.find(countedCounter);
+                            return it == c.end() ? 0 : it->second;
+                        };
+                        int bodyUses = refCount(s->body);
+                        int loopUses = refCount(s);
+                        auto tc = funcSymbolCounts.find(countedCounter);
+                        int totalUses =
+                            tc == funcSymbolCounts.end() ? 0 : tc->second;
+                        int outsideUses = totalUses - loopUses;
+                        auto cit = varVreg.find(countedCounter);
+                        if (bodyUses == 0 && cit != varVreg.end() &&
+                            !(outsideUses > 0 &&
+                              stmtContainsKind(s->body, StmtKind::Break))) {
+                            bool hasNestedFor = stmtContainsKind(
+                                s->body, StmtKind::For);
+                            bool useDjnz = fixedCount <= 255 &&
+                                           !hasNestedFor;
+                            int loopCounter = newVReg(1);
+                            {
+                                ir::Inst ci;
+                                ci.op = ir::Op::Init8Const;
+                                ci.defs.push_back(loopCounter);
+                                ci.imm = fixedCount;
+                                emit(std::move(ci));
+                            }
+                            int bodyBlock = newBlock();
+                            int stepBlock = newBlock();
+                            int exitBlock = newBlock();
+                            emitJump(bodyBlock);
+                            currentBlock = bodyBlock;
+                            breakBlocks.push_back(exitBlock);
+                            continueBlocks.push_back(stepBlock);
+                            bool ok = lowerStmt(s->body);
+                            breakBlocks.pop_back();
+                            continueBlocks.pop_back();
+                            if (!ok) return false;
+                            if (!blockTerminated(currentBlock))
+                                emitJump(stepBlock);
+                            currentBlock = stepBlock;
+                            if (useDjnz) {
+                                ir::Inst dz;
+                                dz.op = ir::Op::Djnz;
+                                dz.uses.push_back(loopCounter);
+                                dz.targetBlock = bodyBlock;
+                                dz.forced.push_back(
+                                    {loopCounter, ir::Reg::B});
+                                emit(std::move(dz));
+                            } else {
+                                ir::Inst dec;
+                                dec.op = ir::Op::Dec8;
+                                dec.uses.push_back(loopCounter);
+                                dec.defs.push_back(loopCounter);
+                                emit(std::move(dec));
+                                ir::Inst tb;
+                                tb.op = ir::Op::TruthBranch8;
+                                tb.uses.push_back(loopCounter);
+                                tb.targetBlock = bodyBlock;
+                                tb.altBlock = exitBlock;
+                                emit(std::move(tb));
+                            }
+                            function.blocks[(size_t)stepBlock]
+                                .succ.push_back(bodyBlock);
+                            function.blocks[(size_t)stepBlock]
+                                .succ.push_back(exitBlock);
+                            currentBlock = exitBlock;
+                            if (outsideUses > 0) {
+                                ir::Inst rest;
+                                rest.op = ir::Op::Init8Const;
+                                rest.defs.push_back(cit->second);
+                                rest.imm = fixedCount;
+                                emit(std::move(rest));
+                            }
+                            return true;
+                        }
+                    }
+                }
                 if (s->init && !lowerStmt(s->init)) return false;
                 if (blockTerminated(currentBlock)) return true;
                 int condBlock = s->cond ? newBlock() : -1;
@@ -6287,6 +6658,13 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
     std::vector<int> continueBlocks;
     std::vector<char> deadBlocks(1, 0);
     std::unordered_map<Symbol*, int> varVreg;
+    std::unordered_map<Symbol*, int> funcSymbolCounts;
+    {
+        std::unordered_set<Symbol*> taken;
+        std::vector<Symbol*> locals;
+        std::unordered_set<Symbol*> seen;
+        collectSymbolInfo(td->body, funcSymbolCounts, taken, locals, seen);
+    }
     std::unordered_map<std::string, int> labelBlocks;
     std::unordered_set<std::string> seenLabels;
     struct IRSwitch {
@@ -6494,7 +6872,8 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
         const auto& insts = function.blocks[(size_t)block].insts;
         if (insts.empty()) return false;
         ir::Op op = insts.back().op;
-        return op == ir::Op::Jump || op == ir::Op::CmpBranch8 ||
+        return op == ir::Op::Jump || op == ir::Op::Djnz ||
+               op == ir::Op::CmpBranch8 ||
                op == ir::Op::CmpBranch8Imm ||
                op == ir::Op::TruthBranch8 || op == ir::Op::Return8 ||
                op == ir::Op::Return8Imm || op == ir::Op::Return16Imm ||
@@ -8614,6 +8993,120 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
                             }
                         }
 
+                    }
+                }
+                if (opts_.optimize && !fn->hasAsm) {
+                    Symbol* countedCounter = nullptr;
+                    int64_t fixedCount = 0;
+                    std::vector<Stmt*> countedBody;
+                    if (matchCountedLoopHeader(s, countedCounter, fixedCount,
+                                                countedBody, true) &&
+                        countedCounter && fixedCount > 0) {
+                        auto refCount = [&](Stmt* node) -> int {
+                            if (!node) return 0;
+                            std::unordered_map<Symbol*, int> c;
+                            std::unordered_set<Symbol*> t;
+                            std::vector<Symbol*> ls;
+                            std::unordered_set<Symbol*> sn;
+                            collectSymbolInfo(node, c, t, ls, sn);
+                            auto it = c.find(countedCounter);
+                            return it == c.end() ? 0 : it->second;
+                        };
+                        int bodyUses = refCount(s->body);
+                        int loopUses = refCount(s);
+                        auto tc = funcSymbolCounts.find(countedCounter);
+                        int totalUses =
+                            tc == funcSymbolCounts.end() ? 0 : tc->second;
+                        int outsideUses = totalUses - loopUses;
+                        auto cit = varVreg.find(countedCounter);
+                        if (bodyUses == 0 && cit != varVreg.end() &&
+                            !(outsideUses > 0 &&
+                              stmtContainsKind(s->body, StmtKind::Break))) {
+                            int originalWidth =
+                                (int)countedCounter->type->size();
+                            // A DJNZ counter must live in B.  Two nested
+                            // optimized loops would both force their counter
+                            // there, so only the innermost loop uses DJNZ;
+                            // outer loops use a normal zero-test countdown.
+                            bool hasNestedFor = stmtContainsKind(
+                                s->body, StmtKind::For);
+                            bool useDjnz =
+                                fixedCount <= 255 && !hasNestedFor;
+                            int loopWidth =
+                                fixedCount <= 255 ? 1 : 2;
+                            int loopCounter = newVReg(loopWidth);
+                            {
+                                ir::Inst ci;
+                                ci.op = loopWidth == 1
+                                            ? ir::Op::Init8Const
+                                            : ir::Op::Init16Const;
+                                ci.defs.push_back(loopCounter);
+                                ci.imm = fixedCount;
+                                emit(std::move(ci));
+                            }
+                            int bodyBlock = newBlock();
+                            int stepBlock = newBlock();
+                            int exitBlock = newBlock();
+                            emitJump(bodyBlock);
+                            currentBlock = bodyBlock;
+                            breakBlocks.push_back(exitBlock);
+                            continueBlocks.push_back(stepBlock);
+                            bool ok = lowerStmt(s->body);
+                            breakBlocks.pop_back();
+                            continueBlocks.pop_back();
+                            if (!ok) return false;
+                            if (!blockTerminated(currentBlock))
+                                emitJump(stepBlock);
+                            currentBlock = stepBlock;
+                            if (useDjnz) {
+                                ir::Inst dz;
+                                dz.op = ir::Op::Djnz;
+                                dz.uses.push_back(loopCounter);
+                                dz.targetBlock = bodyBlock;
+                                dz.forced.push_back(
+                                    {loopCounter, ir::Reg::B});
+                                emit(std::move(dz));
+                            } else if (loopWidth == 1) {
+                                ir::Inst dec;
+                                dec.op = ir::Op::Dec8;
+                                dec.uses.push_back(loopCounter);
+                                dec.defs.push_back(loopCounter);
+                                emit(std::move(dec));
+                                ir::Inst tb;
+                                tb.op = ir::Op::TruthBranch8;
+                                tb.uses.push_back(loopCounter);
+                                tb.targetBlock = bodyBlock;
+                                tb.altBlock = exitBlock;
+                                emit(std::move(tb));
+                            } else {
+                                ir::Inst dec;
+                                dec.op = ir::Op::Dec16;
+                                dec.uses.push_back(loopCounter);
+                                dec.defs.push_back(loopCounter);
+                                emit(std::move(dec));
+                                ir::Inst tb;
+                                tb.op = ir::Op::TruthBranch16;
+                                tb.uses.push_back(loopCounter);
+                                tb.targetBlock = bodyBlock;
+                                tb.altBlock = exitBlock;
+                                emit(std::move(tb));
+                            }
+                            function.blocks[(size_t)stepBlock]
+                                .succ.push_back(bodyBlock);
+                            function.blocks[(size_t)stepBlock]
+                                .succ.push_back(exitBlock);
+                            currentBlock = exitBlock;
+                            if (outsideUses > 0) {
+                                ir::Inst rest;
+                                rest.op = originalWidth == 1
+                                             ? ir::Op::Init8Const
+                                             : ir::Op::Init16Const;
+                                rest.defs.push_back(cit->second);
+                                rest.imm = fixedCount;
+                                emit(std::move(rest));
+                            }
+                            return true;
+                        }
                     }
                 }
                 if (s->init && !lowerStmt(s->init)) return false;

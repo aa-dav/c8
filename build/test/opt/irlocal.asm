@@ -147,10 +147,9 @@ __c8_f_structops:
         inc hl
         ld h, (hl)
         ld l, a
-        ld bc, 256
-        add hl, bc
         ld b, h
-        ld c, l
+        ld c, a
+        inc b
         ex de, hl
         ld (hl), c
         inc hl

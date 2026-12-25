@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 192
+        ld bc, 186
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -94,26 +94,23 @@ __c8_f_sum_step:
         push hl
         push de
         push bc
-        ld (__c8_t_sum_step_0), hl
         ld a, (__c8_p_sum_step_count)
-        ld (__c8_t_sum_step_3), a
-        ld a, (__c8_p_sum_step_step)
         ld b, a
+        ld a, (__c8_p_sum_step_step)
+        ld (__c8_t_sum_step_0), a
         ld c, 0
 __c8_L_sum_step_ir_5:
-        ld a, (__c8_t_sum_step_3)
+        ld a, b
         or a
         jr z, __c8_L_sum_step_ir_7
-        ld hl, (__c8_t_sum_step_0)
         ld a, (hl)
         add a, c
         ld c, a
+        ld a, (__c8_t_sum_step_0)
         ld d, 0
-        ld e, b
+        ld e, a
         add hl, de
-        ld (__c8_t_sum_step_0), hl
-        ld hl, __c8_t_sum_step_3
-        dec (hl)
+        dec b
         jr __c8_L_sum_step_ir_5
 __c8_L_sum_step_ir_7:
         ld a, c
@@ -702,8 +699,6 @@ __c8_l_main_pt_15:
 __c8_l_main_pt2_17:
     ds 2
 __c8_t_sum_step_0:
-    ds 2
-__c8_t_sum_step_3:
     ds 1
 __c8_t_main_0:
     ds 2

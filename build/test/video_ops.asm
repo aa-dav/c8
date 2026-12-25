@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 262
+        ld bc, 255
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -32,28 +32,26 @@ __c8_f_fill_cells:
         push de
         push bc
 __c8_L_fill_cells_ir_0:
-        ld (__c8_t_fill_cells_0), hl
+        ld (__c8_t_fill_cells_3), hl
         ld a, (__c8_p_fill_cells_rows)
-        ld (__c8_t_fill_cells_7), a
+        ld (__c8_t_fill_cells_0), a
         ld a, (__c8_p_fill_cells_cols)
-        ld b, a
+        ld (__c8_t_fill_cells_2), a
         ld a, (__c8_p_fill_cells_ch)
-        ld c, a
+        ld (__c8_t_fill_cells_1), a
         xor a
-        ld (__c8_t_fill_cells_6), a
+        ld d, a
         jp __c8_L_fill_cells_ir_1
 __c8_L_fill_cells_ir_1:
-        ld a, (__c8_t_fill_cells_6)
-        ld d, a
-        ld a, (__c8_t_fill_cells_7)
-        ld e, a
+        ld a, (__c8_t_fill_cells_0)
+        ld b, a
         ld a, d
-        cp e
+        cp b
         jp c, __c8_L_fill_cells_ir_2
         jp __c8_L_fill_cells_ir_3
 __c8_L_fill_cells_ir_2:
         xor a
-        ld (__c8_t_fill_cells_5), a
+        ld e, a
         jp __c8_L_fill_cells_ir_4
 __c8_L_fill_cells_ir_3:
         pop bc
@@ -62,40 +60,27 @@ __c8_L_fill_cells_ir_3:
         pop af
         ret
 __c8_L_fill_cells_ir_4:
-        ld a, (__c8_t_fill_cells_5)
+        ld a, (__c8_t_fill_cells_2)
+        ld b, a
+        ld a, e
         cp b
         jp c, __c8_L_fill_cells_ir_5
         jp __c8_L_fill_cells_ir_6
 __c8_L_fill_cells_ir_5:
-        ld a, (__c8_t_fill_cells_5)
-        ld d, 0
-        ld e, a
-        ld (__c8_t_fill_cells_1), de
-        ld hl, (__c8_t_fill_cells_0)
-        ld de, (__c8_t_fill_cells_1)
-        add hl, de
-        ld (__c8_t_fill_cells_1), hl
-        ld hl, (__c8_t_fill_cells_1)
-        ld a, c
+        ld b, 0
+        ld c, e
+        ld hl, (__c8_t_fill_cells_3)
+        add hl, bc
+        ld a, (__c8_t_fill_cells_1)
         ld (hl), a
-        ld a, (__c8_t_fill_cells_5)
-        inc a
-        ld (__c8_t_fill_cells_5), a
+        inc e
         jp __c8_L_fill_cells_ir_4
 __c8_L_fill_cells_ir_6:
-        ld de, 32
-        ld (__c8_t_fill_cells_1), de
-        ld hl, (__c8_t_fill_cells_0)
-        ld de, (__c8_t_fill_cells_1)
-        add hl, de
-        ld (__c8_t_fill_cells_0), hl
-        ld hl, (__c8_t_fill_cells_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_fill_cells_0), de
-        ld a, (__c8_t_fill_cells_6)
-        inc a
-        ld (__c8_t_fill_cells_6), a
+        ld bc, 32
+        ld hl, (__c8_t_fill_cells_3)
+        add hl, bc
+        ld (__c8_t_fill_cells_3), hl
+        inc d
         jp __c8_L_fill_cells_ir_1
 
 ; ---------------------------------------------------------------
@@ -107,24 +92,25 @@ __c8_f_blit_shift3:
         push de
         push bc
 __c8_L_blit_shift3_ir_7:
-        ld (__c8_t_blit_shift3_0), hl
-        ld hl, (__c8_p_blit_shift3_src)
-        ld (__c8_t_blit_shift3_1), hl
+        ld de, (__c8_p_blit_shift3_src)
+        ld (__c8_t_blit_shift3_1), de
         ld a, (__c8_p_blit_shift3_rows)
-        ld b, a
+        ld (__c8_t_blit_shift3_0), a
         xor a
-        ld (__c8_t_blit_shift3_4), a
+        ld (__c8_t_blit_shift3_2), a
         jp __c8_L_blit_shift3_ir_8
 __c8_L_blit_shift3_ir_8:
-        ld a, (__c8_t_blit_shift3_4)
+        ld a, (__c8_t_blit_shift3_0)
+        ld b, a
+        ld a, (__c8_t_blit_shift3_2)
         cp b
         jp c, __c8_L_blit_shift3_ir_9
         jp __c8_L_blit_shift3_ir_10
 __c8_L_blit_shift3_ir_9:
         xor a
-        ld c, a
+        ld (__c8_t_blit_shift3_3), a
         xor a
-        ld (__c8_t_blit_shift3_5), a
+        ld b, a
         jp __c8_L_blit_shift3_ir_11
 __c8_L_blit_shift3_ir_10:
         pop bc
@@ -133,56 +119,46 @@ __c8_L_blit_shift3_ir_10:
         pop af
         ret
 __c8_L_blit_shift3_ir_11:
-        ld a, (__c8_t_blit_shift3_5)
+        ld a, b
         cp 4
         jp c, __c8_L_blit_shift3_ir_12
         jp __c8_L_blit_shift3_ir_13
 __c8_L_blit_shift3_ir_12:
-        ld hl, (__c8_t_blit_shift3_1)
-        ld a, (hl)
+        ld de, (__c8_t_blit_shift3_1)
+        ld a, (de)
+        ld c, a
+        ld de, (__c8_t_blit_shift3_1)
+        inc de
+        ld (__c8_t_blit_shift3_1), de
+        ld a, c
+        add a, a
+        add a, a
+        add a, a
         ld d, a
-        ld hl, (__c8_t_blit_shift3_1)
-        inc hl
-        ld (__c8_t_blit_shift3_1), hl
-        ld a, d
-        add a, a
-        add a, a
-        add a, a
-        or c
+        ld a, (__c8_t_blit_shift3_3)
         ld e, a
         ld a, d
-        srl a
-        srl a
-        srl a
-        srl a
-        srl a
-        ld c, a
-        ld hl, (__c8_t_blit_shift3_0)
-        ld a, (hl)
         or e
-        ld hl, (__c8_t_blit_shift3_0)
+        ld d, a
+        ld a, c
+        srl a
+        srl a
+        srl a
+        srl a
+        srl a
+        ld (__c8_t_blit_shift3_3), a
+        ld a, (hl)
+        or d
         ld (hl), a
-        ld hl, (__c8_t_blit_shift3_0)
         inc hl
-        ld (__c8_t_blit_shift3_0), hl
-        ld a, (__c8_t_blit_shift3_5)
-        inc a
-        ld (__c8_t_blit_shift3_5), a
+        inc b
         jp __c8_L_blit_shift3_ir_11
 __c8_L_blit_shift3_ir_13:
-        ld de, 28
-        ld (__c8_t_blit_shift3_2), de
-        ld hl, (__c8_t_blit_shift3_0)
-        ld de, (__c8_t_blit_shift3_2)
-        add hl, de
-        ld (__c8_t_blit_shift3_0), hl
-        ld hl, (__c8_t_blit_shift3_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_blit_shift3_0), de
-        ld a, (__c8_t_blit_shift3_4)
+        ld bc, 28
+        add hl, bc
+        ld a, (__c8_t_blit_shift3_2)
         inc a
-        ld (__c8_t_blit_shift3_4), a
+        ld (__c8_t_blit_shift3_2), a
         jp __c8_L_blit_shift3_ir_8
 
 ; ---------------------------------------------------------------
@@ -265,44 +241,43 @@ __c8_f_screen_addr:
         push de
         push bc
 __c8_L_screen_addr_ir_22:
-        ld e, a
+        ld (__c8_t_screen_addr_1), a
         ld a, (__c8_p_screen_addr_x)
-        ld d, a
-        ld hl, 16384
-        ld (__c8_t_screen_addr_0), hl
+        ld (__c8_t_screen_addr_0), a
+        ld de, 16384
         ld b, 192
-        ld a, e
+        ld a, (__c8_t_screen_addr_1)
         and b
         ld h, 0
         ld l, a
-        ld (__c8_t_screen_addr_1), hl
-        ld hl, (__c8_t_screen_addr_1)
         add hl, hl
         add hl, hl
         add hl, hl
         add hl, hl
         add hl, hl
-        ld (__c8_t_screen_addr_1), hl
-        ld hl, (__c8_t_screen_addr_0)
-        ld bc, (__c8_t_screen_addr_1)
+        ld b, h
+        ld c, l
+        ld h, d
+        ld l, e
         add hl, bc
-        ld (__c8_t_screen_addr_0), hl
+        ld d, h
+        ld e, l
         ld b, 7
-        ld a, e
+        ld a, (__c8_t_screen_addr_1)
         and b
         ld h, 0
         ld l, a
-        ld (__c8_t_screen_addr_1), hl
-        ld hl, (__c8_t_screen_addr_1)
         ld h, l
         ld l, 0
-        ld (__c8_t_screen_addr_1), hl
-        ld hl, (__c8_t_screen_addr_0)
-        ld bc, (__c8_t_screen_addr_1)
+        ld b, h
+        ld c, l
+        ld h, d
+        ld l, e
         add hl, bc
-        ld (__c8_t_screen_addr_0), hl
+        ld d, h
+        ld e, l
         ld b, 56
-        ld a, e
+        ld a, (__c8_t_screen_addr_1)
         and b
         ld h, 0
         ld l, a
@@ -310,10 +285,12 @@ __c8_L_screen_addr_ir_22:
         add hl, hl
         ld b, h
         ld c, l
-        ld hl, (__c8_t_screen_addr_0)
+        ld h, d
+        ld l, e
         add hl, bc
+        ld a, (__c8_t_screen_addr_0)
         ld b, 0
-        ld c, d
+        ld c, a
         add hl, bc
         pop bc
         pop de
@@ -652,29 +629,25 @@ __c8_l_main_i_8:
 __c8_l_main_a_9:
     ds 2
 __c8_t_fill_cells_0:
-    ds 2
+    ds 1
 __c8_t_fill_cells_1:
+    ds 1
+__c8_t_fill_cells_2:
+    ds 1
+__c8_t_fill_cells_3:
     ds 2
-__c8_t_fill_cells_5:
-    ds 1
-__c8_t_fill_cells_6:
-    ds 1
-__c8_t_fill_cells_7:
-    ds 1
 __c8_t_blit_shift3_0:
-    ds 2
+    ds 1
 __c8_t_blit_shift3_1:
     ds 2
 __c8_t_blit_shift3_2:
-    ds 2
-__c8_t_blit_shift3_4:
     ds 1
-__c8_t_blit_shift3_5:
+__c8_t_blit_shift3_3:
     ds 1
 __c8_t_screen_addr_0:
-    ds 2
+    ds 1
 __c8_t_screen_addr_1:
-    ds 2
+    ds 1
 __c8_rt_mul_a:
     ds 2
 __c8_rt_cnt:

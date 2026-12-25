@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 3488
+        ld bc, 3472
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -162,7 +162,7 @@ __c8_L_unpack_room_tiles_ir_4:
         ld de, 32
         add hl, de
         ld (__c8_t_unpack_room_tiles_1), hl
-        ld b, 0
+        ld b, 16
         jr __c8_L_unpack_room_tiles_ir_8
 __c8_L_unpack_room_tiles_ir_6:
         inc c
@@ -174,9 +174,6 @@ __c8_L_unpack_room_tiles_ir_7:
         pop af
         ret
 __c8_L_unpack_room_tiles_ir_8:
-        ld a, b
-        cp 16
-        jr nc, __c8_L_unpack_room_tiles_ir_6
         ld hl, (__c8_t_unpack_room_tiles_3)
         ld a, (hl)
         inc hl
@@ -221,8 +218,8 @@ __c8_L_unpack_room_tiles_ir_8:
         ld (hl), a
         inc hl
         ld (__c8_t_unpack_room_tiles_1), hl
-        inc b
-        jr __c8_L_unpack_room_tiles_ir_8
+        djnz __c8_L_unpack_room_tiles_ir_8
+        jr __c8_L_unpack_room_tiles_ir_6
 
 ; ---------------------------------------------------------------
 ; hide_screen_attrs
@@ -250,78 +247,64 @@ __c8_f_draw_room_pixels:
         push de
         push bc
         ld de, __c8_g_room_tiles
-        ld (__c8_t_draw_room_pixels_2), de
+        ld (__c8_t_draw_room_pixels_0), de
         xor a
-        ld (__c8_t_draw_room_pixels_12), a
-__c8_L_draw_room_pixels_ir_14:
-        ld a, (__c8_t_draw_room_pixels_12)
+        ld (__c8_t_draw_room_pixels_1), a
+__c8_L_draw_room_pixels_ir_13:
+        ld a, (__c8_t_draw_room_pixels_1)
         cp 20
-        jr nc, __c8_L_draw_room_pixels_ir_17
-        ld a, (__c8_t_draw_room_pixels_12)
+        jr nc, __c8_L_draw_room_pixels_ir_16
+        ld a, (__c8_t_draw_room_pixels_1)
         add a, a
         add a, a
         add a, a
         ld (__c8_p_screen_addr_y), a
         xor a
         call __c8_f_screen_addr
-        ld (__c8_t_draw_room_pixels_0), hl
-        ld b, 0
-        jr __c8_L_draw_room_pixels_ir_18
-__c8_L_draw_room_pixels_ir_16:
-        ld a, (__c8_t_draw_room_pixels_12)
+        ld (__c8_t_draw_room_pixels_2), hl
+        ld c, 32
+        jr __c8_L_draw_room_pixels_ir_17
+__c8_L_draw_room_pixels_ir_15:
+        ld a, (__c8_t_draw_room_pixels_1)
         inc a
-        ld (__c8_t_draw_room_pixels_12), a
-        jr __c8_L_draw_room_pixels_ir_14
-__c8_L_draw_room_pixels_ir_17:
+        ld (__c8_t_draw_room_pixels_1), a
+        jr __c8_L_draw_room_pixels_ir_13
+__c8_L_draw_room_pixels_ir_16:
         pop bc
         pop de
         pop hl
         pop af
         ret
-__c8_L_draw_room_pixels_ir_18:
-        ld a, b
-        cp 32
-        jr nc, __c8_L_draw_room_pixels_ir_16
-        ld hl, (__c8_t_draw_room_pixels_2)
+__c8_L_draw_room_pixels_ir_17:
+        ld de, __c8_g_tiles
+        ld hl, (__c8_t_draw_room_pixels_0)
         ld a, (hl)
         inc hl
-        ld (__c8_t_draw_room_pixels_2), hl
-        ld d, 0
-        ld h, d
+        ld (__c8_t_draw_room_pixels_0), hl
+        ld h, 0
         ld l, a
         add hl, hl
         add hl, hl
         add hl, hl
-        ld de, __c8_g_tiles
         add hl, de
-        ld (__c8_t_draw_room_pixels_3), hl
-        ld hl, (__c8_t_draw_room_pixels_0)
-        ld (__c8_t_draw_room_pixels_1), hl
-        ld c, 0
-        jr __c8_L_draw_room_pixels_ir_22
-__c8_L_draw_room_pixels_ir_20:
-        inc b
-        jr __c8_L_draw_room_pixels_ir_18
-__c8_L_draw_room_pixels_ir_22:
-        ld a, c
-        cp 8
-        jr nc, __c8_L_draw_room_pixels_ir_25
-        ld hl, (__c8_t_draw_room_pixels_3)
-        ld a, (hl)
-        inc hl
-        ld (__c8_t_draw_room_pixels_3), hl
-        ld hl, (__c8_t_draw_room_pixels_1)
-        ld (hl), a
-        ld de, 256
-        add hl, de
-        ld (__c8_t_draw_room_pixels_1), hl
-        inc c
-        jr __c8_L_draw_room_pixels_ir_22
-__c8_L_draw_room_pixels_ir_25:
-        ld hl, (__c8_t_draw_room_pixels_0)
-        inc hl
-        ld (__c8_t_draw_room_pixels_0), hl
+        ex de, hl
+        ld hl, (__c8_t_draw_room_pixels_2)
+        ld b, 8
         jr __c8_L_draw_room_pixels_ir_20
+__c8_L_draw_room_pixels_ir_18:
+        dec c
+        jr nz, __c8_L_draw_room_pixels_ir_17
+        jr __c8_L_draw_room_pixels_ir_15
+__c8_L_draw_room_pixels_ir_20:
+        ld a, (de)
+        inc de
+        ld (hl), a
+        inc h
+        djnz __c8_L_draw_room_pixels_ir_20
+        ld hl, (__c8_t_draw_room_pixels_2)
+        inc hl
+        ld (__c8_t_draw_room_pixels_2), hl
+        jr __c8_L_draw_room_pixels_ir_18
 
 ; ---------------------------------------------------------------
 ; apply_room_attrs
@@ -343,37 +326,34 @@ __c8_f_apply_room_attrs:
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_apply_room_attrs_3), de
-        ld de, 22528
         ld (__c8_t_apply_room_attrs_1), de
-        ld b, 0
-__c8_L_apply_room_attrs_ir_27:
-        ld a, b
-        cp 10
-        jr nc, __c8_L_apply_room_attrs_ir_30
+        ld de, 22528
+        ld (__c8_t_apply_room_attrs_3), de
+        ld a, 10
+        ld (__c8_t_apply_room_attrs_0), a
+__c8_L_apply_room_attrs_ir_24:
         ld de, 32
-        ld hl, (__c8_t_apply_room_attrs_1)
+        ld hl, (__c8_t_apply_room_attrs_3)
         add hl, de
-        ld (__c8_t_apply_room_attrs_2), hl
-        ld c, 0
-        jr __c8_L_apply_room_attrs_ir_31
-__c8_L_apply_room_attrs_ir_29:
-        inc b
+        ld (__c8_t_apply_room_attrs_5), hl
+        ld b, 16
         jr __c8_L_apply_room_attrs_ir_27
-__c8_L_apply_room_attrs_ir_30:
+__c8_L_apply_room_attrs_ir_25:
+        ld hl, __c8_t_apply_room_attrs_0
+        dec (hl)
+        ld a, (hl)
+        or a
+        jr nz, __c8_L_apply_room_attrs_ir_24
         pop bc
         pop de
         pop hl
         pop af
         ret
-__c8_L_apply_room_attrs_ir_31:
-        ld a, c
-        cp 16
-        jr nc, __c8_L_apply_room_attrs_ir_34
-        ld hl, (__c8_t_apply_room_attrs_3)
+__c8_L_apply_room_attrs_ir_27:
+        ld hl, (__c8_t_apply_room_attrs_1)
         ld a, (hl)
         inc hl
-        ld (__c8_t_apply_room_attrs_3), hl
+        ld (__c8_t_apply_room_attrs_1), hl
         ld d, 0
         ld e, a
         ld h, d
@@ -386,42 +366,32 @@ __c8_L_apply_room_attrs_ir_31:
         add hl, de
         ld de, 4
         add hl, de
-        ld (__c8_t_apply_room_attrs_0), hl
-        ld a, (hl)
-        inc hl
-        ld (__c8_t_apply_room_attrs_0), hl
-        ld hl, (__c8_t_apply_room_attrs_1)
+        ex de, hl
+        ld a, (de)
+        inc de
+        ld hl, (__c8_t_apply_room_attrs_3)
         ld (hl), a
         inc hl
-        ld (__c8_t_apply_room_attrs_1), hl
-        ld hl, (__c8_t_apply_room_attrs_0)
-        ld a, (hl)
-        inc hl
-        ld (__c8_t_apply_room_attrs_0), hl
-        ld hl, (__c8_t_apply_room_attrs_1)
+        ld (__c8_t_apply_room_attrs_3), hl
+        ld a, (de)
+        inc de
         ld (hl), a
         inc hl
-        ld (__c8_t_apply_room_attrs_1), hl
-        ld hl, (__c8_t_apply_room_attrs_0)
-        ld a, (hl)
-        inc hl
-        ld (__c8_t_apply_room_attrs_0), hl
-        ld hl, (__c8_t_apply_room_attrs_2)
+        ld (__c8_t_apply_room_attrs_3), hl
+        ld a, (de)
+        inc de
+        ld hl, (__c8_t_apply_room_attrs_5)
         ld (hl), a
         inc hl
-        ld (__c8_t_apply_room_attrs_2), hl
-        ld hl, (__c8_t_apply_room_attrs_0)
-        ld a, (hl)
-        ld hl, (__c8_t_apply_room_attrs_2)
+        ld (__c8_t_apply_room_attrs_5), hl
+        ld a, (de)
         ld (hl), a
         inc hl
-        ld (__c8_t_apply_room_attrs_2), hl
-        inc c
-        jr __c8_L_apply_room_attrs_ir_31
-__c8_L_apply_room_attrs_ir_34:
-        ld hl, (__c8_t_apply_room_attrs_2)
-        ld (__c8_t_apply_room_attrs_1), hl
-        jr __c8_L_apply_room_attrs_ir_29
+        ld (__c8_t_apply_room_attrs_5), hl
+        djnz __c8_L_apply_room_attrs_ir_27
+        ld hl, (__c8_t_apply_room_attrs_5)
+        ld (__c8_t_apply_room_attrs_3), hl
+        jr __c8_L_apply_room_attrs_ir_25
 
 ; ---------------------------------------------------------------
 ; draw_sprite
@@ -434,200 +404,194 @@ __c8_f_draw_sprite:
         ld hl, (__c8_p_draw_sprite_s)
         push hl
         and 254
-        ld (__c8_t_draw_sprite_11), a
+        ld b, a
         srl a
         srl a
         srl a
-        ld (__c8_t_draw_sprite_18), a
-        ld a, (__c8_t_draw_sprite_11)
+        ld (__c8_t_draw_sprite_2), a
+        ld a, b
         and 7
-        ld (__c8_t_draw_sprite_11), a
+        ld (__c8_t_draw_sprite_5), a
         ld b, 8
         ld c, a
         ld a, b
         sub c
-        ld (__c8_t_draw_sprite_17), a
+        ld (__c8_t_draw_sprite_3), a
         ld b, 32
-        ld a, (__c8_t_draw_sprite_18)
+        ld a, (__c8_t_draw_sprite_2)
         ld c, a
         ld a, b
         sub c
-        ld (__c8_t_draw_sprite_22), a
+        ld (__c8_t_draw_sprite_0), a
         ld a, (hl)
-        ld (__c8_t_draw_sprite_23), a
+        ld (__c8_t_draw_sprite_4), a
         inc hl
         ld a, (hl)
-        ld b, a
+        ld (__c8_t_draw_sprite_1), a
         ld de, 3
         pop hl
         add hl, de
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_draw_sprite_2), de
+        ld (__c8_t_draw_sprite_8), de
         ld a, (__c8_p_draw_sprite_top)
-        ld (__c8_t_draw_sprite_14), a
+        ld (__c8_t_draw_sprite_6), a
         xor a
-        ld (__c8_t_draw_sprite_15), a
-__c8_L_draw_sprite_ir_36:
-        ld a, (__c8_t_draw_sprite_15)
+        ld (__c8_t_draw_sprite_7), a
+__c8_L_draw_sprite_ir_31:
+        ld a, (__c8_t_draw_sprite_1)
+        ld b, a
+        ld a, (__c8_t_draw_sprite_7)
         cp b
-        jr nc, __c8_L_draw_sprite_ir_39
-        ld a, (__c8_t_draw_sprite_14)
+        jr nc, __c8_L_draw_sprite_ir_34
+        ld a, (__c8_t_draw_sprite_6)
         ld (__c8_p_screen_addr_y), a
-        ld a, (__c8_t_draw_sprite_18)
+        ld a, (__c8_t_draw_sprite_2)
         call __c8_f_screen_addr
-        ld (__c8_t_draw_sprite_0), hl
-        ld a, (__c8_t_draw_sprite_22)
-        ld (__c8_t_draw_sprite_10), a
+        ld (__c8_t_draw_sprite_12), hl
+        ld a, (__c8_t_draw_sprite_0)
+        ld (__c8_t_draw_sprite_11), a
         xor a
-        ld (__c8_t_draw_sprite_16), a
-        jr __c8_L_draw_sprite_ir_40
-__c8_L_draw_sprite_ir_38:
-        ld hl, __c8_t_draw_sprite_15
+        ld (__c8_t_draw_sprite_10), a
+        jr __c8_L_draw_sprite_ir_35
+__c8_L_draw_sprite_ir_33:
+        ld hl, __c8_t_draw_sprite_7
         inc (hl)
-        jr __c8_L_draw_sprite_ir_36
-__c8_L_draw_sprite_ir_39:
+        jr __c8_L_draw_sprite_ir_31
+__c8_L_draw_sprite_ir_34:
         pop bc
         pop de
         pop hl
         pop af
         ret
-__c8_L_draw_sprite_ir_40:
-        ld a, (__c8_t_draw_sprite_16)
-        ld c, a
-        ld a, (__c8_t_draw_sprite_23)
-        ld d, a
-        ld a, c
-        cp d
-        jr nc, __c8_L_draw_sprite_ir_43
-        ld hl, (__c8_t_draw_sprite_2)
+__c8_L_draw_sprite_ir_35:
+        ld a, (__c8_t_draw_sprite_4)
+        ld b, a
+        ld a, (__c8_t_draw_sprite_10)
+        cp b
+        jr nc, __c8_L_draw_sprite_ir_38
+        ld hl, (__c8_t_draw_sprite_8)
         ld a, (hl)
         inc hl
-        ld (__c8_t_draw_sprite_2), hl
-        ld (__c8_t_draw_sprite_12), a
+        ld (__c8_t_draw_sprite_8), hl
+        ld (__c8_t_draw_sprite_14), a
         ld a, (hl)
         inc hl
-        ld (__c8_t_draw_sprite_2), hl
+        ld (__c8_t_draw_sprite_8), hl
         ld (__c8_t_draw_sprite_13), a
-        ld a, (__c8_t_draw_sprite_10)
+        ld a, (__c8_t_draw_sprite_11)
         cp 1
-        jr nc, __c8_L_draw_sprite_ir_44
-__c8_L_draw_sprite_ir_42:
-        ld hl, __c8_t_draw_sprite_16
+        jr nc, __c8_L_draw_sprite_ir_39
+__c8_L_draw_sprite_ir_37:
+        ld hl, __c8_t_draw_sprite_10
         inc (hl)
-        jr __c8_L_draw_sprite_ir_40
-__c8_L_draw_sprite_ir_43:
-        ld hl, __c8_t_draw_sprite_14
+        jr __c8_L_draw_sprite_ir_35
+__c8_L_draw_sprite_ir_38:
+        ld hl, __c8_t_draw_sprite_6
         inc (hl)
-        jr __c8_L_draw_sprite_ir_38
-__c8_L_draw_sprite_ir_44:
-        ld a, (__c8_t_draw_sprite_11)
+        jr __c8_L_draw_sprite_ir_33
+__c8_L_draw_sprite_ir_39:
+        ld a, (__c8_t_draw_sprite_5)
         or a
-        jr z, __c8_L_draw_sprite_ir_46
-        ld a, (__c8_t_draw_sprite_10)
+        jr z, __c8_L_draw_sprite_ir_41
+        ld a, (__c8_t_draw_sprite_11)
         cp 2
-        jr nc, __c8_L_draw_sprite_ir_49
-        jr __c8_L_draw_sprite_ir_50
-__c8_L_draw_sprite_ir_46:
-        ld hl, (__c8_t_draw_sprite_0)
+        jr nc, __c8_L_draw_sprite_ir_44
+        jr __c8_L_draw_sprite_ir_45
+__c8_L_draw_sprite_ir_41:
+        ld hl, (__c8_t_draw_sprite_12)
         ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_draw_sprite_14)
         ld c, a
-        ld a, (__c8_t_draw_sprite_12)
-        ld d, a
-        ld a, c
-        or d
-        ld c, a
+        ld a, b
+        or c
+        ld b, a
         ld a, (__c8_t_draw_sprite_13)
-        ld d, a
-        ld a, c
-        xor d
+        ld c, a
+        ld a, b
+        xor c
         ld (hl), a
         inc hl
-        ld (__c8_t_draw_sprite_0), hl
-        ld hl, __c8_t_draw_sprite_10
+        ld (__c8_t_draw_sprite_12), hl
+        ld hl, __c8_t_draw_sprite_11
         dec (hl)
-__c8_L_draw_sprite_ir_47:
+__c8_L_draw_sprite_ir_42:
+        jr __c8_L_draw_sprite_ir_37
+__c8_L_draw_sprite_ir_44:
+        ld hl, (__c8_t_draw_sprite_12)
+        inc hl
+        ex de, hl
+        ld a, (de)
+        ld b, a
+        ld a, (__c8_t_draw_sprite_3)
+        ld c, a
+        ld a, (__c8_t_draw_sprite_14)
+        push bc
+        ld b, c
+        inc b
+        jr __c8_L_draw_sprite_shlc_47
+__c8_L_draw_sprite_shl_46:
+        add a, a
+__c8_L_draw_sprite_shlc_47:
+        djnz __c8_L_draw_sprite_shl_46
+        pop bc
+        or b
+        ld b, a
+        ld a, (__c8_t_draw_sprite_3)
+        ld c, a
+        ld a, (__c8_t_draw_sprite_13)
+        push bc
+        ld b, c
+        inc b
+        jr __c8_L_draw_sprite_shlc_49
+__c8_L_draw_sprite_shl_48:
+        add a, a
+__c8_L_draw_sprite_shlc_49:
+        djnz __c8_L_draw_sprite_shl_48
+        pop bc
+        xor b
+        ld (de), a
+__c8_L_draw_sprite_ir_45:
+        ld hl, (__c8_t_draw_sprite_12)
+        ex de, hl
+        ld a, (de)
+        ld b, a
+        ld a, (__c8_t_draw_sprite_5)
+        ld c, a
+        ld a, (__c8_t_draw_sprite_14)
+        push bc
+        ld b, c
+        inc b
+        jr __c8_L_draw_sprite_shlc_51
+__c8_L_draw_sprite_shl_50:
+        srl a
+__c8_L_draw_sprite_shlc_51:
+        djnz __c8_L_draw_sprite_shl_50
+        pop bc
+        or b
+        ld b, a
+        ld a, (__c8_t_draw_sprite_5)
+        ld c, a
+        ld a, (__c8_t_draw_sprite_13)
+        push bc
+        ld b, c
+        inc b
+        jr __c8_L_draw_sprite_shlc_53
+__c8_L_draw_sprite_shl_52:
+        srl a
+__c8_L_draw_sprite_shlc_53:
+        djnz __c8_L_draw_sprite_shl_52
+        pop bc
+        xor b
+        ld (de), a
+        ld hl, (__c8_t_draw_sprite_12)
+        inc hl
+        ld (__c8_t_draw_sprite_12), hl
+        ld hl, __c8_t_draw_sprite_11
+        dec (hl)
         jr __c8_L_draw_sprite_ir_42
-__c8_L_draw_sprite_ir_49:
-        ld hl, (__c8_t_draw_sprite_0)
-        inc hl
-        ld (__c8_t_draw_sprite_1), hl
-        ld a, (hl)
-        ld c, a
-        ld a, (__c8_t_draw_sprite_12)
-        ld d, a
-        ld a, (__c8_t_draw_sprite_17)
-        ld e, a
-        ld a, d
-        push bc
-        ld b, e
-        inc b
-        jr __c8_L_draw_sprite_shlc_52
-__c8_L_draw_sprite_shl_51:
-        add a, a
-__c8_L_draw_sprite_shlc_52:
-        djnz __c8_L_draw_sprite_shl_51
-        pop bc
-        or c
-        ld c, a
-        ld a, (__c8_t_draw_sprite_13)
-        ld d, a
-        ld a, (__c8_t_draw_sprite_17)
-        ld e, a
-        ld a, d
-        push bc
-        ld b, e
-        inc b
-        jr __c8_L_draw_sprite_shlc_54
-__c8_L_draw_sprite_shl_53:
-        add a, a
-__c8_L_draw_sprite_shlc_54:
-        djnz __c8_L_draw_sprite_shl_53
-        pop bc
-        xor c
-        ld hl, (__c8_t_draw_sprite_1)
-        ld (hl), a
-__c8_L_draw_sprite_ir_50:
-        ld hl, (__c8_t_draw_sprite_0)
-        ld (__c8_t_draw_sprite_1), hl
-        ld a, (hl)
-        ld c, a
-        ld a, (__c8_t_draw_sprite_11)
-        ld d, a
-        ld a, (__c8_t_draw_sprite_12)
-        push bc
-        ld b, d
-        inc b
-        jr __c8_L_draw_sprite_shlc_56
-__c8_L_draw_sprite_shl_55:
-        srl a
-__c8_L_draw_sprite_shlc_56:
-        djnz __c8_L_draw_sprite_shl_55
-        pop bc
-        or c
-        ld c, a
-        ld a, (__c8_t_draw_sprite_11)
-        ld d, a
-        ld a, (__c8_t_draw_sprite_13)
-        push bc
-        ld b, d
-        inc b
-        jr __c8_L_draw_sprite_shlc_58
-__c8_L_draw_sprite_shl_57:
-        srl a
-__c8_L_draw_sprite_shlc_58:
-        djnz __c8_L_draw_sprite_shl_57
-        pop bc
-        xor c
-        ld hl, (__c8_t_draw_sprite_1)
-        ld (hl), a
-        ld hl, (__c8_t_draw_sprite_0)
-        inc hl
-        ld (__c8_t_draw_sprite_0), hl
-        ld hl, __c8_t_draw_sprite_10
-        dec (hl)
-        jr __c8_L_draw_sprite_ir_47
 
 ; ---------------------------------------------------------------
 ; draw_actors
@@ -659,10 +623,10 @@ __c8_f_draw_actors:
         ld a, (hl)
         ld b, a
         ld c, 0
-__c8_L_draw_actors_ir_60:
+__c8_L_draw_actors_ir_55:
         ld a, c
         cp b
-        jr nc, __c8_L_draw_actors_ir_63
+        jr nc, __c8_L_draw_actors_ir_58
         ld hl, (__c8_t_draw_actors_0)
         ld d, 0
         ld e, (hl)
@@ -698,8 +662,8 @@ __c8_L_draw_actors_ir_60:
         add hl, de
         ld (__c8_t_draw_actors_0), hl
         inc c
-        jr __c8_L_draw_actors_ir_60
-__c8_L_draw_actors_ir_63:
+        jr __c8_L_draw_actors_ir_55
+__c8_L_draw_actors_ir_58:
         pop bc
         pop de
         pop hl
@@ -714,6 +678,7 @@ __c8_f_init_shifted_sprites:
         push hl
         push de
         push bc
+        push ix
         ld de, __c8_g_sprite_shifted
         ld h, d
         ld l, e
@@ -727,272 +692,269 @@ __c8_f_init_shifted_sprites:
         pop de
         pop bc
         ld de, __c8_g_sprite_shift_ptrs
-        ld (__c8_t_init_shifted_sprites_3), de
+        ld (__c8_t_init_shifted_sprites_1), de
         xor a
-        ld (__c8_t_init_shifted_sprites_45), a
-__c8_L_init_shifted_sprites_ir_65:
-        ld a, (__c8_t_init_shifted_sprites_45)
+        ld (__c8_t_init_shifted_sprites_3), a
+__c8_L_init_shifted_sprites_ir_60:
+        ld a, (__c8_t_init_shifted_sprites_3)
         cp 3
-        jr nc, __c8_L_init_shifted_sprites_ir_68
-        ld a, (__c8_t_init_shifted_sprites_45)
-        ld d, 0
-        ld e, a
-        ld h, d
+        jr nc, __c8_L_init_shifted_sprites_ir_63
+        ld de, __c8_g_sprites
+        ld a, (__c8_t_init_shifted_sprites_3)
+        ld b, 0
+        ld c, a
+        ld h, b
         ld l, a
         add hl, hl
         add hl, hl
+        add hl, bc
         add hl, de
-        ld de, __c8_g_sprites
-        add hl, de
-        ld (__c8_t_init_shifted_sprites_9), hl
+        ld (__c8_t_init_shifted_sprites_0), hl
         xor a
-        ld (__c8_t_init_shifted_sprites_46), a
-        jr __c8_L_init_shifted_sprites_ir_69
-__c8_L_init_shifted_sprites_ir_67:
-        ld hl, __c8_t_init_shifted_sprites_45
+        ld (__c8_t_init_shifted_sprites_4), a
+        jr __c8_L_init_shifted_sprites_ir_64
+__c8_L_init_shifted_sprites_ir_62:
+        ld hl, __c8_t_init_shifted_sprites_3
         inc (hl)
-        jr __c8_L_init_shifted_sprites_ir_65
-__c8_L_init_shifted_sprites_ir_68:
+        jr __c8_L_init_shifted_sprites_ir_60
+__c8_L_init_shifted_sprites_ir_63:
+        pop ix
         pop bc
         pop de
         pop hl
         pop af
         ret
-__c8_L_init_shifted_sprites_ir_69:
-        ld a, (__c8_t_init_shifted_sprites_46)
+__c8_L_init_shifted_sprites_ir_64:
+        ld a, (__c8_t_init_shifted_sprites_4)
         cp 4
-        jr nc, __c8_L_init_shifted_sprites_ir_67
-        ld a, (__c8_t_init_shifted_sprites_46)
+        jr nc, __c8_L_init_shifted_sprites_ir_62
+        ld a, (__c8_t_init_shifted_sprites_4)
         add a, a
-        ld (__c8_t_init_shifted_sprites_44), a
-        ld a, (__c8_t_init_shifted_sprites_45)
+        ld (__c8_t_init_shifted_sprites_6), a
+        ld de, __c8_g_sprite_shifted
+        ld a, (__c8_t_init_shifted_sprites_3)
         add a, a
         add a, a
         ld b, a
-        ld a, (__c8_t_init_shifted_sprites_46)
+        ld a, (__c8_t_init_shifted_sprites_4)
         ld c, a
         ld a, b
         add a, c
-        ld d, 0
-        ld e, a
-        ld h, d
+        ld b, 0
+        ld c, a
+        ld h, b
         ld l, a
         add hl, hl
-        add hl, de
+        add hl, bc
         add hl, hl
         add hl, hl
         add hl, hl
         add hl, hl
         add hl, hl
-        ld de, __c8_g_sprite_shifted
         add hl, de
         ex de, hl
-        ld (__c8_t_init_shifted_sprites_4), de
-        ld hl, (__c8_t_init_shifted_sprites_3)
+        ld (__c8_t_init_shifted_sprites_2), de
+        ld hl, (__c8_t_init_shifted_sprites_1)
         ld (hl), e
         inc hl
         ld (hl), d
         ld de, 2
-        ld hl, (__c8_t_init_shifted_sprites_3)
+        ld hl, (__c8_t_init_shifted_sprites_1)
         add hl, de
-        ld (__c8_t_init_shifted_sprites_3), hl
+        ld (__c8_t_init_shifted_sprites_1), hl
         ld b, 8
-        ld a, (__c8_t_init_shifted_sprites_44)
+        ld a, (__c8_t_init_shifted_sprites_6)
         ld c, a
         ld a, b
         sub c
-        ld (__c8_t_init_shifted_sprites_47), a
+        ld (__c8_t_init_shifted_sprites_5), a
         xor a
-        ld (__c8_t_init_shifted_sprites_48), a
-        jr __c8_L_init_shifted_sprites_ir_73
-__c8_L_init_shifted_sprites_ir_71:
-        ld hl, __c8_t_init_shifted_sprites_46
+        ld (__c8_t_init_shifted_sprites_8), a
+        jr __c8_L_init_shifted_sprites_ir_68
+__c8_L_init_shifted_sprites_ir_66:
+        ld hl, __c8_t_init_shifted_sprites_4
         inc (hl)
-        jr __c8_L_init_shifted_sprites_ir_69
-__c8_L_init_shifted_sprites_ir_73:
-        ld a, (__c8_t_init_shifted_sprites_48)
+        jr __c8_L_init_shifted_sprites_ir_64
+__c8_L_init_shifted_sprites_ir_68:
+        ld a, (__c8_t_init_shifted_sprites_8)
         cp 16
-        jr nc, __c8_L_init_shifted_sprites_ir_71
+        jr nc, __c8_L_init_shifted_sprites_ir_66
         ld de, 3
-        ld hl, (__c8_t_init_shifted_sprites_9)
+        ld hl, (__c8_t_init_shifted_sprites_0)
         add hl, de
         ld e, (hl)
         inc hl
         ld d, (hl)
-        push de
-        ld a, (__c8_t_init_shifted_sprites_48)
-        ld d, 0
-        ld e, a
-        ld (__c8_t_init_shifted_sprites_5), de
-        ld hl, (__c8_t_init_shifted_sprites_5)
-        add hl, hl
-        add hl, hl
-        pop de
-        add hl, de
-        ld a, (hl)
-        inc hl
-        ld (__c8_t_init_shifted_sprites_49), a
-        ld a, (hl)
-        inc hl
-        ld (__c8_t_init_shifted_sprites_50), a
-        ld a, (hl)
-        inc hl
-        ld b, a
-        ld a, (hl)
+        ld a, (__c8_t_init_shifted_sprites_8)
+        ld b, 0
         ld c, a
-        ld hl, (__c8_t_init_shifted_sprites_5)
+        ld h, b
+        ld l, a
         add hl, hl
-        ld de, (__c8_t_init_shifted_sprites_4)
+        add hl, hl
         add hl, de
-        ld (__c8_t_init_shifted_sprites_1), hl
+        ex de, hl
+        ld a, (de)
+        inc de
+        ld (__c8_t_init_shifted_sprites_11), a
+        ld a, (de)
+        inc de
+        ld (__c8_t_init_shifted_sprites_10), a
+        ld a, (de)
+        inc de
+        ld (__c8_t_init_shifted_sprites_9), a
+        ld a, (de)
+        ld (__c8_t_init_shifted_sprites_7), a
+        ld h, b
+        ld l, c
+        add hl, hl
+        ld de, (__c8_t_init_shifted_sprites_2)
+        add hl, de
+        ld b, h
+        ld c, l
         ld de, 32
         add hl, de
-        ld (__c8_t_init_shifted_sprites_2), hl
+        push hl
+        pop ix
         ld de, 32
+        push ix
+        pop hl
         add hl, de
-        ld (__c8_t_init_shifted_sprites_5), hl
-        ld a, (__c8_t_init_shifted_sprites_44)
+        ld a, (__c8_t_init_shifted_sprites_6)
         or a
-        jr nz, __c8_L_init_shifted_sprites_ir_79
-        jp __c8_L_init_shifted_sprites_ir_77
-__c8_L_init_shifted_sprites_ir_79:
-        ld a, (__c8_t_init_shifted_sprites_44)
+        jr nz, __c8_L_init_shifted_sprites_ir_74
+        jp __c8_L_init_shifted_sprites_ir_72
+__c8_L_init_shifted_sprites_ir_74:
+        ld a, (__c8_t_init_shifted_sprites_6)
         ld d, a
-        ld a, (__c8_t_init_shifted_sprites_49)
+        ld a, (__c8_t_init_shifted_sprites_11)
         push bc
         ld b, d
         inc b
-        jr __c8_L_init_shifted_sprites_shlc_81
-__c8_L_init_shifted_sprites_shl_80:
+        jr __c8_L_init_shifted_sprites_shlc_76
+__c8_L_init_shifted_sprites_shl_75:
         srl a
-__c8_L_init_shifted_sprites_shlc_81:
-        djnz __c8_L_init_shifted_sprites_shl_80
+__c8_L_init_shifted_sprites_shlc_76:
+        djnz __c8_L_init_shifted_sprites_shl_75
         pop bc
-        ld hl, (__c8_t_init_shifted_sprites_1)
-        ld (hl), a
-        inc hl
-        ld (__c8_t_init_shifted_sprites_1), hl
-        ld a, (__c8_t_init_shifted_sprites_44)
-        ld d, a
-        ld a, (__c8_t_init_shifted_sprites_50)
-        push bc
-        ld b, d
-        inc b
-        jr __c8_L_init_shifted_sprites_shlc_83
-__c8_L_init_shifted_sprites_shl_82:
-        srl a
-__c8_L_init_shifted_sprites_shlc_83:
-        djnz __c8_L_init_shifted_sprites_shl_82
-        pop bc
-        ld hl, (__c8_t_init_shifted_sprites_1)
-        ld (hl), a
-        ld a, (__c8_t_init_shifted_sprites_44)
-        ld d, a
-        ld a, b
-        push bc
-        ld b, d
-        inc b
-        jr __c8_L_init_shifted_sprites_shlc_85
-__c8_L_init_shifted_sprites_shl_84:
-        srl a
-__c8_L_init_shifted_sprites_shlc_85:
-        djnz __c8_L_init_shifted_sprites_shl_84
-        pop bc
-        ld d, a
-        ld a, (__c8_t_init_shifted_sprites_47)
-        ld e, a
-        ld a, (__c8_t_init_shifted_sprites_49)
-        push bc
-        ld b, e
-        inc b
-        jr __c8_L_init_shifted_sprites_shlc_87
-__c8_L_init_shifted_sprites_shl_86:
-        add a, a
-__c8_L_init_shifted_sprites_shlc_87:
-        djnz __c8_L_init_shifted_sprites_shl_86
-        pop bc
-        or d
-        ld hl, (__c8_t_init_shifted_sprites_2)
-        ld (hl), a
-        inc hl
-        ld (__c8_t_init_shifted_sprites_2), hl
-        ld a, (__c8_t_init_shifted_sprites_44)
-        ld d, a
-        ld a, c
-        push bc
-        ld b, d
-        inc b
-        jr __c8_L_init_shifted_sprites_shlc_89
-__c8_L_init_shifted_sprites_shl_88:
-        srl a
-__c8_L_init_shifted_sprites_shlc_89:
-        djnz __c8_L_init_shifted_sprites_shl_88
-        pop bc
-        ld d, a
-        ld a, (__c8_t_init_shifted_sprites_47)
-        ld e, a
-        ld a, (__c8_t_init_shifted_sprites_50)
-        push bc
-        ld b, e
-        inc b
-        jr __c8_L_init_shifted_sprites_shlc_91
-__c8_L_init_shifted_sprites_shl_90:
-        add a, a
-__c8_L_init_shifted_sprites_shlc_91:
-        djnz __c8_L_init_shifted_sprites_shl_90
-        pop bc
-        xor d
-        ld hl, (__c8_t_init_shifted_sprites_2)
-        ld (hl), a
-        ld a, (__c8_t_init_shifted_sprites_47)
-        ld d, a
-        ld a, b
-        push bc
-        ld b, d
-        inc b
-        jr __c8_L_init_shifted_sprites_shlc_93
-__c8_L_init_shifted_sprites_shl_92:
-        add a, a
-__c8_L_init_shifted_sprites_shlc_93:
-        djnz __c8_L_init_shifted_sprites_shl_92
-        pop bc
-        ld hl, (__c8_t_init_shifted_sprites_5)
-        ld (hl), a
-        inc hl
-        ld (__c8_t_init_shifted_sprites_5), hl
-        ld a, (__c8_t_init_shifted_sprites_47)
+        ld (bc), a
+        ld d, b
+        ld e, c
+        inc de
+        ld a, (__c8_t_init_shifted_sprites_6)
         ld b, a
-        ld a, c
+        ld a, (__c8_t_init_shifted_sprites_10)
         push bc
         inc b
-        jr __c8_L_init_shifted_sprites_shlc_95
-__c8_L_init_shifted_sprites_shl_94:
-        add a, a
-__c8_L_init_shifted_sprites_shlc_95:
-        djnz __c8_L_init_shifted_sprites_shl_94
+        jr __c8_L_init_shifted_sprites_shlc_78
+__c8_L_init_shifted_sprites_shl_77:
+        srl a
+__c8_L_init_shifted_sprites_shlc_78:
+        djnz __c8_L_init_shifted_sprites_shl_77
         pop bc
-        ld hl, (__c8_t_init_shifted_sprites_5)
+        ld (de), a
+        ld a, (__c8_t_init_shifted_sprites_6)
+        ld b, a
+        ld a, (__c8_t_init_shifted_sprites_9)
+        push bc
+        inc b
+        jr __c8_L_init_shifted_sprites_shlc_80
+__c8_L_init_shifted_sprites_shl_79:
+        srl a
+__c8_L_init_shifted_sprites_shlc_80:
+        djnz __c8_L_init_shifted_sprites_shl_79
+        pop bc
+        ld b, a
+        ld a, (__c8_t_init_shifted_sprites_5)
+        ld c, a
+        ld a, (__c8_t_init_shifted_sprites_11)
+        push bc
+        ld b, c
+        inc b
+        jr __c8_L_init_shifted_sprites_shlc_82
+__c8_L_init_shifted_sprites_shl_81:
+        add a, a
+__c8_L_init_shifted_sprites_shlc_82:
+        djnz __c8_L_init_shifted_sprites_shl_81
+        pop bc
+        or b
+        ld (ix+0), a
+        push ix
+        pop de
+        inc de
+        ld a, (__c8_t_init_shifted_sprites_6)
+        ld b, a
+        ld a, (__c8_t_init_shifted_sprites_7)
+        push bc
+        inc b
+        jr __c8_L_init_shifted_sprites_shlc_84
+__c8_L_init_shifted_sprites_shl_83:
+        srl a
+__c8_L_init_shifted_sprites_shlc_84:
+        djnz __c8_L_init_shifted_sprites_shl_83
+        pop bc
+        ld b, a
+        ld a, (__c8_t_init_shifted_sprites_5)
+        ld c, a
+        ld a, (__c8_t_init_shifted_sprites_10)
+        push bc
+        ld b, c
+        inc b
+        jr __c8_L_init_shifted_sprites_shlc_86
+__c8_L_init_shifted_sprites_shl_85:
+        add a, a
+__c8_L_init_shifted_sprites_shlc_86:
+        djnz __c8_L_init_shifted_sprites_shl_85
+        pop bc
+        xor b
+        ld (de), a
+        ld a, (__c8_t_init_shifted_sprites_5)
+        ld b, a
+        ld a, (__c8_t_init_shifted_sprites_9)
+        push bc
+        inc b
+        jr __c8_L_init_shifted_sprites_shlc_88
+__c8_L_init_shifted_sprites_shl_87:
+        add a, a
+__c8_L_init_shifted_sprites_shlc_88:
+        djnz __c8_L_init_shifted_sprites_shl_87
+        pop bc
         ld (hl), a
-        jr __c8_L_init_shifted_sprites_ir_78
-__c8_L_init_shifted_sprites_ir_75:
-        ld hl, __c8_t_init_shifted_sprites_48
+        inc hl
+        ld a, (__c8_t_init_shifted_sprites_5)
+        ld b, a
+        ld a, (__c8_t_init_shifted_sprites_7)
+        push bc
+        inc b
+        jr __c8_L_init_shifted_sprites_shlc_90
+__c8_L_init_shifted_sprites_shl_89:
+        add a, a
+__c8_L_init_shifted_sprites_shlc_90:
+        djnz __c8_L_init_shifted_sprites_shl_89
+        pop bc
+        ld (hl), a
+        jr __c8_L_init_shifted_sprites_ir_73
+__c8_L_init_shifted_sprites_ir_70:
+        ld hl, __c8_t_init_shifted_sprites_8
         inc (hl)
-        jp __c8_L_init_shifted_sprites_ir_73
-__c8_L_init_shifted_sprites_ir_77:
-        ld hl, (__c8_t_init_shifted_sprites_1)
-        ld a, (__c8_t_init_shifted_sprites_49)
-        ld (hl), a
+        jp __c8_L_init_shifted_sprites_ir_68
+__c8_L_init_shifted_sprites_ir_72:
+        ld a, (__c8_t_init_shifted_sprites_11)
+        ld (bc), a
+        ld h, b
+        ld l, c
         inc hl
-        ld a, (__c8_t_init_shifted_sprites_50)
+        ld a, (__c8_t_init_shifted_sprites_10)
         ld (hl), a
-        ld hl, (__c8_t_init_shifted_sprites_2)
-        ld a, b
-        ld (hl), a
+        ld a, (__c8_t_init_shifted_sprites_9)
+        ld (ix+0), a
+        push ix
+        pop hl
         inc hl
-        ld a, c
+        ld a, (__c8_t_init_shifted_sprites_7)
         ld (hl), a
-__c8_L_init_shifted_sprites_ir_78:
-        jr __c8_L_init_shifted_sprites_ir_75
+__c8_L_init_shifted_sprites_ir_73:
+        jr __c8_L_init_shifted_sprites_ir_70
 
 ; ---------------------------------------------------------------
 ; init_actors
@@ -1007,10 +969,10 @@ __c8_f_init_actors:
         push de
         pop ix
         ld b, 0
-__c8_L_init_actors_ir_97:
+__c8_L_init_actors_ir_92:
         ld a, b
         cp 10
-        jr nc, __c8_L_init_actors_ir_100
+        jr nc, __c8_L_init_actors_ir_95
         ld de, __c8_g_rooms_actors
         ld h, 0
         ld l, b
@@ -1027,55 +989,55 @@ __c8_L_init_actors_ir_97:
         ld a, b
         and 1
         or a
-        jr z, __c8_L_init_actors_ir_101
+        jr z, __c8_L_init_actors_ir_96
         ld de, 2
         push ix
         pop hl
         add hl, de
         ld (hl), 255
-        jr __c8_L_init_actors_ir_102
-__c8_L_init_actors_ir_99:
-        inc b
         jr __c8_L_init_actors_ir_97
-__c8_L_init_actors_ir_100:
+__c8_L_init_actors_ir_94:
+        inc b
+        jr __c8_L_init_actors_ir_92
+__c8_L_init_actors_ir_95:
         pop ix
         pop bc
         pop de
         pop hl
         pop af
         ret
-__c8_L_init_actors_ir_101:
+__c8_L_init_actors_ir_96:
         ld de, 2
         push ix
         pop hl
         add hl, de
         ld (hl), 1
-__c8_L_init_actors_ir_102:
+__c8_L_init_actors_ir_97:
         ld a, b
         srl a
         and 1
         or a
-        jr z, __c8_L_init_actors_ir_104
+        jr z, __c8_L_init_actors_ir_99
         ld de, 3
         push ix
         pop hl
         add hl, de
         ld (hl), 255
-        jr __c8_L_init_actors_ir_105
-__c8_L_init_actors_ir_104:
+        jr __c8_L_init_actors_ir_100
+__c8_L_init_actors_ir_99:
         ld de, 3
         push ix
         pop hl
         add hl, de
         ld (hl), 1
-__c8_L_init_actors_ir_105:
+__c8_L_init_actors_ir_100:
         ld de, 4
         push ix
         pop hl
         add hl, de
         push hl
         pop ix
-        jr __c8_L_init_actors_ir_99
+        jr __c8_L_init_actors_ir_94
 
 ; ---------------------------------------------------------------
 ; move_actors
@@ -1824,7 +1786,7 @@ __c8_f_main:
         call __c8_f_wait_frame
         ld a, b
         call __c8_f_draw_room
-__c8_L_main_ir_111:
+__c8_L_main_ir_106:
         call __c8_f_wait_frame
         ld a, b
         call __c8_f_move_actors
@@ -1832,24 +1794,24 @@ __c8_L_main_ir_111:
         ld a, 7
         call __c8_f_is_key_down
         or a
-        jr z, __c8_L_main_ir_111
-__c8_L_main_ir_116:
+        jr z, __c8_L_main_ir_106
+__c8_L_main_ir_111:
         ld a, 7
         call __c8_f_is_key_down
         or a
-        jr z, __c8_L_main_ir_118
+        jr z, __c8_L_main_ir_113
         call __c8_f_wait_frame
-        jr __c8_L_main_ir_116
-__c8_L_main_ir_118:
+        jr __c8_L_main_ir_111
+__c8_L_main_ir_113:
         inc b
         ld a, b
         cp 3
-        jr c, __c8_L_main_ir_120
+        jr c, __c8_L_main_ir_115
         ld b, 0
-__c8_L_main_ir_120:
+__c8_L_main_ir_115:
         ld a, b
         call __c8_f_draw_room
-        jr __c8_L_main_ir_111
+        jr __c8_L_main_ir_106
 
 ; ---------------------------------------------------------------
 ; strings and initialised data
@@ -2191,78 +2153,72 @@ __c8_t_unpack_room_tiles_3:
 __c8_t_draw_room_pixels_0:
     ds 2
 __c8_t_draw_room_pixels_1:
-    ds 2
+    ds 1
 __c8_t_draw_room_pixels_2:
     ds 2
-__c8_t_draw_room_pixels_3:
-    ds 2
-__c8_t_draw_room_pixels_12:
-    ds 1
 __c8_t_apply_room_attrs_0:
-    ds 2
+    ds 1
 __c8_t_apply_room_attrs_1:
-    ds 2
-__c8_t_apply_room_attrs_2:
     ds 2
 __c8_t_apply_room_attrs_3:
     ds 2
+__c8_t_apply_room_attrs_5:
+    ds 2
 __c8_t_draw_sprite_0:
-    ds 2
+    ds 1
 __c8_t_draw_sprite_1:
-    ds 2
+    ds 1
 __c8_t_draw_sprite_2:
+    ds 1
+__c8_t_draw_sprite_3:
+    ds 1
+__c8_t_draw_sprite_4:
+    ds 1
+__c8_t_draw_sprite_5:
+    ds 1
+__c8_t_draw_sprite_6:
+    ds 1
+__c8_t_draw_sprite_7:
+    ds 1
+__c8_t_draw_sprite_8:
     ds 2
 __c8_t_draw_sprite_10:
     ds 1
 __c8_t_draw_sprite_11:
     ds 1
 __c8_t_draw_sprite_12:
-    ds 1
+    ds 2
 __c8_t_draw_sprite_13:
     ds 1
 __c8_t_draw_sprite_14:
     ds 1
-__c8_t_draw_sprite_15:
-    ds 1
-__c8_t_draw_sprite_16:
-    ds 1
-__c8_t_draw_sprite_17:
-    ds 1
-__c8_t_draw_sprite_18:
-    ds 1
-__c8_t_draw_sprite_22:
-    ds 1
-__c8_t_draw_sprite_23:
-    ds 1
 __c8_t_draw_actors_0:
     ds 2
 __c8_t_draw_actors_4:
+    ds 2
+__c8_t_init_shifted_sprites_0:
     ds 2
 __c8_t_init_shifted_sprites_1:
     ds 2
 __c8_t_init_shifted_sprites_2:
     ds 2
 __c8_t_init_shifted_sprites_3:
-    ds 2
+    ds 1
 __c8_t_init_shifted_sprites_4:
-    ds 2
+    ds 1
 __c8_t_init_shifted_sprites_5:
-    ds 2
+    ds 1
+__c8_t_init_shifted_sprites_6:
+    ds 1
+__c8_t_init_shifted_sprites_7:
+    ds 1
+__c8_t_init_shifted_sprites_8:
+    ds 1
 __c8_t_init_shifted_sprites_9:
-    ds 2
-__c8_t_init_shifted_sprites_44:
     ds 1
-__c8_t_init_shifted_sprites_45:
+__c8_t_init_shifted_sprites_10:
     ds 1
-__c8_t_init_shifted_sprites_46:
-    ds 1
-__c8_t_init_shifted_sprites_47:
-    ds 1
-__c8_t_init_shifted_sprites_48:
-    ds 1
-__c8_t_init_shifted_sprites_49:
-    ds 1
-__c8_t_init_shifted_sprites_50:
+__c8_t_init_shifted_sprites_11:
     ds 1
 __c8_rt_mul_a:
     ds 2

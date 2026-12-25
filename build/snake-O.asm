@@ -292,7 +292,6 @@ __c8_L_print_u_ir_34:
         ld a, b
         add a, 48
         call __c8_f_print_c
-        ld c, 1
 __c8_L_print_u_ir_35:
         ld hl, 48
         ld de, (__c8_t_print_u_0)
@@ -409,15 +408,22 @@ __c8_f_draw_score:
 __c8_f_rnd:
         push hl
         push de
-        push bc
-        ld hl, (__c8_g_seed)
-        ld de, 75
-        call __c8_mul16
+        ld de, (__c8_g_seed)
+        ld h, d
+        ld l, e
+        add hl, hl
+        add hl, hl
+        add hl, hl
+        add hl, de
+        add hl, hl
+        add hl, hl
+        add hl, de
+        add hl, hl
+        add hl, de
         ld de, 74
         add hl, de
         ld (__c8_g_seed), hl
         ld a, h
-        pop bc
         pop de
         pop hl
         ret
@@ -585,10 +591,9 @@ __c8_f_init_game:
         ld (__c8_p_put_char_y), a
         call __c8_f_put_char
         call __c8_f_draw_score
-        call __c8_f_place_food
         pop hl
         pop af
-        ret
+        jp __c8_f_place_food
 
 ; ---------------------------------------------------------------
 ; step
@@ -675,37 +680,29 @@ __c8_L_step_ir_75:
 __c8_L_step_ir_78:
         jr __c8_L_step_ir_74
 __c8_L_step_ir_80:
-        push hl
         ld hl, __c8_t_step_25
         dec (hl)
-        pop hl
 __c8_L_step_ir_81:
         ld a, (__c8_t_step_24)
         cp 1
         jr c, __c8_L_step_ir_89
         jr __c8_L_step_ir_93
 __c8_L_step_ir_83:
-        push hl
         ld hl, __c8_t_step_24
         inc (hl)
-        pop hl
 __c8_L_step_ir_84:
         jr __c8_L_step_ir_81
 __c8_L_step_ir_85:
         ld a, (__c8_g_dir)
         cp 2
         jr nz, __c8_L_step_ir_88
-        push hl
         ld hl, __c8_t_step_25
         inc (hl)
-        pop hl
 __c8_L_step_ir_87:
         jr __c8_L_step_ir_84
 __c8_L_step_ir_88:
-        push hl
         ld hl, __c8_t_step_24
         dec (hl)
-        pop hl
         jr __c8_L_step_ir_87
 __c8_L_step_ir_89:
         ld a, 1
@@ -895,10 +892,9 @@ __c8_L_game_over_ir_113:
         call __c8_f_wait_frame
         jr __c8_L_game_over_ir_113
 __c8_L_game_over_ir_115:
-        call __c8_f_init_game
         pop hl
         pop af
-        ret
+        jp __c8_f_init_game
 
 ; ---------------------------------------------------------------
 ; main
@@ -926,23 +922,6 @@ __c8_L_main_ir_123:
 ; ---------------------------------------------------------------
 ; runtime
 ; ---------------------------------------------------------------
-__c8_mul16:
-        ld (__c8_rt_mul_a), hl
-        ld hl, 0
-        ld b, 16
-__c8_mul16_loop:
-        add hl, hl
-        ex de, hl
-        add hl, hl
-        ex de, hl
-        jr nc, __c8_mul16_skip
-        push de
-        ld de, (__c8_rt_mul_a)
-        add hl, de
-        pop de
-__c8_mul16_skip:
-        djnz __c8_mul16_loop
-        ret
 __c8_divu8:
         ld c, a
         ld d, 0

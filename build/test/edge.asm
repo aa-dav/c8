@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 138
+        ld bc, 139
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -58,15 +58,19 @@ __c8_L_main_ir_1:
         xor a
         ld (__c8_g_pos), a
         ld a, 200
-        ld b, a
+        ld (__c8_t_main_1), a
         ld a, 100
-        ld c, a
+        ld (__c8_t_main_0), a
         ld a, 249
-        ld (__c8_t_main_104), a
+        ld (__c8_t_main_2), a
         ld a, 3
-        ld d, a
-        ld a, (__c8_t_main_104)
-        cp d
+        ld (__c8_t_main_5), a
+        ld a, (__c8_t_main_2)
+        ld b, a
+        ld a, (__c8_t_main_5)
+        ld c, a
+        ld a, b
+        cp c
         jp m, __c8_L_main_sgn_77
         jp pe, __c8_L_main_ir_2
         jp __c8_L_main_ir_3
@@ -81,8 +85,12 @@ __c8_L_main_ir_3:
         jp __c8_L_main_ir_4
 __c8_L_main_ir_4:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
-        cp d
+        ld a, (__c8_t_main_2)
+        ld b, a
+        ld a, (__c8_t_main_5)
+        ld c, a
+        ld a, b
+        cp c
         jp z, __c8_L_main_ir_5
         jp m, __c8_L_main_sgn_78
         jp pe, __c8_L_main_ir_5
@@ -98,8 +106,12 @@ __c8_L_main_ir_6:
         jp __c8_L_main_ir_7
 __c8_L_main_ir_7:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
-        cp d
+        ld a, (__c8_t_main_2)
+        ld b, a
+        ld a, (__c8_t_main_5)
+        ld c, a
+        ld a, b
+        cp c
         jp z, __c8_L_main_ir_9
         jp m, __c8_L_main_sgn_79
         jp po, __c8_L_main_ir_8
@@ -115,8 +127,12 @@ __c8_L_main_ir_9:
         jp __c8_L_main_ir_10
 __c8_L_main_ir_10:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
-        cp d
+        ld a, (__c8_t_main_2)
+        ld b, a
+        ld a, (__c8_t_main_5)
+        ld c, a
+        ld a, b
+        cp c
         jp m, __c8_L_main_sgn_80
         jp po, __c8_L_main_ir_11
         jp __c8_L_main_ir_12
@@ -131,8 +147,12 @@ __c8_L_main_ir_12:
         jp __c8_L_main_ir_13
 __c8_L_main_ir_13:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
-        cp d
+        ld a, (__c8_t_main_2)
+        ld b, a
+        ld a, (__c8_t_main_5)
+        ld c, a
+        ld a, b
+        cp c
         jp z, __c8_L_main_ir_14
         jp __c8_L_main_ir_15
 __c8_L_main_ir_14:
@@ -143,8 +163,12 @@ __c8_L_main_ir_15:
         jp __c8_L_main_ir_16
 __c8_L_main_ir_16:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
-        cp d
+        ld a, (__c8_t_main_2)
+        ld b, a
+        ld a, (__c8_t_main_5)
+        ld c, a
+        ld a, b
+        cp c
         jp nz, __c8_L_main_ir_17
         jp __c8_L_main_ir_18
 __c8_L_main_ir_17:
@@ -155,7 +179,7 @@ __c8_L_main_ir_18:
         jp __c8_L_main_ir_19
 __c8_L_main_ir_19:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
+        ld a, (__c8_t_main_2)
         bit 7, a
         jp nz, __c8_L_main_ir_20
         jp __c8_L_main_ir_21
@@ -167,7 +191,7 @@ __c8_L_main_ir_21:
         jp __c8_L_main_ir_22
 __c8_L_main_ir_22:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
+        ld a, (__c8_t_main_2)
         or a
         jp nz, __c8_L_main_ir_24
         jp __c8_L_main_ir_23
@@ -179,7 +203,7 @@ __c8_L_main_ir_24:
         jp __c8_L_main_ir_25
 __c8_L_main_ir_25:
         call __c8_f_put
-        ld a, (__c8_t_main_104)
+        ld a, (__c8_t_main_2)
         bit 7, a
         jp z, __c8_L_main_ir_26
         jp __c8_L_main_ir_27
@@ -191,8 +215,10 @@ __c8_L_main_ir_27:
         jp __c8_L_main_ir_28
 __c8_L_main_ir_28:
         call __c8_f_put
-        ld a, b
-        cp c
+        ld a, (__c8_t_main_0)
+        ld b, a
+        ld a, (__c8_t_main_1)
+        cp b
         jp c, __c8_L_main_ir_30
         jp z, __c8_L_main_ir_30
         jp __c8_L_main_ir_29
@@ -204,8 +230,10 @@ __c8_L_main_ir_30:
         jp __c8_L_main_ir_31
 __c8_L_main_ir_31:
         call __c8_f_put
-        ld a, b
-        cp c
+        ld a, (__c8_t_main_0)
+        ld b, a
+        ld a, (__c8_t_main_1)
+        cp b
         jp nc, __c8_L_main_ir_32
         jp __c8_L_main_ir_33
 __c8_L_main_ir_32:
@@ -216,8 +244,10 @@ __c8_L_main_ir_33:
         jp __c8_L_main_ir_34
 __c8_L_main_ir_34:
         call __c8_f_put
-        ld a, b
-        cp c
+        ld a, (__c8_t_main_0)
+        ld b, a
+        ld a, (__c8_t_main_1)
+        cp b
         jp c, __c8_L_main_ir_35
         jp z, __c8_L_main_ir_35
         jp __c8_L_main_ir_36
@@ -229,8 +259,12 @@ __c8_L_main_ir_36:
         jp __c8_L_main_ir_37
 __c8_L_main_ir_37:
         call __c8_f_put
-        ld a, c
-        cp b
+        ld a, (__c8_t_main_0)
+        ld b, a
+        ld a, (__c8_t_main_1)
+        ld c, a
+        ld a, b
+        cp c
         jp c, __c8_L_main_ir_38
         jp __c8_L_main_ir_39
 __c8_L_main_ir_38:
@@ -242,19 +276,11 @@ __c8_L_main_ir_39:
 __c8_L_main_ir_40:
         call __c8_f_put
         ld de, 64536
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
+        ld (__c8_t_main_3), de
         ld de, 500
-        ld (__c8_t_main_3), de
+        ld (__c8_t_main_4), de
         ld hl, (__c8_t_main_3)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld de, (__c8_t_main_4)
         or a
         sbc hl, de
         jp m, __c8_L_main_sgn_81
@@ -271,8 +297,8 @@ __c8_L_main_ir_42:
         jp __c8_L_main_ir_43
 __c8_L_main_ir_43:
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld hl, (__c8_t_main_3)
+        ld de, (__c8_t_main_4)
         or a
         sbc hl, de
         jp z, __c8_L_main_ir_45
@@ -290,8 +316,8 @@ __c8_L_main_ir_45:
         jp __c8_L_main_ir_46
 __c8_L_main_ir_46:
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld hl, (__c8_t_main_3)
+        ld de, (__c8_t_main_4)
         or a
         sbc hl, de
         jp z, __c8_L_main_ir_47
@@ -309,8 +335,8 @@ __c8_L_main_ir_48:
         jp __c8_L_main_ir_49
 __c8_L_main_ir_49:
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld hl, (__c8_t_main_3)
+        ld de, (__c8_t_main_4)
         or a
         sbc hl, de
         jp m, __c8_L_main_sgn_84
@@ -327,8 +353,8 @@ __c8_L_main_ir_51:
         jp __c8_L_main_ir_52
 __c8_L_main_ir_52:
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld hl, (__c8_t_main_3)
+        ld de, (__c8_t_main_4)
         or a
         sbc hl, de
         jp z, __c8_L_main_ir_53
@@ -341,8 +367,8 @@ __c8_L_main_ir_54:
         jp __c8_L_main_ir_55
 __c8_L_main_ir_55:
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld hl, (__c8_t_main_3)
+        ld de, (__c8_t_main_4)
         or a
         sbc hl, de
         jp nz, __c8_L_main_ir_56
@@ -356,19 +382,11 @@ __c8_L_main_ir_57:
 __c8_L_main_ir_58:
         call __c8_f_put
         ld de, 40000
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_3)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_3), de
+        ld (__c8_t_main_4), de
         ld de, 100
-        ld (__c8_t_main_6), de
-        ld hl, (__c8_t_main_6)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_6), de
-        ld hl, (__c8_t_main_3)
-        ld de, (__c8_t_main_6)
+        ld (__c8_t_main_7), de
+        ld hl, (__c8_t_main_4)
+        ld de, (__c8_t_main_7)
         or a
         sbc hl, de
         jp c, __c8_L_main_ir_60
@@ -382,8 +400,8 @@ __c8_L_main_ir_60:
         jp __c8_L_main_ir_61
 __c8_L_main_ir_61:
         call __c8_f_put
-        ld hl, (__c8_t_main_3)
-        ld de, (__c8_t_main_6)
+        ld hl, (__c8_t_main_4)
+        ld de, (__c8_t_main_7)
         or a
         sbc hl, de
         jp z, __c8_L_main_ir_62
@@ -396,30 +414,28 @@ __c8_L_main_ir_63:
         jp __c8_L_main_ir_64
 __c8_L_main_ir_64:
         call __c8_f_put
+        ld a, (__c8_t_main_0)
+        ld e, a
+        ld a, (__c8_t_main_1)
         push bc
         push de
-        ld a, b
-        ld e, c
         call __c8_mul8
         pop de
         pop bc
         call __c8_f_put
-        ld hl, (__c8_t_main_3)
-        ld de, (__c8_t_main_6)
+        ld hl, (__c8_t_main_4)
+        ld de, (__c8_t_main_7)
         push bc
         push de
         call __c8_mul16
         pop de
         pop bc
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_3)
         ld a, l
         call __c8_f_put
         ld a, 3
-        ld d, a
-        ld a, (__c8_t_main_104)
+        ld b, a
+        ld a, (__c8_t_main_2)
         push bc
-        ld b, d
         inc b
         jr __c8_L_main_shlc_86
 __c8_L_main_shl_85:
@@ -428,9 +444,8 @@ __c8_L_main_shlc_86:
         djnz __c8_L_main_shl_85
         pop bc
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
+        ld hl, (__c8_t_main_3)
         push bc
-        ld b, d
         inc b
         jr __c8_L_main_shlc_88
 __c8_L_main_shl_87:
@@ -439,13 +454,12 @@ __c8_L_main_shl_87:
 __c8_L_main_shlc_88:
         djnz __c8_L_main_shl_87
         pop bc
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_3)
-        ld a, l
+        ld d, h
+        ld e, l
+        ld a, e
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
+        ld hl, (__c8_t_main_3)
         push bc
-        ld b, d
         inc b
         jr __c8_L_main_shlc_90
 __c8_L_main_shl_89:
@@ -456,8 +470,8 @@ __c8_L_main_shlc_90:
         pop bc
         ld d, h
         ld e, l
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
+        ld h, d
+        ld l, e
         sra h
         rr l
         sra h
@@ -476,337 +490,192 @@ __c8_L_main_shlc_90:
         rr l
         ld d, h
         ld e, l
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld a, l
+        ld a, e
         call __c8_f_put
         ld a, 192
         sra a
         sra a
         call __c8_f_put
         ld de, __c8_l_main_arr_10
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
         ld a, 9
-        ld hl, (__c8_t_main_0)
-        ld (hl), a
-        ld hl, (__c8_t_main_0)
-        inc hl
-        ld (__c8_t_main_0), hl
+        ld (de), a
+        inc de
         ld a, (__c8_g_g)
-        ld hl, (__c8_t_main_0)
-        ld (hl), a
-        ld hl, (__c8_t_main_0)
-        inc hl
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
-        ld a, b
-        ld (hl), a
-        ld hl, (__c8_t_main_0)
-        inc hl
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
-        ld a, (hl)
-        ld d, 1
-        add a, d
-        ld hl, (__c8_t_main_0)
-        ld (hl), a
+        ld (de), a
+        inc de
+        ld a, (__c8_t_main_1)
+        ld (de), a
+        inc de
+        ld a, (de)
+        ld b, 1
+        add a, b
+        ld (de), a
         ld de, __c8_l_main_arr_10
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
-        ld de, __c8_l_main_arr_10
-        ld (__c8_t_main_0), de
-        ld de, 0
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld hl, __c8_l_main_arr_10
+        ld bc, 0
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
-        ld de, __c8_l_main_arr_10
-        ld (__c8_t_main_0), de
-        ld de, 1
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld hl, __c8_l_main_arr_10
+        ld bc, 1
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
-        ld de, __c8_l_main_arr_10
-        ld (__c8_t_main_0), de
-        ld de, 2
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld hl, __c8_l_main_arr_10
+        ld bc, 2
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
-        ld de, __c8_l_main_arr_10
-        ld (__c8_t_main_0), de
-        ld de, 3
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld hl, __c8_l_main_arr_10
+        ld bc, 3
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
         ld de, __c8_l_main_words_12
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
-        ld de, 2
         ld (__c8_t_main_3), de
+        ld de, 2
+        ld bc, 0
         ld hl, (__c8_t_main_3)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_3), de
-        ld de, 0
-        ld (__c8_t_main_6), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_6)
-        add hl, de
-        ld (__c8_t_main_6), hl
-        ld de, 10
-        ld (__c8_t_main_36), de
-        ld hl, (__c8_t_main_6)
-        ld de, (__c8_t_main_36)
-        ld (hl), e
+        add hl, bc
+        ld bc, 10
+        ld (hl), c
         inc hl
-        ld (hl), d
-        ld de, 2
-        ld (__c8_t_main_6), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_6)
-        add hl, de
-        ld (__c8_t_main_6), hl
-        ld de, 20
-        ld (__c8_t_main_36), de
-        ld hl, (__c8_t_main_6)
-        ld de, (__c8_t_main_36)
-        ld (hl), e
+        ld (hl), b
+        ld bc, 2
+        ld hl, (__c8_t_main_3)
+        add hl, bc
+        ld bc, 20
+        ld (hl), c
         inc hl
-        ld (hl), d
-        ld de, (__c8_t_main_3)
+        ld (hl), b
         ld h, d
         ld l, e
         add hl, de
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        ld d, h
+        ld e, l
+        ld hl, (__c8_t_main_3)
         add hl, de
-        ld (__c8_t_main_3), hl
         ld de, 30
-        ld (__c8_t_main_6), de
-        ld hl, (__c8_t_main_3)
-        ld de, (__c8_t_main_6)
         ld (hl), e
         inc hl
         ld (hl), d
-        ld de, 2
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_3), hl
+        ld bc, 2
         ld hl, (__c8_t_main_3)
+        add hl, bc
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_3)
-        ld a, l
+        ld a, e
         call __c8_f_put
-        ld de, 4
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_3), hl
+        ld bc, 4
         ld hl, (__c8_t_main_3)
+        add hl, bc
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_3)
-        ld a, l
+        ld a, e
         call __c8_f_put
         ld a, 2
         ld d, 0
         ld e, a
-        ld (__c8_t_main_3), de
-        ld de, (__c8_t_main_3)
         ld h, d
         ld l, e
         add hl, de
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_3), hl
+        ld d, h
+        ld e, l
         ld hl, (__c8_t_main_3)
+        add hl, de
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_3)
-        ld a, l
+        ld a, e
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
+        ld hl, (__c8_t_main_3)
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_3), de
-        ld de, 5
-        ld (__c8_t_main_6), de
+        ld bc, 5
+        ld h, d
+        ld l, e
+        add hl, bc
+        ld d, h
+        ld e, l
         ld hl, (__c8_t_main_3)
-        ld de, (__c8_t_main_6)
-        add hl, de
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
         ld (hl), e
         inc hl
         ld (hl), d
-        ld de, 0
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_3), hl
+        ld bc, 0
         ld hl, (__c8_t_main_3)
+        add hl, bc
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_3)
-        ld a, l
+        ld a, e
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
+        ld hl, (__c8_t_main_3)
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_3), de
-        ld de, 5
-        ld (__c8_t_main_6), de
-        ld hl, (__c8_t_main_3)
-        ld de, (__c8_t_main_6)
+        ld bc, 5
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
+        sbc hl, bc
+        ld d, h
+        ld e, l
+        ld hl, (__c8_t_main_3)
         ld (hl), e
         inc hl
         ld (hl), d
-        ld de, 0
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld bc, 0
+        ld hl, (__c8_t_main_3)
+        add hl, bc
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld a, l
+        ld a, e
         call __c8_f_put
-        ld de, __c8_l_main_s_16
-        ld (__c8_t_main_0), de
-        ld de, 3
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld de, 0
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_s_16
+        ld bc, 3
+        add hl, bc
+        ld bc, 0
+        add hl, bc
         ld a, 1
-        ld hl, (__c8_t_main_0)
         ld (hl), a
-        ld de, __c8_l_main_s_16
-        ld (__c8_t_main_0), de
-        ld de, 3
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld de, 1
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_s_16
+        ld bc, 3
+        add hl, bc
+        ld bc, 1
+        add hl, bc
         ld a, 2
-        ld hl, (__c8_t_main_0)
         ld (hl), a
-        ld de, __c8_l_main_s_16
-        ld (__c8_t_main_0), de
-        ld de, 3
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld de, 2
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_s_16
+        ld bc, 3
+        add hl, bc
+        ld bc, 2
+        add hl, bc
         ld a, 3
-        ld hl, (__c8_t_main_0)
         ld (hl), a
         ld a, 1
-        ld de, __c8_l_main_s_16
-        ld (__c8_t_main_0), de
-        ld de, 3
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld d, 0
-        ld e, a
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld hl, __c8_l_main_s_16
+        ld bc, 3
+        add hl, bc
+        ld b, 0
+        ld c, a
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
         ld a, 7
-        ld e, a
-        ld d, a
-        ld a, d
-        call __c8_f_put
-        ld a, e
-        call __c8_f_put
+        ld c, a
+        ld b, a
         ld a, b
-        cp c
+        call __c8_f_put
+        ld a, c
+        call __c8_f_put
+        ld a, (__c8_t_main_0)
+        ld b, a
+        ld a, (__c8_t_main_1)
+        cp b
         jp c, __c8_L_main_ir_65
         jp __c8_L_main_ir_66
 __c8_L_main_ir_65:
@@ -816,11 +685,13 @@ __c8_L_main_ir_66:
         xor a
         jp __c8_L_main_ir_67
 __c8_L_main_ir_67:
-        ld d, 2
-        add a, d
+        ld b, 2
+        add a, b
         call __c8_f_put
-        ld a, b
-        cp c
+        ld a, (__c8_t_main_0)
+        ld b, a
+        ld a, (__c8_t_main_1)
+        cp b
         jp c, __c8_L_main_ir_69
         jp z, __c8_L_main_ir_69
         jp __c8_L_main_ir_68
@@ -849,75 +720,43 @@ __c8_L_main_ir_72:
 __c8_L_main_ir_73:
         call __c8_f_put
         ld a, 4
-        ld d, a
-        ld b, 1
-        add a, b
+        ld b, a
+        ld c, 1
+        add a, c
         call __c8_f_put
-        ld a, d
+        ld a, b
         call __c8_f_put
-        ld de, __c8_l_main_buf_20
-        ld (__c8_t_main_0), de
-        ld de, 0
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_buf_20
+        ld bc, 0
+        add hl, bc
         ld a, 10
-        ld hl, (__c8_t_main_0)
         ld (hl), a
-        ld de, __c8_l_main_buf_20
-        ld (__c8_t_main_0), de
-        ld de, 1
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_buf_20
+        ld bc, 1
+        add hl, bc
         ld a, 11
-        ld hl, (__c8_t_main_0)
         ld (hl), a
-        ld de, __c8_l_main_buf_20
-        ld (__c8_t_main_0), de
-        ld de, 2
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_buf_20
+        ld bc, 2
+        add hl, bc
         ld a, 12
-        ld hl, (__c8_t_main_0)
         ld (hl), a
-        ld de, __c8_l_main_buf_20
-        ld (__c8_t_main_0), de
-        ld de, 3
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
+        ld hl, __c8_l_main_buf_20
+        ld bc, 3
+        add hl, bc
         ld a, 13
-        ld hl, (__c8_t_main_0)
         ld (hl), a
         ld de, __c8_l_main_buf_20+2
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
         ld a, 255
         ld l, a
         rlca
         sbc a, a
         ld h, a
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_3), hl
-        ld hl, (__c8_t_main_3)
+        ld b, h
+        ld c, l
+        ld h, d
+        ld l, e
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
         ld a, 254
@@ -925,14 +764,11 @@ __c8_L_main_ir_73:
         rlca
         sbc a, a
         ld h, a
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_3), de
-        ld hl, (__c8_t_main_0)
-        ld de, (__c8_t_main_3)
-        add hl, de
-        ld (__c8_t_main_0), hl
-        ld hl, (__c8_t_main_0)
+        ld b, h
+        ld c, l
+        ld h, d
+        ld l, e
+        add hl, bc
         ld a, (hl)
         call __c8_f_put
         ld a, 3
@@ -964,12 +800,8 @@ __c8_L_main_shlc_94:
         ld a, c
         call __c8_f_put
         ld de, 3
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
+        ld h, d
+        ld l, e
         push bc
         inc b
         jr __c8_L_main_shlc_96
@@ -980,22 +812,15 @@ __c8_L_main_shlc_96:
         pop bc
         ld d, h
         ld e, l
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld d, h
-        ld e, l
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld a, l
+        ld a, e
         call __c8_f_put
-        ld hl, (__c8_t_main_0)
+        ld h, d
+        ld l, e
         ld l, h
         ld h, 0
         ld d, h
         ld e, l
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
-        ld a, l
+        ld a, e
         call __c8_f_put
         ld a, 100
         ld b, a
@@ -1251,15 +1076,19 @@ __c8_l_main_sm_29:
 __c8_l_main_sd_30:
     ds 1
 __c8_t_main_0:
-    ds 2
+    ds 1
+__c8_t_main_1:
+    ds 1
+__c8_t_main_2:
+    ds 1
 __c8_t_main_3:
     ds 2
-__c8_t_main_6:
+__c8_t_main_4:
     ds 2
-__c8_t_main_36:
-    ds 2
-__c8_t_main_104:
+__c8_t_main_5:
     ds 1
+__c8_t_main_7:
+    ds 2
 __c8_rt_mul_a:
     ds 2
 __c8_rt_cnt:

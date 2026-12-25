@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 23
+        ld bc, 21
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -27,31 +27,16 @@ __c8_start:
 ; fixed_loop
 ; ---------------------------------------------------------------
 __c8_f_fixed_loop:
-        push af
         push de
         push bc
-        ld de, 0
         ld hl, 0
-        ld (__c8_t_fixed_loop_0), hl
+        ld b, 5
 __c8_L_fixed_loop_ir_1:
-        ld bc, 5
-        ld hl, (__c8_t_fixed_loop_0)
-        or a
-        sbc hl, bc
-        jr nc, __c8_L_fixed_loop_ir_4
-        ld bc, 3
-        ex de, hl
-        add hl, bc
-        ex de, hl
-        ld hl, (__c8_t_fixed_loop_0)
-        inc hl
-        ld (__c8_t_fixed_loop_0), hl
-        jr __c8_L_fixed_loop_ir_1
-__c8_L_fixed_loop_ir_4:
-        ex de, hl
+        ld de, 3
+        add hl, de
+        djnz __c8_L_fixed_loop_ir_1
         pop bc
         pop de
-        pop af
         ret
 
 ; ---------------------------------------------------------------
@@ -61,25 +46,24 @@ __c8_f_counted_loop:
         push af
         push de
         push bc
-        ex de, hl
-        ld hl, 0
-        ld (__c8_t_counted_loop_1), hl
-        ld hl, 0
         ld (__c8_t_counted_loop_0), hl
-__c8_L_counted_loop_ir_6:
-        ld hl, (__c8_t_counted_loop_0)
+        ld de, 0
+        ld (__c8_t_counted_loop_1), de
+        ld de, 0
+__c8_L_counted_loop_ir_5:
+        ld bc, (__c8_t_counted_loop_0)
+        ld h, d
+        ld l, e
         or a
-        sbc hl, de
-        jr nc, __c8_L_counted_loop_ir_9
+        sbc hl, bc
+        jr nc, __c8_L_counted_loop_ir_8
         ld bc, 3
         ld hl, (__c8_t_counted_loop_1)
         add hl, bc
         ld (__c8_t_counted_loop_1), hl
-        ld hl, (__c8_t_counted_loop_0)
-        inc hl
-        ld (__c8_t_counted_loop_0), hl
-        jr __c8_L_counted_loop_ir_6
-__c8_L_counted_loop_ir_9:
+        inc de
+        jr __c8_L_counted_loop_ir_5
+__c8_L_counted_loop_ir_8:
         ld hl, (__c8_t_counted_loop_1)
         pop bc
         pop de
@@ -102,8 +86,8 @@ __c8_f_main:
     ld bc, 4
     ldir
     halt
-__c8_L_main_ir_12:
-        jr __c8_L_main_ir_12
+__c8_L_main_ir_11:
+        jr __c8_L_main_ir_11
 
 ; ---------------------------------------------------------------
 ; strings and initialised data
@@ -118,8 +102,6 @@ __c8_exit_sp:
     ds 2
 __c8_g_out:
     ds 4
-__c8_t_fixed_loop_0:
-    ds 2
 __c8_t_counted_loop_0:
     ds 2
 __c8_t_counted_loop_1:

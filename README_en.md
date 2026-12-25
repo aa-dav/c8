@@ -704,11 +704,14 @@ and their decay to pointers in different contexts.
 loops with a 16-bit counter.
 `tests/ptr_postinc.c8` covers fused byte pointer loads/stores with `p++`/`p--`
 and 16-bit pointer loads/stores with `p++`.
+`tests/countdown.c8` covers constant-count loops: countdown, `DJNZ`, nested
+loops, `break`, restoring a counter used after the loop, and 256/512/1024
+high-byte additions.
 
 Builds without `-O` now also go through IR, but without the `-O` passes
-(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 58 tests
-it occupies 37593 bytes, with `-O` (without `IX`) 23795 bytes, with `-O2` (`IX` only
-when `BC`/`DE`/`HL` are not enough) 23651 bytes. `examples/hello.c8` weighs 1110
+(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 59 tests
+it occupies 36227 bytes, with `-O` (without `IX`) 23873 bytes, with `-O2` (`IX` only
+when `BC`/`DE`/`HL` are not enough) 23867 bytes. `examples/hello.c8` weighs 1110
 bytes without `-O`, 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/
 `-O2 -s`; the TAP with `-O -s` is 533 bytes, with `-O2 -s` 533 bytes.
 The allocator uses `A`, `B`, `C`, `D`, `E` and the pairs `BC`/`DE`/`HL`, taking
@@ -724,7 +727,7 @@ the first 64 bytes of the window are compared against the reference
 `tests/expected/<name>.hex`. The generated test `.asm`/`.bin`/`.tap`
 files live in `build/test`, the optimized ones in `build/test/opt` and
 `build/test/opt2`; the tests are not mixed with the examples in `examples/`.
-There are currently 58 test programs in the suite.
+There are currently 59 test programs in the suite.
 
 ```sh
 make test                  # build + tests for code, .tap, -s, IX, CSE, macros, optimization forms, and -O2

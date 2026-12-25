@@ -1801,6 +1801,13 @@ bool instructionRegisterEffects(const std::string& text, uint32_t& use,
     return true;
 }
 
+int instructionSizeBytes(const std::string& text) {
+    Ins in;
+    if (!parseIns(text, in)) return 0;
+    int size = insSize(in);
+    return size > 0 ? size : 0;
+}
+
 bool deadPureLd(const Ins& in, uint32_t liveOut) {
     if (in.mn != "ld" || in.ops.size() != 2) return false;
     const std::string& dst = in.ops[0];
@@ -2533,6 +2540,55 @@ bool replacePairCopyWithExchange(std::vector<AsmLine>& lines,
     return false;
 }
 
+// A zero/non-zero branch immediately after inc/dec r can reuse the flags
+// already set by inc/dec.  TruthBranch8 was emitted as ld a,r; or a, which
+// also leaves Z correct, but both instructions are redundant when only the
+// Z/NZ condition is consumed by the following branch.  The C8 IR never keeps
+// arithmetic flags live across IR operations; the next IR operation sets its
+// own flags before a conditional use.
+bool removeRedundantZeroTestAfterIncDec(std::vector<AsmLine>& lines,
+                                         OptimizeStats& stats) {
+    for (size_t i = 0; i + 2 < lines.size(); ++i) {
+        if (!lines[i].instruction) continue;
+        Ins dec;
+        if (!parseIns(lines[i].text, dec)) continue;
+        if ((dec.mn != "inc" && dec.mn != "dec") ||
+            dec.ops.size() != 1 || !isReg8(dec.ops[0]))
+            continue;
+        const std::string& r = dec.ops[0];
+        size_t j = i + 1;
+        if (r != "a") {
+            if (j >= lines.size() || !lines[j].instruction) continue;
+            Ins load;
+            if (!parseIns(lines[j].text, load)) continue;
+            if (load.mn != "ld" || load.ops.size() != 2 ||
+                load.ops[0] != "a" || load.ops[1] != r)
+                continue;
+            ++j;
+        }
+        if (j >= lines.size() || !lines[j].instruction) continue;
+        Ins test;
+        if (!parseIns(lines[j].text, test)) continue;
+        if (test.mn != "or" || test.ops.size() != 1 ||
+            test.ops[0] != "a")
+            continue;
+        ++j;
+        if (j >= lines.size() || !lines[j].instruction) continue;
+        Ins branch;
+        if (!parseIns(lines[j].text, branch)) continue;
+        if ((branch.mn != "jr" && branch.mn != "jp") ||
+            branch.ops.size() != 2 || !isCond(branch.ops[0]) ||
+            (branch.ops[0] != "z" && branch.ops[0] != "nz"))
+            continue;
+        size_t eraseCount = j - (i + 1);
+        lines.erase(lines.begin() + i + 1, lines.begin() + j);
+        stats.rewrites++;
+        stats.removed += eraseCount;
+        return true;
+    }
+    return false;
+}
+
 // push de; ld de,K; pop hl leaves DE=K and HL=old DE.  EX DE,HL followed by
 // the same load does the same without the stack round trip.
 bool replacePairStackSwap(std::vector<AsmLine>& lines, OptimizeStats& stats) {
@@ -2667,47 +2723,73 @@ bool removeRedundantExStore(std::vector<AsmLine>& lines,
     return false;
 }
 
-// ld de,256; ld hl,(m); add hl,de is a ZX Spectrum scanline step.  Adding
-// 0x100 only changes H, so use inc h and drop the constant (if DE is dead
-// after the addition).  Codegen-generated arithmetic does not consume flags
+// ld de,K followed later by add hl,de: when K is a multiple of 256, adding
+// it only changes H.  Replace the addition by K/256 inc h (or the shorter
+// dec h sequence for a high-byte value near 0xFF) and drop the constant load
+// if DE is otherwise unused.  256/512/768/1024 become one/two/three/four
+// inc h instructions.  Codegen-generated arithmetic does not consume flags
 // across IR operations, so the different flag result of inc h is safe here.
-bool foldAddHL256(std::vector<AsmLine>& lines, OptimizeStats& stats) {
+bool foldAddHLHighByte(std::vector<AsmLine>& lines, OptimizeStats& stats) {
     std::vector<uint32_t> liveOut;
     bool haveLive = false;
-    for (size_t i = 0; i + 2 < lines.size(); ++i) {
-        if (!lines[i].instruction || !lines[i + 1].instruction ||
-            !lines[i + 2].instruction)
-            continue;
-        Ins a, b, c;
-        if (!parseIns(lines[i].text, a) || !parseIns(lines[i + 1].text, b) ||
-            !parseIns(lines[i + 2].text, c))
-            continue;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!lines[i].instruction) continue;
+        Ins load;
+        if (!parseIns(lines[i].text, load)) continue;
         int value = 0;
-        if (a.mn != "ld" || a.ops.size() != 2 || a.ops[0] != "de" ||
-            !parseImmediate16(a.ops[1], value) || value != 0x100)
+        if (load.mn != "ld" || load.ops.size() != 2 ||
+            load.ops[0] != "de" ||
+            !parseImmediate16(load.ops[1], value))
             continue;
-        std::string mem;
-        if (b.mn != "ld" || b.ops.size() != 2 || b.ops[0] != "hl" ||
-            !isMemOperand(b.ops[1], mem))
-            continue;
-        std::string lm = lowerCopy(mem);
-        if (lm == "hl" || lm == "de" || lm == "bc" || lm == "ix" ||
-            lm == "iy" || lm.rfind("ix", 0) == 0 ||
-            lm.rfind("iy", 0) == 0)
-            continue;
-        if (c.mn != "add" || c.ops.size() != 2 || c.ops[0] != "hl" ||
-            c.ops[1] != "de")
-            continue;
+        unsigned k = (unsigned)value & 0xFFFFu;
+        if (k == 0 || (k & 0xFFu) != 0) continue;
+        unsigned hi = (k >> 8) & 0xFFu;
+        bool increment = hi <= 128;
+        int repeats = (int)(increment ? hi : 256 - hi);
+        // 4 instructions are four bytes, the same size as the old ld/add
+        // pair but still faster and free of the DE dependency.  Larger
+        // repetitions would grow the code, so leave those alone.
+        if (repeats <= 0 || repeats > 4) continue;
+        size_t target = lines.size();
+        for (size_t j = i + 1; j < lines.size(); ++j) {
+            if (!lines[j].instruction) break;
+            Ins in;
+            if (!parseIns(lines[j].text, in)) break;
+            if (in.mn == "add" && in.ops.size() == 2 &&
+                in.ops[0] == "hl" && in.ops[1] == "de") {
+                target = j;
+                break;
+            }
+            if (in.mn == "jp" || in.mn == "jr" || in.mn == "djnz" ||
+                in.mn == "call" || in.mn == "ret" || in.mn == "rst" ||
+                in.mn == "halt" || in.mn == "ex" || in.mn == "exx" ||
+                in.mn == "ldir" || in.mn == "lddr" || in.mn == "ldi" ||
+                in.mn == "ldd")
+                break;
+            uint32_t use = 0, def = 0;
+            if (!instructionRegisterEffects(lines[j].text, use, def))
+                break;
+            uint32_t dem = pairMaskOf("de");
+            if ((use & dem) != 0 || (def & dem) != 0) break;
+        }
+        if (target == lines.size()) continue;
         if (!haveLive) {
             liveOut = computeLiveOut(lines);
             haveLive = true;
         }
-        if (liveOut[i + 2] & pairMaskOf("de")) continue;
-        lines[i] = lines[i + 1];
-        lines[i + 1].text = "        inc h";
-        lines.erase(lines.begin() + i + 2);
+        if (liveOut[target] & pairMaskOf("de")) continue;
+        std::string op = increment ? "        inc h" : "        dec h";
+        lines.erase(lines.begin() + i);
+        size_t at = target - 1;
+        lines[at].text = op;
+        lines[at].instruction = true;
+        lines[at].callKnown = false;
+        for (int r = 1; r < repeats; ++r) {
+            lines.insert(lines.begin() + (long long)at + r,
+                         AsmLine{op, true});
+        }
         stats.rewrites++;
-        stats.removed++;
+        if (repeats == 1) stats.removed++;
         return true;
     }
     return false;
@@ -3638,6 +3720,8 @@ std::vector<AsmLine> optimizeAssembly(
         while (removeRetainedSpillPair(lines, stats)) changed = true;
         while (removeRedundantTempReloads(lines, stats)) changed = true;
         while (removeDeadStackSaves(lines, stats)) changed = true;
+        while (removeRedundantZeroTestAfterIncDec(lines, stats))
+            changed = true;
         while (replacePairStackSwap(lines, stats)) changed = true;
         while (sinkConstantPairAcrossPushPop(lines, stats)) changed = true;
         while (removeRedundantExStore(lines, stats)) changed = true;
@@ -3647,7 +3731,7 @@ std::vector<AsmLine> optimizeAssembly(
             while (foldTailCallThroughPops(lines, stats)) changed = true;
         while (removeRepeatedLoadSubtract(lines, stats)) changed = true;
         while (removeDeadPairCopyBeforeStore(lines, stats)) changed = true;
-        while (foldAddHL256(lines, stats)) changed = true;
+        while (foldAddHLHighByte(lines, stats)) changed = true;
         std::vector<AsmLine> out;
         out.reserve(lines.size());
 

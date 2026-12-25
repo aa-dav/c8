@@ -95,29 +95,27 @@ __c8_f_whilew:
         push de
         push bc
 __c8_L_whilew_ir_7:
+        ld d, h
+        ld e, l
+        ld hl, 0
         ld (__c8_t_whilew_0), hl
-        ld de, 0
         jp __c8_L_whilew_ir_8
 __c8_L_whilew_ir_8:
         ld bc, 1
-        ld hl, (__c8_t_whilew_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp nc, __c8_L_whilew_ir_9
         jp __c8_L_whilew_ir_10
 __c8_L_whilew_ir_9:
-        ld bc, (__c8_t_whilew_0)
-        ld h, d
-        ld l, e
-        add hl, bc
-        ld d, h
-        ld e, l
         ld hl, (__c8_t_whilew_0)
-        dec hl
+        add hl, de
         ld (__c8_t_whilew_0), hl
+        dec de
         jp __c8_L_whilew_ir_8
 __c8_L_whilew_ir_10:
-        ex de, hl
+        ld hl, (__c8_t_whilew_0)
         pop bc
         pop de
         pop af
@@ -131,29 +129,30 @@ __c8_f_forw:
         push de
         push bc
 __c8_L_forw_ir_11:
-        ld d, h
-        ld e, l
-        ld hl, 0
-        ld (__c8_t_forw_1), hl
-        ld hl, 0
         ld (__c8_t_forw_0), hl
+        ld de, 0
+        ld (__c8_t_forw_1), de
+        ld de, 0
+        ld b, d
+        ld c, e
         jp __c8_L_forw_ir_12
 __c8_L_forw_ir_12:
-        ld hl, (__c8_t_forw_0)
+        ld de, (__c8_t_forw_0)
+        ld h, b
+        ld l, c
         or a
         sbc hl, de
         jp c, __c8_L_forw_ir_13
         jp __c8_L_forw_ir_15
 __c8_L_forw_ir_13:
-        ld bc, (__c8_t_forw_0)
         ld hl, (__c8_t_forw_1)
         add hl, bc
-        ld (__c8_t_forw_1), hl
+        ld d, h
+        ld e, l
+        ld (__c8_t_forw_1), de
         jp __c8_L_forw_ir_14
 __c8_L_forw_ir_14:
-        ld hl, (__c8_t_forw_0)
-        inc hl
-        ld (__c8_t_forw_0), hl
+        inc bc
         jp __c8_L_forw_ir_12
 __c8_L_forw_ir_15:
         ld hl, (__c8_t_forw_1)
@@ -170,29 +169,27 @@ __c8_f_dow:
         push de
         push bc
 __c8_L_dow_ir_16:
-        ld (__c8_t_dow_0), hl
-        ld de, 0
-        jp __c8_L_dow_ir_17
-__c8_L_dow_ir_17:
-        ld bc, (__c8_t_dow_0)
-        ld h, d
-        ld l, e
-        add hl, bc
         ld d, h
         ld e, l
-        ld hl, (__c8_t_dow_0)
-        dec hl
+        ld hl, 0
         ld (__c8_t_dow_0), hl
+        jp __c8_L_dow_ir_17
+__c8_L_dow_ir_17:
+        ld hl, (__c8_t_dow_0)
+        add hl, de
+        ld (__c8_t_dow_0), hl
+        dec de
         jp __c8_L_dow_ir_18
 __c8_L_dow_ir_18:
         ld bc, 1
-        ld hl, (__c8_t_dow_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp nc, __c8_L_dow_ir_17
         jp __c8_L_dow_ir_19
 __c8_L_dow_ir_19:
-        ex de, hl
+        ld hl, (__c8_t_dow_0)
         pop bc
         pop de
         pop af
@@ -333,25 +330,29 @@ __c8_f_breakw:
         push de
         push bc
 __c8_L_breakw_ir_38:
+        ld d, h
+        ld e, l
+        ld hl, 0
         ld (__c8_t_breakw_0), hl
-        ld de, 0
         jp __c8_L_breakw_ir_39
 __c8_L_breakw_ir_39:
         ld bc, 1
-        ld hl, (__c8_t_breakw_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp nc, __c8_L_breakw_ir_40
         jp __c8_L_breakw_ir_41
 __c8_L_breakw_ir_40:
         ld bc, 3
-        ld hl, (__c8_t_breakw_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp z, __c8_L_breakw_ir_42
         jp __c8_L_breakw_ir_43
 __c8_L_breakw_ir_41:
-        ex de, hl
+        ld hl, (__c8_t_breakw_0)
         pop bc
         pop de
         pop af
@@ -359,15 +360,10 @@ __c8_L_breakw_ir_41:
 __c8_L_breakw_ir_42:
         jp __c8_L_breakw_ir_41
 __c8_L_breakw_ir_43:
-        ld bc, (__c8_t_breakw_0)
-        ld h, d
-        ld l, e
-        add hl, bc
-        ld d, h
-        ld e, l
         ld hl, (__c8_t_breakw_0)
-        dec hl
+        add hl, de
         ld (__c8_t_breakw_0), hl
+        dec de
         jp __c8_L_breakw_ir_39
 
 ; ---------------------------------------------------------------
@@ -378,28 +374,30 @@ __c8_f_contw:
         push de
         push bc
 __c8_L_contw_ir_44:
+        ld d, h
+        ld e, l
+        ld hl, 0
         ld (__c8_t_contw_0), hl
-        ld de, 0
         jp __c8_L_contw_ir_45
 __c8_L_contw_ir_45:
         ld bc, 1
-        ld hl, (__c8_t_contw_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp nc, __c8_L_contw_ir_46
         jp __c8_L_contw_ir_47
 __c8_L_contw_ir_46:
-        ld hl, (__c8_t_contw_0)
-        dec hl
-        ld (__c8_t_contw_0), hl
+        dec de
         ld bc, 2
-        ld hl, (__c8_t_contw_0)
+        ld h, d
+        ld l, e
         or a
         sbc hl, bc
         jp z, __c8_L_contw_ir_48
         jp __c8_L_contw_ir_49
 __c8_L_contw_ir_47:
-        ex de, hl
+        ld hl, (__c8_t_contw_0)
         pop bc
         pop de
         pop af
@@ -407,12 +405,9 @@ __c8_L_contw_ir_47:
 __c8_L_contw_ir_48:
         jp __c8_L_contw_ir_45
 __c8_L_contw_ir_49:
-        ld bc, (__c8_t_contw_0)
-        ld h, d
-        ld l, e
-        add hl, bc
-        ld d, h
-        ld e, l
+        ld hl, (__c8_t_contw_0)
+        add hl, de
+        ld (__c8_t_contw_0), hl
         jp __c8_L_contw_ir_45
 
 ; ---------------------------------------------------------------
@@ -424,30 +419,32 @@ __c8_f_forcontw:
         push bc
 __c8_L_forcontw_ir_50:
         ld de, 0
-        ld hl, 0
-        ld (__c8_t_forcontw_0), hl
+        ld (__c8_t_forcontw_0), de
+        ld de, 0
+        ld b, d
+        ld c, e
         jp __c8_L_forcontw_ir_51
 __c8_L_forcontw_ir_51:
-        ld bc, 5
-        ld hl, (__c8_t_forcontw_0)
+        ld de, 5
+        ld h, b
+        ld l, c
         or a
-        sbc hl, bc
+        sbc hl, de
         jp c, __c8_L_forcontw_ir_52
         jp __c8_L_forcontw_ir_54
 __c8_L_forcontw_ir_52:
-        ld bc, 2
-        ld hl, (__c8_t_forcontw_0)
+        ld de, 2
+        ld h, b
+        ld l, c
         or a
-        sbc hl, bc
+        sbc hl, de
         jp z, __c8_L_forcontw_ir_55
         jp __c8_L_forcontw_ir_56
 __c8_L_forcontw_ir_53:
-        ld hl, (__c8_t_forcontw_0)
-        inc hl
-        ld (__c8_t_forcontw_0), hl
+        inc bc
         jp __c8_L_forcontw_ir_51
 __c8_L_forcontw_ir_54:
-        ex de, hl
+        ld hl, (__c8_t_forcontw_0)
         pop bc
         pop de
         pop af
@@ -455,12 +452,11 @@ __c8_L_forcontw_ir_54:
 __c8_L_forcontw_ir_55:
         jp __c8_L_forcontw_ir_53
 __c8_L_forcontw_ir_56:
-        ld bc, (__c8_t_forcontw_0)
-        ld h, d
-        ld l, e
+        ld hl, (__c8_t_forcontw_0)
         add hl, bc
         ld d, h
         ld e, l
+        ld (__c8_t_forcontw_0), de
         jp __c8_L_forcontw_ir_53
 
 ; ---------------------------------------------------------------
