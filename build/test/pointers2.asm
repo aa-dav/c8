@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 76
+        ld bc, 154
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -51,10 +51,184 @@ __c8_L_put_ir_0:
         ret
 
 ; ---------------------------------------------------------------
+; loop_pressure
+; ---------------------------------------------------------------
+__c8_f_loop_pressure:
+        push hl
+        push de
+        push bc
+__c8_L_loop_pressure_ir_1:
+        ld de, __c8_g_loop_idx
+        ld (__c8_t_loop_pressure_0), de
+        ld de, __c8_g_loop_dst
+        ld (__c8_t_loop_pressure_10), de
+        xor a
+        ld (__c8_t_loop_pressure_1), a
+        jp __c8_L_loop_pressure_ir_2
+__c8_L_loop_pressure_ir_2:
+        ld a, (__c8_t_loop_pressure_1)
+        cp 2
+        jp c, __c8_L_loop_pressure_ir_3
+        jp __c8_L_loop_pressure_ir_5
+__c8_L_loop_pressure_ir_3:
+        xor a
+        ld (__c8_t_loop_pressure_2), a
+        jp __c8_L_loop_pressure_ir_6
+__c8_L_loop_pressure_ir_4:
+        ld a, (__c8_t_loop_pressure_1)
+        inc a
+        ld (__c8_t_loop_pressure_1), a
+        jp __c8_L_loop_pressure_ir_2
+__c8_L_loop_pressure_ir_5:
+        ld hl, __c8_g_loop_dst
+        ld bc, 0
+        add hl, bc
+        ld a, (hl)
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 1
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 8
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 9
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 16
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 17
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 24
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        ld (__c8_t_loop_pressure_1), a
+        ld hl, __c8_g_loop_dst
+        ld bc, 25
+        add hl, bc
+        ld a, (hl)
+        ld b, a
+        ld a, (__c8_t_loop_pressure_1)
+        add a, b
+        pop bc
+        pop de
+        pop hl
+        ret
+__c8_L_loop_pressure_ir_6:
+        ld a, (__c8_t_loop_pressure_2)
+        cp 4
+        jp c, __c8_L_loop_pressure_ir_7
+        jp __c8_L_loop_pressure_ir_9
+__c8_L_loop_pressure_ir_7:
+        ld hl, (__c8_t_loop_pressure_0)
+        ld d, h
+        ld e, l
+        ld hl, (__c8_t_loop_pressure_0)
+        inc hl
+        ld (__c8_t_loop_pressure_0), hl
+        ld a, (de)
+        ld h, 0
+        ld l, a
+        ld de, 4
+        push bc
+        push de
+        call __c8_mul16
+        pop de
+        pop bc
+        ld d, h
+        ld e, l
+        ld hl, __c8_g_loop_table
+        add hl, de
+        ld d, h
+        ld e, l
+        ld hl, (__c8_t_loop_pressure_10)
+        ld bc, (__c8_t_loop_pressure_10)
+        inc bc
+        ld (__c8_t_loop_pressure_10), bc
+        ld b, d
+        ld c, e
+        inc de
+        ld a, (bc)
+        ld (hl), a
+        ld hl, (__c8_t_loop_pressure_10)
+        ld bc, (__c8_t_loop_pressure_10)
+        inc bc
+        ld (__c8_t_loop_pressure_10), bc
+        ld b, d
+        ld c, e
+        inc de
+        ld a, (bc)
+        ld (hl), a
+        ld bc, 6
+        ld hl, (__c8_t_loop_pressure_10)
+        add hl, bc
+        ld (__c8_t_loop_pressure_10), hl
+        ld hl, (__c8_t_loop_pressure_10)
+        ld bc, (__c8_t_loop_pressure_10)
+        inc bc
+        ld (__c8_t_loop_pressure_10), bc
+        ld b, d
+        ld c, e
+        inc de
+        ld a, (bc)
+        ld (hl), a
+        ld hl, (__c8_t_loop_pressure_10)
+        ld bc, (__c8_t_loop_pressure_10)
+        inc bc
+        ld (__c8_t_loop_pressure_10), bc
+        ld a, (de)
+        ld (hl), a
+        ld bc, 6
+        ld hl, (__c8_t_loop_pressure_10)
+        or a
+        sbc hl, bc
+        ld d, h
+        ld e, l
+        ld (__c8_t_loop_pressure_10), de
+        jp __c8_L_loop_pressure_ir_8
+__c8_L_loop_pressure_ir_8:
+        ld a, (__c8_t_loop_pressure_2)
+        inc a
+        ld (__c8_t_loop_pressure_2), a
+        jp __c8_L_loop_pressure_ir_6
+__c8_L_loop_pressure_ir_9:
+        jp __c8_L_loop_pressure_ir_4
+
+; ---------------------------------------------------------------
 ; main
 ; ---------------------------------------------------------------
 __c8_f_main:
-__c8_L_main_ir_1:
+__c8_L_main_ir_10:
         xor a
         ld (__c8_g_pos), a
         ld hl, (__c8_g_gptr)
@@ -98,8 +272,8 @@ __c8_L_main_ir_1:
         ld a, (de)
         call __c8_f_put
         ld de, __c8_g_data
-        ld (__c8_l_main_p_0), de
-        ld de, __c8_l_main_p_0
+        ld (__c8_l_main_p_5), de
+        ld de, __c8_l_main_p_5
         ld h, d
         ld l, e
         ld a, (hl)
@@ -121,7 +295,7 @@ __c8_L_main_ir_1:
         ld d, (hl)
         ld a, (de)
         call __c8_f_put
-        ld hl, (__c8_l_main_p_0)
+        ld hl, (__c8_l_main_p_5)
         ld a, (hl)
         call __c8_f_put
         ld hl, (__c8_g_gptr)
@@ -139,17 +313,45 @@ __c8_L_main_ir_1:
         add hl, bc
         ld a, (hl)
         call __c8_f_put
+        call __c8_f_loop_pressure
+        call __c8_f_put
+        ld hl, __c8_g_loop_idx
+        ld bc, 7
+        add hl, bc
+        ld a, (hl)
+        call __c8_f_put
     ld hl, __c8_g_out
     ld de, $E000
     ld bc, 64
     ldir
     halt
-        jp __c8_L_main_ir_2
-__c8_L_main_ir_2:
-        jp __c8_L_main_ir_3
-__c8_L_main_ir_3:
-        jp __c8_L_main_ir_2
-__c8_L_main_ir_4:
+        jp __c8_L_main_ir_11
+__c8_L_main_ir_11:
+        jp __c8_L_main_ir_12
+__c8_L_main_ir_12:
+        jp __c8_L_main_ir_11
+__c8_L_main_ir_13:
+        ret
+
+; ---------------------------------------------------------------
+; runtime
+; ---------------------------------------------------------------
+__c8_mul16:
+        ld (__c8_rt_mul_a), hl
+        ld hl, 0
+        ld b, 16
+__c8_mul16_loop:
+        add hl, hl
+        ex de, hl
+        add hl, hl
+        ex de, hl
+        jr nc, __c8_mul16_skip
+        push de
+        ld de, (__c8_rt_mul_a)
+        add hl, de
+        pop de
+__c8_mul16_skip:
+        djnz __c8_mul16_loop
         ret
 
 ; ---------------------------------------------------------------
@@ -165,6 +367,11 @@ __c8_g_ptrs:
     dw __c8_g_data
     dw __c8_g_data+1
     dw __c8_g_data+3
+__c8_g_loop_idx:
+    db 0,1,2,3,4,5,6,7
+__c8_g_loop_table:
+    db 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16
+    db 17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32
 __c8_image_end:
 
 ; ---------------------------------------------------------------
@@ -177,11 +384,31 @@ __c8_g_out:
     ds 64
 __c8_g_pos:
     ds 1
-__c8_l_main_p_0:
+__c8_g_loop_dst:
+    ds 64
+__c8_l_loop_pressure_sc_0:
     ds 2
-__c8_l_main_pp_1:
+__c8_l_loop_pressure_d_1:
     ds 2
-__c8_l_main_e_2:
+__c8_l_loop_pressure_i_2:
+    ds 1
+__c8_l_loop_pressure_j_3:
+    ds 1
+__c8_l_loop_pressure_t_4:
+    ds 2
+__c8_l_main_p_5:
+    ds 2
+__c8_l_main_pp_6:
+    ds 2
+__c8_l_main_e_7:
+    ds 2
+__c8_t_loop_pressure_0:
+    ds 2
+__c8_t_loop_pressure_1:
+    ds 1
+__c8_t_loop_pressure_2:
+    ds 1
+__c8_t_loop_pressure_10:
     ds 2
 __c8_rt_mul_a:
     ds 2

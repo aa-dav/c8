@@ -9,9 +9,41 @@ u8* gptr = data;             // global pointer initialised to an address
 u8* gptr2 = data + 2;
 u8* ptrs[3] = { data, data + 1, data + 3 };
 
+u8 loop_idx[8] = { 0, 1, 2, 3, 4, 5, 6, 7 };
+u8 loop_table[32] = {
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+    17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32
+};
+u8 loop_dst[64];
+
 void put(u8 v) {
     out[pos] = v;
     pos = pos + 1;
+}
+
+// Three live pointers in a nested loop: the destination pointer stays in a
+// pair, the scanning pointer is loop-carried, and the temporary table pointer
+// is live across destination arithmetic.  The inner DJNZ count lives in B, so
+// the allocator must save/restore BC to keep this pointer in a register.
+u8 loop_pressure(void) {
+    u8* sc = loop_idx;
+    u8* d = loop_dst;
+    u8 i;
+    u8 j;
+    for (i = 0; i < 2; i++) {
+        for (j = 0; j < 4; j++) {
+            u8* t = loop_table + (u16)(*sc++) * 4;
+            *d++ = *t++;
+            *d++ = *t++;
+            d += 6;
+            *d++ = *t++;
+            *d++ = *t;
+            d -= 6;
+        }
+    }
+    return (u8)(loop_dst[0] + loop_dst[1] + loop_dst[8] + loop_dst[9] +
+                loop_dst[16] + loop_dst[17] + loop_dst[24] +
+                loop_dst[25]);
 }
 
 void main() {
@@ -42,6 +74,9 @@ void main() {
     put(*e);               // 33
     *e = 99;
     put(data[2]);          // 99
+
+    put(loop_pressure());  // 108
+    put(loop_idx[7]);      // 7
 
     asm {
         ld hl, {out}

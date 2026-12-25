@@ -1483,6 +1483,22 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     }
                     break;
                 }
+                case ir::Op::PushBC: {
+                    if (in.uses.size() != 2 || !in.defs.empty() ||
+                        assignment[(size_t)in.uses[0]] != ir::Reg::B ||
+                        assignment[(size_t)in.uses[1]] != ir::Reg::C)
+                        return false;
+                    break;
+                }
+                case ir::Op::PopBCDjnz: {
+                    if (in.uses.size() != 0 || in.defs.size() != 2 ||
+                        assignment[(size_t)in.defs[0]] != ir::Reg::B ||
+                        assignment[(size_t)in.defs[1]] != ir::Reg::C ||
+                        in.targetBlock < 0 ||
+                        in.targetBlock >= (int)function.blocks.size())
+                        return false;
+                    break;
+                }
                 case ir::Op::Djnz: {
                     if (in.uses.size() != 1 ||
                         assignment[(size_t)in.uses[0]] != ir::Reg::B ||
@@ -1640,6 +1656,48 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                                r == ir::Reg::HL;
                     };
                     if (!normalPair(src) || !normalPair(dst))
+                        return false;
+                    break;
+                }
+                case ir::Op::Add16Imm:
+                case ir::Op::Sub16Imm: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1)
+                        return false;
+                    std::string dn, sn;
+                    if (!pairName(assignment[(size_t)in.defs[0]], dn) ||
+                        !pairName(assignment[(size_t)in.uses[0]], sn))
+                        return false;
+                    ir::Reg d = assignment[(size_t)in.defs[0]];
+                    ir::Reg s = assignment[(size_t)in.uses[0]];
+                    if (d == ir::Reg::IX || d == ir::Reg::IY ||
+                        s == ir::Reg::IX || s == ir::Reg::IY)
+                        return false;
+                    break;
+                }
+                case ir::Op::Add16Pair:
+                case ir::Op::Sub16Pair: {
+                    if (in.defs.size() != 1 || in.uses.size() != 2)
+                        return false;
+                    auto ordinaryPair = [&](ir::Reg r) {
+                        return r == ir::Reg::BC || r == ir::Reg::DE ||
+                               r == ir::Reg::HL;
+                    };
+                    if (!ordinaryPair(assignment[(size_t)in.defs[0]]) ||
+                        !ordinaryPair(assignment[(size_t)in.uses[0]]) ||
+                        !ordinaryPair(assignment[(size_t)in.uses[1]]))
+                        return false;
+                    break;
+                }
+                case ir::Op::Shl16Pair: {
+                    if (in.defs.size() != 1 || in.uses.size() != 1 ||
+                        in.imm <= 0 || in.imm > 16)
+                        return false;
+                    auto ordinaryPair = [&](ir::Reg r) {
+                        return r == ir::Reg::BC || r == ir::Reg::DE ||
+                               r == ir::Reg::HL;
+                    };
+                    if (!ordinaryPair(assignment[(size_t)in.defs[0]]) ||
+                        !ordinaryPair(assignment[(size_t)in.uses[0]]))
                         return false;
                     break;
                 }
@@ -2468,6 +2526,13 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     ins("jp " + labels[(size_t)in.altBlock]);
                     break;
                 }
+                case ir::Op::PushBC:
+                    ins("push bc");
+                    break;
+                case ir::Op::PopBCDjnz:
+                    ins("pop bc");
+                    ins("djnz " + labels[(size_t)in.targetBlock]);
+                    break;
                 case ir::Op::Djnz:
                     ins("djnz " + labels[(size_t)in.targetBlock]);
                     break;
@@ -2696,6 +2761,72 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     int count = n < 0 ? -n : n;
                     for (int k = 0; k < count; ++k)
                         ins(std::string(n > 0 ? "inc " : "dec ") + hi);
+                    break;
+                }
+                case ir::Op::Add16Imm:
+                case ir::Op::Sub16Imm: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    unsigned v = (unsigned)in.imm & 0xFFFFu;
+                    bool add = in.op == ir::Op::Add16Imm;
+                    if (in.pairScratch && src == ir::Reg::HL &&
+                        dst == ir::Reg::HL) {
+                        ins("ld de, " + u16num((int)v));
+                        if (add) {
+                            ins("add hl, de");
+                        } else {
+                            ins("or a");
+                            ins("sbc hl, de");
+                        }
+                        break;
+                    }
+                    if (dst != src) movePair(dst, src);
+                    std::string hi, lo;
+                    if (!pairBytes(dst, hi, lo)) return false;
+                    ins("ld a, " + lo);
+                    ins(std::string(add ? "add a, " : "sub ") +
+                        u8num((int)(v & 0xFFu)));
+                    ins("ld " + lo + ", a");
+                    ins("ld a, " + hi);
+                    ins(std::string(add ? "adc a, " : "sbc a, ") +
+                        u8num((int)((v >> 8) & 0xFFu)));
+                    ins("ld " + hi + ", a");
+                    break;
+                }
+                case ir::Op::Add16Pair:
+                case ir::Op::Sub16Pair: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    std::string dhi, dlo, lhi, llo, rhi, rlo;
+                    if (!pairBytes(dst, dhi, dlo) ||
+                        !pairBytes(left, lhi, llo) ||
+                        !pairBytes(right, rhi, rlo))
+                        return false;
+                    bool add = in.op == ir::Op::Add16Pair;
+                    ins("ld a, " + llo);
+                    ins(std::string(add ? "add a, " : "sub ") + rlo);
+                    ins("ld " + dlo + ", a");
+                    ins("ld a, " + lhi);
+                    ins(std::string(add ? "adc a, " : "sbc a, ") + rhi);
+                    ins("ld " + dhi + ", a");
+                    break;
+                }
+                case ir::Op::Shl16Pair: {
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    ir::Reg src = assignment[(size_t)in.uses[0]];
+                    std::string dhi, dlo, shi, slo;
+                    if (!pairBytes(dst, dhi, dlo) ||
+                        !pairBytes(src, shi, slo))
+                        return false;
+                    if (dst != src) {
+                        ins("ld " + dlo + ", " + slo);
+                        ins("ld " + dhi + ", " + shi);
+                    }
+                    for (int64_t k = 0; k < in.imm; ++k) {
+                        ins("sla " + dlo);
+                        ins("rl " + dhi);
+                    }
                     break;
                 }
                 case ir::Op::Add16:
@@ -4772,6 +4903,7 @@ static bool foldAssignedTempReloads(ir::Function& function,
             case ir::Op::SignBranch16:
             case ir::Op::IncDecBranch8:
             case ir::Op::Djnz:
+            case ir::Op::PopBCDjnz:
             case ir::Op::Return8:
             case ir::Op::Return8Imm:
             case ir::Op::ReturnVoid:
@@ -5081,6 +5213,440 @@ bool CodeGen::foldIncDecBranches(ir::Function& function) {
     return true;
 }
 
+static void computeVRegLiveness(
+    const ir::Function& function,
+    std::vector<std::vector<char>>& liveIn,
+    std::vector<std::vector<char>>& liveOut) {
+    const int nv = (int)function.vregs.size();
+    const int nb = (int)function.blocks.size();
+    std::vector<std::vector<char>> use(
+        (size_t)nb, std::vector<char>((size_t)nv, 0));
+    std::vector<std::vector<char>> def(
+        (size_t)nb, std::vector<char>((size_t)nv, 0));
+    for (int bi = 0; bi < nb; ++bi) {
+        std::vector<char> seen((size_t)nv, 0);
+        for (const ir::Inst& in : function.blocks[(size_t)bi].insts) {
+            for (int v : in.uses)
+                if (v >= 0 && v < nv && !seen[(size_t)v])
+                    use[(size_t)bi][(size_t)v] = 1;
+            for (int v : in.uses)
+                if (v >= 0 && v < nv) seen[(size_t)v] = 1;
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) {
+                    def[(size_t)bi][(size_t)v] = 1;
+                    seen[(size_t)v] = 1;
+                }
+        }
+    }
+    liveIn.assign((size_t)nb, std::vector<char>((size_t)nv, 0));
+    liveOut.assign((size_t)nb, std::vector<char>((size_t)nv, 0));
+    bool progress = true;
+    while (progress) {
+        progress = false;
+        for (int bi = nb - 1; bi >= 0; --bi) {
+            std::vector<char> out((size_t)nv, 0);
+            for (int s : function.blocks[(size_t)bi].succ)
+                if (s >= 0 && s < nb)
+                    for (int v = 0; v < nv; ++v)
+                        if (liveIn[(size_t)s][(size_t)v])
+                            out[(size_t)v] = 1;
+            std::vector<char> in((size_t)nv, 0);
+            for (int v = 0; v < nv; ++v)
+                in[(size_t)v] =
+                    use[(size_t)bi][(size_t)v] ||
+                    (!def[(size_t)bi][(size_t)v] &&
+                     out[(size_t)v]);
+            if (in != liveIn[(size_t)bi] ||
+                out != liveOut[(size_t)bi]) {
+                liveIn[(size_t)bi] = std::move(in);
+                liveOut[(size_t)bi] = std::move(out);
+                progress = true;
+            }
+        }
+    }
+}
+
+static void markImm16PairScratch(ir::Function& function,
+                                 const std::vector<ir::Reg>& assignment) {
+    const int nv = (int)function.vregs.size();
+    const int nb = (int)function.blocks.size();
+    if ((int)assignment.size() != nv) return;
+    std::vector<std::vector<char>> liveIn, liveOut;
+    computeVRegLiveness(function, liveIn, liveOut);
+    const uint32_t deMask = physicalRegMask(ir::Reg::DE);
+    for (int bi = 0; bi < nb; ++bi) {
+        auto& insts = function.blocks[(size_t)bi].insts;
+        std::vector<char> live = liveOut[(size_t)bi];
+        for (int ii = (int)insts.size() - 1; ii >= 0; --ii) {
+            ir::Inst& in = insts[(size_t)ii];
+            if (in.op == ir::Op::Add16Imm ||
+                in.op == ir::Op::Sub16Imm) {
+                in.pairScratch = false;
+                if (in.uses.size() == 1 && in.defs.size() == 1) {
+                    ir::Reg s = assignment[(size_t)in.uses[0]];
+                    ir::Reg d = assignment[(size_t)in.defs[0]];
+                    if (s == ir::Reg::HL && d == ir::Reg::HL) {
+                        bool deLive = false;
+                        for (int v = 0; v < nv; ++v)
+                            if (live[(size_t)v] &&
+                                (physicalRegMask(assignment[(size_t)v]) &
+                                 deMask)) {
+                                deLive = true;
+                                break;
+                            }
+                        in.pairScratch = !deLive;
+                    }
+                }
+            }
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) live[(size_t)v] = 0;
+            for (int v : in.uses)
+                if (v >= 0 && v < nv) live[(size_t)v] = 1;
+        }
+    }
+}
+
+// A DJNZ loop keeps its count in B and the enclosing countdown in C for the
+// whole body.  In a loop with heavy pointer traffic that blocks the BC pair
+// for no good reason.  Save the pair with PUSH BC on loop entry and restore
+// it with POP BC immediately before DJNZ.  The dedicated IR ops make the
+// saved pair's live ranges explicit: both counters are defined at the
+// POP/DJNZ and consumed at the PUSH, so inside the body BC is free for a
+// short-lived pointer while loop-carried values stay in DE/HL.
+bool CodeGen::foldDjnzCounterSave(ir::Function& function,
+                                 bool* changedOut) {
+    const int nv = (int)function.vregs.size();
+    const int nb = (int)function.blocks.size();
+    if (nv == 0 || nb == 0) return true;
+    std::vector<uint32_t> forcedMask((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks)
+        for (const ir::Inst& in : b.insts)
+            for (const auto& f : in.forced)
+                if (f.first >= 0 && f.first < nv)
+                    forcedMask[(size_t)f.first] |= 1u << (int)f.second;
+    std::vector<std::vector<char>> liveIn, liveOut;
+    computeVRegLiveness(function, liveIn, liveOut);
+    bool changed = false;
+    for (int bi = 0; bi < nb; ++bi) {
+        auto& insts = function.blocks[(size_t)bi].insts;
+        for (size_t i = 0; i < insts.size(); ++i) {
+            const ir::Inst& dj = insts[i];
+            if (dj.op != ir::Op::Djnz || dj.uses.size() != 1)
+                continue;
+            int vb = dj.uses[0];
+            int target = dj.targetBlock;
+            if (vb < 0 || vb >= nv || target < 0 || target >= nb ||
+                target == bi)
+                continue;
+            if (function.vregs[(size_t)vb].width != 1) continue;
+            auto& body = function.blocks[(size_t)target].insts;
+            if (!body.empty() && body.front().op == ir::Op::PushBC)
+                continue;
+            int vc = -1;
+            int cCount = 0;
+            for (int v = 0; v < nv; ++v) {
+                if (function.vregs[(size_t)v].width != 1) continue;
+                if (!(forcedMask[(size_t)v] &
+                      (1u << (int)ir::Reg::C)))
+                    continue;
+                if (!liveIn[(size_t)target][(size_t)v]) continue;
+                vc = v;
+                ++cCount;
+            }
+            if (cCount != 1 || vc == vb) continue;
+            // Is there actually pressure for more than DE/HL inside the
+            // body?  Count simultaneously live 16-bit values while walking
+            // the body backwards.
+            int maxPairLive = 0;
+            std::vector<char> live = liveOut[(size_t)target];
+            for (int j = (int)body.size() - 1; j >= 0; --j) {
+                const ir::Inst& in = body[(size_t)j];
+                int livePairs = 0;
+                for (int v = 0; v < nv; ++v) {
+                    if (function.vregs[(size_t)v].width != 2) continue;
+                    bool usedHere = false;
+                    for (int u : in.uses)
+                        if (u == v) usedHere = true;
+                    for (int d : in.defs)
+                        if (d == v) usedHere = true;
+                    if (live[(size_t)v] || usedHere) ++livePairs;
+                }
+                if (livePairs > maxPairLive) maxPairLive = livePairs;
+                for (int v : in.defs)
+                    if (v >= 0 && v < nv) live[(size_t)v] = 0;
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv) live[(size_t)v] = 1;
+            }
+            if (maxPairLive < 3) continue;
+            ir::Inst push;
+            push.op = ir::Op::PushBC;
+            push.uses = {vb, vc};
+            push.forced.push_back({vb, ir::Reg::B});
+            push.forced.push_back({vc, ir::Reg::C});
+            body.insert(body.begin(), std::move(push));
+            ir::Inst pop;
+            pop.op = ir::Op::PopBCDjnz;
+            pop.defs = {vb, vc};
+            pop.targetBlock = target;
+            pop.forced.push_back({vb, ir::Reg::B});
+            pop.forced.push_back({vc, ir::Reg::C});
+            insts[i] = std::move(pop);
+            changed = true;
+            break;
+        }
+    }
+    if (changedOut) *changedOut = changed;
+    return true;
+}
+
+bool CodeGen::foldImm16Arithmetic(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    std::vector<int> defCount((size_t)nv, 0);
+    std::vector<char> constCandidate((size_t)nv, 0);
+    std::vector<unsigned> constVal((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) defCount[(size_t)v]++;
+            if (in.op == ir::Op::Init16Const && in.uses.empty() &&
+                in.defs.size() == 1) {
+                int d = in.defs[0];
+                if (d >= 0 && d < nv) {
+                    constCandidate[(size_t)d] = 1;
+                    constVal[(size_t)d] =
+                        (unsigned)in.imm & 0xFFFFu;
+                }
+            }
+        }
+    }
+    for (int v = 0; v < nv; ++v)
+        if (defCount[(size_t)v] != 1)
+            constCandidate[(size_t)v] = 0;
+    for (ir::Block& b : function.blocks) {
+        for (ir::Inst& in : b.insts) {
+            if ((in.op != ir::Op::Add16 &&
+                 in.op != ir::Op::Sub16) ||
+                in.uses.size() != 2 || in.defs.size() != 1)
+                continue;
+            int left = in.uses[0];
+            int right = in.uses[1];
+            if (left < 0 || left >= nv || right < 0 || right >= nv)
+                continue;
+            int var = -1;
+            int constant = -1;
+            if (!constCandidate[(size_t)left] &&
+                constCandidate[(size_t)right]) {
+                var = left;
+                constant = right;
+            } else if (in.op == ir::Op::Add16 &&
+                       constCandidate[(size_t)left] &&
+                       !constCandidate[(size_t)right]) {
+                var = right;
+                constant = left;
+            }
+            if (var < 0) continue;
+            unsigned cv = constVal[(size_t)constant];
+            if (cv == 0) continue;
+            in.op = in.op == ir::Op::Add16 ? ir::Op::Add16Imm
+                                           : ir::Op::Sub16Imm;
+            in.uses = {var};
+            in.imm = (int64_t)cv;
+        }
+    }
+    return true;
+}
+
+// Add16Imm/Sub16Imm are emitted as in-place arithmetic on a pair.  When the
+// original IR produced a temporary result followed by Move16 back to the
+// updated pointer, update that pointer directly: this removes the Move and
+// lets the immediate operation keep its address in whichever pair the
+// colourer chooses.
+bool CodeGen::foldImm16Moves(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    std::vector<int> useCount((size_t)nv, 0), defCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int v : in.uses)
+                if (v >= 0 && v < nv) useCount[(size_t)v]++;
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) defCount[(size_t)v]++;
+        }
+    }
+    for (ir::Block& block : function.blocks) {
+        auto& insts = block.insts;
+        for (size_t i = 0; i + 1 < insts.size(); ++i) {
+            ir::Inst& a = insts[i];
+            bool immediate = a.op == ir::Op::Add16Imm ||
+                             a.op == ir::Op::Sub16Imm ||
+                             a.op == ir::Op::Shl16Pair;
+            bool pairArith = a.op == ir::Op::Add16Pair ||
+                             a.op == ir::Op::Sub16Pair;
+            if ((!immediate && !pairArith) ||
+                (immediate && a.uses.size() != 1) ||
+                (pairArith && a.uses.size() != 2) ||
+                a.defs.size() != 1 || !a.forced.empty())
+                continue;
+            ir::Inst& b = insts[i + 1];
+            if (b.op != ir::Op::Move16 || b.uses.size() != 1 ||
+                b.defs.size() != 1 || !b.forced.empty() ||
+                b.uses[0] != a.defs[0])
+                continue;
+            int tmp = a.defs[0];
+            int dst = b.defs[0];
+            if (tmp != dst &&
+                (tmp < 0 || tmp >= nv ||
+                 useCount[(size_t)tmp] != 1 ||
+                 defCount[(size_t)tmp] != 1))
+                continue;
+            a.defs[0] = dst;
+            insts.erase(insts.begin() + (long long)i + 1);
+        }
+    }
+    return true;
+}
+
+// A hot pointer that is repeatedly updated with Add16Imm/Sub16Imm belongs in
+// HL (the 16-bit accumulator).  An index/address calculation inside the same
+// loop uses HL as scratch, which would normally force the pointer to DE or a
+// memory slot.  Split that pointer's live range around the clobbering region:
+// EX DE,HL saves it in DE, HL becomes free for the calculation, and the
+// matching EX restores it before the pointer is used again.  DE is free again
+// afterwards, so the pointer's constant additions can use the short
+// ld de,K; add/sbc hl,de forms.
+bool CodeGen::foldHotPairClobberSave(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    if (nv == 0 || function.blocks.empty()) return true;
+    std::vector<int> hot((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks)
+        for (const ir::Inst& in : b.insts)
+            if (in.op == ir::Op::Add16Imm ||
+                in.op == ir::Op::Sub16Imm) {
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv) hot[(size_t)v]++;
+                for (int v : in.defs)
+                    if (v >= 0 && v < nv) hot[(size_t)v]++;
+            }
+    int vtop = -1;
+    for (int v = 0; v < nv; ++v) {
+        if (function.vregs[(size_t)v].width != 2) continue;
+        if (hot[(size_t)v] < 2) continue;
+        if (vtop < 0 || hot[(size_t)v] > hot[(size_t)vtop]) vtop = v;
+    }
+    if (vtop < 0) return true;
+    std::vector<std::vector<char>> liveIn, liveOut;
+    computeVRegLiveness(function, liveIn, liveOut);
+    const uint32_t hlMask = physicalRegMask(ir::Reg::HL);
+    auto refsTop = [&](const ir::Inst& in) {
+        for (int v : in.uses)
+            if (v == vtop) return true;
+        for (int v : in.defs)
+            if (v == vtop) return true;
+        return false;
+    };
+    auto boundary = [](const ir::Inst& in) {
+        switch (in.op) {
+            case ir::Op::PushBC:
+            case ir::Op::PopBCDjnz:
+            case ir::Op::Call:
+            case ir::Op::CallIndirectBC:
+            case ir::Op::AsmBlock:
+            case ir::Op::Jump:
+            case ir::Op::CmpBranch8:
+            case ir::Op::CmpBranch8Imm:
+            case ir::Op::TruthBranch8:
+            case ir::Op::CmpBranch16:
+            case ir::Op::TruthBranch16:
+            case ir::Op::SignBranch16:
+            case ir::Op::IncDecBranch8:
+            case ir::Op::Djnz:
+            case ir::Op::Return8:
+            case ir::Op::Return8Imm:
+            case ir::Op::ReturnVoid:
+            case ir::Op::ReturnParamA:
+            case ir::Op::ReturnParamHL:
+            case ir::Op::Return16:
+            case ir::Op::Return16Imm:
+                return true;
+            default:
+                return false;
+        }
+    };
+    bool changed = false;
+    for (ir::Block& block : function.blocks) {
+        std::vector<ir::Inst> orig =
+            std::move(block.insts);
+        if (orig.empty()) {
+            block.insts.clear();
+            continue;
+        }
+        // liveBefore[i] is the set of vregs live just before orig[i].
+        std::vector<std::vector<char>> liveBefore(
+            orig.size() + 1, std::vector<char>((size_t)nv, 0));
+        std::vector<char> live = liveOut[(size_t)(&block - &function.blocks[0])];
+        liveBefore[orig.size()] = live;
+        for (int i = (int)orig.size() - 1; i >= 0; --i) {
+            const ir::Inst& in = orig[(size_t)i];
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) live[(size_t)v] = 0;
+            for (int v : in.uses)
+                if (v >= 0 && v < nv) live[(size_t)v] = 1;
+            liveBefore[(size_t)i] = live;
+        }
+        std::vector<ir::Inst> out;
+        size_t i = 0;
+        while (i < orig.size()) {
+            if (refsTop(orig[i]) || boundary(orig[i])) {
+                out.push_back(orig[i]);
+                ++i;
+                continue;
+            }
+            size_t j = i;
+            bool clobbersHL = false;
+            while (j < orig.size() && !refsTop(orig[j]) &&
+                   !boundary(orig[j])) {
+                if (ir::clobberMask(orig[j]) & hlMask)
+                    clobbersHL = true;
+                ++j;
+            }
+            bool liveAcross =
+                liveBefore[i][(size_t)vtop] &&
+                liveBefore[j][(size_t)vtop];
+            if (!clobbersHL || !liveAcross ||
+                (j == orig.size() && i == 0)) {
+                for (size_t k = i; k < j; ++k)
+                    out.push_back(std::move(orig[k]));
+                i = j;
+                continue;
+            }
+            ir::VReg sv;
+            sv.width = 2;
+            int saved = (int)function.vregs.size();
+            function.vregs.push_back(sv);
+            ir::Inst save;
+            save.op = ir::Op::Exchange16;
+            save.uses.push_back(vtop);
+            save.defs.push_back(saved);
+            save.forced.push_back({vtop, ir::Reg::HL});
+            save.forced.push_back({saved, ir::Reg::DE});
+            out.push_back(std::move(save));
+            for (size_t k = i; k < j; ++k)
+                out.push_back(std::move(orig[k]));
+            ir::Inst restore;
+            restore.op = ir::Op::Exchange16;
+            restore.uses.push_back(saved);
+            restore.defs.push_back(vtop);
+            restore.forced.push_back({saved, ir::Reg::DE});
+            restore.forced.push_back({vtop, ir::Reg::HL});
+            out.push_back(std::move(restore));
+            changed = true;
+            i = j;
+        }
+        block.insts = std::move(out);
+    }
+    (void)changed;
+    return true;
+}
+
 // A private compiler temporary used only by an adjacent store/load pair is a
 // copy, not memory.  Forward it into Move8/Move16 before allocation so the
 // colourer can coalesce the copy instead of preserving the temporary's
@@ -5192,6 +5758,29 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             temps_.resize(tempsBefore);
             return false;
         }
+        bool loopSaved = false;
+        if (!foldDjnzCounterSave(function, &loopSaved)) {
+            temps_.resize(tempsBefore);
+            return false;
+        }
+        if (loopSaved) {
+            if (!foldImm16Arithmetic(function)) {
+                temps_.resize(tempsBefore);
+                return false;
+            }
+            if (!foldImm16Moves(function)) {
+                temps_.resize(tempsBefore);
+                return false;
+            }
+            if (!foldIRConstants(function)) {
+                temps_.resize(tempsBefore);
+                return false;
+            }
+            if (!foldHotPairClobberSave(function)) {
+                temps_.resize(tempsBefore);
+                return false;
+            }
+        }
     }
     if (!spillLiveAroundAsm(function)) {
         temps_.resize(tempsBefore);
@@ -5211,6 +5800,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             if (currentFunc_ == "main")
                 foldAssignedPairExchanges(function, assignment);
             compactUnusedVRegs(function, assignment);
+            markImm16PairScratch(function, assignment);
         }
         return true;
     }
@@ -5222,6 +5812,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
                 if (currentFunc_ == "main")
                     foldAssignedPairExchanges(function, assignment);
                 compactUnusedVRegs(function, assignment);
+                markImm16PairScratch(function, assignment);
             }
             return true;
         }
@@ -5359,6 +5950,8 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
     while (true) {
         if (ir::allocate(fn, assign, opts_.optimize)) {
             compactUnusedVRegs(fn, assign);
+            if (opts_.optimize)
+                markImm16PairScratch(fn, assign);
             return true;
         }
         std::vector<int> score(fn.vregs.size(), 0);
@@ -5616,6 +6209,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
         if (currentFunc_ == "main")
             foldAssignedPairExchanges(function, assignment);
         compactUnusedVRegs(function, assignment);
+        markImm16PairScratch(function, assignment);
     }
     return true;
 }

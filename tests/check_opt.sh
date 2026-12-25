@@ -507,6 +507,21 @@ else
         "loop_pointers did not keep both loop-carried pointers in registers"
 fi
 
+pressure_asm="$TEST_DIR/pointers2_shape.asm"
+if ! "$C8C" -O -R 8000 tests/pointers2.c8 -o "$pressure_asm" \
+    >/dev/null 2>&1; then
+    check 0 "pointers2 loop-pressure fixture failed to compile"
+else
+    pl=$(section_of "$pressure_asm" loop_pressure)
+    check "$([ "$(count_matches "$pl" 'push bc')" -ge 2 ] &&
+             [ "$(count_matches "$pl" 'pop bc')" -ge 2 ] &&
+             [ "$(count_matches "$pl" 'inc bc')" -ge 3 ] &&
+             [ "$(count_matches "$pl" 'djnz')" -eq 1 ] &&
+             [ "$(count_matches "$pl" '__c8_t_loop_pressure_')" -le 3 ] &&
+             echo 1 || echo 0)" \
+        "loop_pressure did not save BC around the inner loop to keep the pointer in a register"
+fi
+
 if [ "$fail" -ne 0 ]; then
     echo "optimization checks failed: $fail"
     exit 1

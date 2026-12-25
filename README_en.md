@@ -710,8 +710,8 @@ high-byte additions.
 
 Builds without `-O` now also go through IR, but without the `-O` passes
 (CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 59 tests
-it occupies 36207 bytes, with `-O` (without `IX`) 23676 bytes, with `-O2` (`IX` only
-when `BC`/`DE`/`HL` are not enough) 23686 bytes. `examples/hello.c8` weighs 1110
+it occupies 36615 bytes, with `-O` (without `IX`) 23846 bytes, with `-O2` (`IX` only
+when `BC`/`DE`/`HL` are not enough) 23856 bytes. `examples/hello.c8` weighs 1110
 bytes without `-O`, 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/
 `-O2 -s`; the TAP with `-O -s` is 533 bytes, with `-O2 -s` 533 bytes.
 The allocator uses `A`, `B`, `C`, `D`, `E` and the pairs `BC`/`DE`/`HL`, taking

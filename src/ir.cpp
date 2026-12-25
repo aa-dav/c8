@@ -210,6 +210,11 @@ uint32_t instClobberMask(const Inst& in) {
         case Op::TruthBranch8:
         case Op::CmpBranch16:
         case Op::TruthBranch16:
+        case Op::Add16Imm:
+        case Op::Sub16Imm:
+        case Op::Add16Pair:
+        case Op::Sub16Pair:
+        case Op::Shl16Pair:
         case Op::Sub16:
         case Op::And16:
         case Op::Or16:
@@ -594,6 +599,19 @@ bool allocate(const Function& function, std::vector<Reg>& assignment,
             if (in.op == Op::ZeroExtend8) {
                 for (int d : in.defs)
                     if (d >= 0 && d < nv) noIX[(size_t)d] = 1;
+            } else if (in.op == Op::Add16Imm ||
+                       in.op == Op::Sub16Imm) {
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv) noIX[(size_t)v] = 1;
+                for (int v : in.defs)
+                    if (v >= 0 && v < nv) noIX[(size_t)v] = 1;
+            } else if (in.op == Op::Add16Pair ||
+                       in.op == Op::Sub16Pair ||
+                       in.op == Op::Shl16Pair) {
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv) noIX[(size_t)v] = 1;
+                for (int v : in.defs)
+                    if (v >= 0 && v < nv) noIX[(size_t)v] = 1;
             } else if (in.op == Op::Init16Const) {
                 for (int d : in.defs)
                     if (d >= 0 && d < nv) constDef[(size_t)d] = 1;
@@ -700,6 +718,27 @@ bool allocate(const Function& function, std::vector<Reg>& assignment,
                     if (in.uses.size() >= 1)
                         setHint(in.uses[0], Reg::HL);
                     defHint(Reg::HL);
+                    break;
+                case Op::Add16Imm:
+                case Op::Sub16Imm:
+                    // Immediate 16-bit arithmetic reads and writes the pair
+                    // in place.  Prefer HL for it, just like Add16: HL is the
+                    // natural 16-bit accumulator, and the byte-wise fallback
+                    // still keeps DE available when it is live.
+                    if (in.uses.size() >= 1)
+                        setHint(in.uses[0], Reg::HL);
+                    defHint(Reg::HL);
+                    break;
+                case Op::Shl16Pair:
+                case Op::Add16Pair:
+                case Op::Sub16Pair:
+                    // These byte-wise helpers are typically temporaries of an
+                    // index/address calculation.  Keep the chain in BC so DE
+                    // remains free as the constant scratch for a hot pointer
+                    // living in HL.  They do not clobber HL.
+                    if (in.uses.size() >= 1)
+                        setHint(in.uses[0], Reg::BC);
+                    defHint(Reg::BC);
                     break;
                 case Op::IncDecBranch8:
                     // Keep A free for the accumulator that this fused branch

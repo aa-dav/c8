@@ -68,6 +68,11 @@ private:
     bool foldPostIncrements(ir::Function& function);
     bool foldPointerPostIncrement(ir::Function& function);
     bool foldIncDecBranches(ir::Function& function);
+    bool foldImm16Moves(ir::Function& function);
+    bool foldImm16Arithmetic(ir::Function& function);
+    bool foldHotPairClobberSave(ir::Function& function);
+    bool foldDjnzCounterSave(ir::Function& function,
+                             bool* changedOut = nullptr);
     bool foldTempCopyForward(ir::Function& function);
     void collectAsmSymbols(Stmt* s, std::unordered_map<std::string, Symbol*>& out);
     void emitData();

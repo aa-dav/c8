@@ -65,6 +65,8 @@ enum class Op : uint8_t {
     Dec8,           // byte uses[0] - 1, result in defs[0]
     IncDecBranch8,  // in-place uses[0]/defs[0] += imm (±1); branch on Z
     Djnz,           // decrement uses[0] (B) and branch to target
+    PushBC,         // push saved loop pair; uses=[counter(B), outer(C)]
+    PopBCDjnz,      // pop saved pair (defs=[counter(B), outer(C)]); djnz target
 
     // Scalar byte-expression subset used by the general byte backend.
     Move8,          // defs[0] = uses[0]
@@ -103,8 +105,13 @@ enum class Op : uint8_t {
     Exchange16,     // defs[0] = old uses[0]; source pair is dead afterwards
     Add16,          // defs[0] = uses[0] + uses[1]
     Add16HighImm,   // defs[0] = uses[0] + imm*256 (imm in -4..-1,1..4)
+    Add16Imm,       // defs[0] = uses[0] + imm (16-bit)
+    Add16Pair,      // defs[0] = uses[0] + uses[1], byte-wise, no HL scratch
     Sub16,          // defs[0] = uses[0] - uses[1]
+    Sub16Imm,       // defs[0] = uses[0] - imm (16-bit)
+    Sub16Pair,      // defs[0] = uses[0] - uses[1], byte-wise, no HL scratch
     Shl16,
+    Shl16Pair,      // constant left shift on an ordinary pair, no HL scratch
     Shr16,
     Sar16,
     Mul16,
@@ -164,6 +171,9 @@ struct Inst {
     // Call/CallIndirectBC: the callee returns 8 bits in A and therefore does
     // not preserve A for the caller.
     bool clobbersA = false;
+    // Post-allocation hint: Add16Imm/Sub16Imm can use DE as a short-lived
+    // constant scratch because DE is not live after this instruction.
+    bool pairScratch = false;
 };
 
 struct Block {
