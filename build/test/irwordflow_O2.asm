@@ -455,8 +455,6 @@ __c8_f_main:
         ld (__c8_g_out+12), a
         ld a, h
         ld (__c8_g_out+13), a
-        ld hl, 0
-        ld (__c8_p_logicw_b), hl
         ld hl, 1
         call __c8_f_logicw
         ld a, l
@@ -479,8 +477,6 @@ __c8_f_main:
         ld (__c8_g_out+18), a
         ld a, h
         ld (__c8_g_out+19), a
-        ld hl, 65535
-        ld (__c8_p_signw_b), hl
         ld hl, 65535
         call __c8_f_signw
         ld a, l

@@ -74,6 +74,7 @@ private:
     bool foldDjnzCounterSave(ir::Function& function,
                              bool* changedOut = nullptr);
     bool foldTempCopyForward(ir::Function& function);
+    bool foldCallArgStores(ir::Function& function);
     void collectAsmSymbols(Stmt* s, std::unordered_map<std::string, Symbol*>& out);
     void emitData();
     void emitBss();

@@ -2190,9 +2190,19 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                 case ir::Op::Load8Ptr: {
                     ir::Reg ptr = assignment[(size_t)in.uses[0]];
                     ir::Reg dst = assignment[(size_t)in.defs[0]];
-                    ins("ld a, " + memOperand(ptr));
-                    if (dst != ir::Reg::A)
-                        ins("ld " + ir::regName(dst) + ", a");
+                    bool direct = ptr == ir::Reg::HL ||
+                                  ptr == ir::Reg::IX ||
+                                  ptr == ir::Reg::IY;
+                    if (direct) {
+                        std::string mem = ptr == ir::Reg::IY
+                                              ? "(iy+0)"
+                                              : memOperand(ptr);
+                        ins("ld " + ir::regName(dst) + ", " + mem);
+                    } else {
+                        ins("ld a, " + memOperand(ptr));
+                        if (dst != ir::Reg::A)
+                            ins("ld " + ir::regName(dst) + ", a");
+                    }
                     break;
                 }
                 case ir::Op::Add8Imm:
@@ -2229,11 +2239,28 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                 case ir::Op::Load8PtrPostInc: {
                     ir::Reg ptr = assignment[(size_t)in.uses[0]];
                     ir::Reg dst = assignment[(size_t)in.defs[0]];
-                    ins("ld a, " + memOperand(ptr));
-                    ins((in.imm == 1 ? "inc " : "dec ") +
-                        ir::regName(ptr));
-                    if (dst != ir::Reg::A)
-                        ins("ld " + ir::regName(dst) + ", a");
+                    bool direct = ptr == ir::Reg::HL ||
+                                  ptr == ir::Reg::IX ||
+                                  ptr == ir::Reg::IY;
+                    // With HL as the post-incremented pointer, loading H or L
+                    // directly would overwrite the pointer before INC HL.
+                    if (ptr == ir::Reg::HL &&
+                        (dst == ir::Reg::H || dst == ir::Reg::L))
+                        direct = false;
+                    if (direct) {
+                        std::string mem = ptr == ir::Reg::IY
+                                              ? "(iy+0)"
+                                              : memOperand(ptr);
+                        ins("ld " + ir::regName(dst) + ", " + mem);
+                        ins((in.imm == 1 ? "inc " : "dec ") +
+                            ir::regName(ptr));
+                    } else {
+                        ins("ld a, " + memOperand(ptr));
+                        ins((in.imm == 1 ? "inc " : "dec ") +
+                            ir::regName(ptr));
+                        if (dst != ir::Reg::A)
+                            ins("ld " + ir::regName(dst) + ", a");
+                    }
                     break;
                 }
                 case ir::Op::Store8PtrPostInc: {
@@ -4101,6 +4128,23 @@ bool CodeGen::foldIRExpressions(ir::Function& function) {
 bool CodeGen::foldIRCommutative(ir::Function& function) {
     const int nv = (int)function.vregs.size();
     if (nv == 0) return true;
+    // For a 16x16 multiply the multiplier (the DE input) controls how many
+    // bits the runtime loop has to scan.  Put a zero-extended byte operand
+    // there when possible: the helper can then take its eight-iteration
+    // byte-multiplier fast path even if the other operand is truly 16-bit.
+    std::vector<int> defCount((size_t)nv, 0);
+    std::vector<ir::Op> singleDefOp((size_t)nv, ir::Op::Store8);
+    for (const ir::Block& b : function.blocks)
+        for (const ir::Inst& in : b.insts)
+            for (int d : in.defs)
+                if (d >= 0 && d < nv) {
+                    defCount[(size_t)d]++;
+                    singleDefOp[(size_t)d] = in.op;
+                }
+    auto knownNarrow = [&](int v) {
+        return v >= 0 && v < nv && defCount[(size_t)v] == 1 &&
+               singleDefOp[(size_t)v] == ir::Op::ZeroExtend8;
+    };
     auto commutative = [](ir::Op op) {
         switch (op) {
             case ir::Op::Add8:
@@ -4157,6 +4201,12 @@ bool CodeGen::foldIRCommutative(ir::Function& function) {
                             swap = true;
                         }
                     }
+                }
+                if (in.op == ir::Op::Mul16) {
+                    bool ln = knownNarrow(left);
+                    bool rn = knownNarrow(right);
+                    if (ln && !rn) swap = true;
+                    else if (rn && !ln) swap = false;
                 }
             }
             if (swap) std::swap(in.uses[0], in.uses[1]);
@@ -4502,6 +4552,21 @@ bool CodeGen::foldIRStrengthReduce(ir::Function& function) {
             const int left = in.uses[0];
             const int right = in.uses[1];
             if (add8 || add16) {
+                // x + x is a one-bit left shift.  For the 16-bit case this
+                // exposes the native `add hl,hl` and, more importantly, stops
+                // the allocator from materialising a second copy of x just to
+                // feed the add.  This is an algebraic IR fold, not a late
+                // instruction-text pattern.
+                if (add16 && left == right) {
+                    ir::Inst sh;
+                    sh.op = ir::Op::Shl16;
+                    sh.defs.push_back(dst);
+                    sh.uses.push_back(left);
+                    sh.imm = 1;
+                    out.push_back(std::move(sh));
+                    changed = true;
+                    continue;
+                }
                 int other = -1;
                 if (left >= 0 && left < nv && isConst[(size_t)left] &&
                     constValue[(size_t)left] == 0) {
@@ -4955,10 +5020,9 @@ static bool foldAssignedTempReloads(ir::Function& function,
                     int pi = pairIndexForReg(dst);
                     if (pi >= 0 && held[pi].slot == slot &&
                         held[pi].owner >= 0 &&
-                        defCount[(size_t)d] == 1 &&
                         !forcedRef[(size_t)d]) {
-                        int owner = held[pi].owner;
-                        aliases.push_back({d, owner});
+                        if (defCount[(size_t)d] == 1)
+                            aliases.push_back({d, held[pi].owner});
                         changed = true;
                         continue;
                     }
@@ -5049,6 +5113,548 @@ static bool foldAssignedTempReloads(ir::Function& function,
             }
             ++i;
         }
+    }
+    return changed;
+}
+
+// Private __c8_t_* slots cannot alias C pointers, so a store to such a slot
+// that is overwritten before any read is dead.  This is the local memory-SSA
+// cleanup for spill/reload traffic: two consecutive Load8/16PtrPostInc uses
+// of a spilled pointer update the slot after each byte, and the first of the
+// two store instructions is unobservable.
+static bool foldDeadTempStores(ir::Function& function) {
+    bool changed = false;
+    while (true) {
+        const int nb = (int)function.blocks.size();
+        std::unordered_map<std::string, int> slotId;
+        auto addIfSlot = [&](const std::string& operand) {
+            std::string slot;
+            if (!privateTempOperand(operand, slot)) return -1;
+            auto it = slotId.find(slot);
+            if (it != slotId.end()) return it->second;
+            int id = (int)slotId.size();
+            slotId.emplace(slot, id);
+            return id;
+        };
+        for (const ir::Block& b : function.blocks)
+            for (const ir::Inst& in : b.insts) {
+                addIfSlot(in.operand);
+                addIfSlot(in.operand2);
+            }
+        const int ns = (int)slotId.size();
+        if (ns == 0) return changed;
+        struct SlotAccess {
+            int id = -1;
+            bool load = false;
+            bool store = false;
+        };
+        auto accessOf = [&](const ir::Inst& in) {
+            SlotAccess a;
+            std::string slot;
+            if (privateTempOperand(in.operand, slot)) {
+                auto it = slotId.find(slot);
+                if (it != slotId.end()) {
+                    a.id = it->second;
+                    if (in.op == ir::Op::Init8Operand ||
+                        in.op == ir::Op::Init16Operand)
+                        a.load = true;
+                    else if (in.op == ir::Op::Store8Operand ||
+                             in.op == ir::Op::Store16Operand ||
+                             in.op == ir::Op::Store8OperandImm ||
+                             in.op == ir::Op::Store16OperandImm)
+                        a.store = true;
+                    else
+                        a.load = true;  // conservative unknown read
+                }
+            }
+            if (!a.load && !a.store &&
+                privateTempOperand(in.operand2, slot)) {
+                auto it = slotId.find(slot);
+                if (it != slotId.end()) {
+                    a.load = true;      // conservative unknown read
+                    if (a.id < 0) a.id = it->second;
+                }
+            }
+            return a;
+        };
+        std::vector<std::vector<char>> uses((size_t)nb,
+                                             std::vector<char>((size_t)ns, 0));
+        std::vector<std::vector<char>> defs((size_t)nb,
+                                             std::vector<char>((size_t)ns, 0));
+        for (int bi = 0; bi < nb; ++bi) {
+            for (const ir::Inst& in :
+                 function.blocks[(size_t)bi].insts) {
+                SlotAccess a = accessOf(in);
+                if (a.id < 0) continue;
+                if (a.store)
+                    defs[(size_t)bi][(size_t)a.id] = 1;
+                if ((!a.store || a.load) &&
+                    !defs[(size_t)bi][(size_t)a.id])
+                    uses[(size_t)bi][(size_t)a.id] = 1;
+            }
+        }
+        std::vector<std::vector<char>> liveIn(
+            (size_t)nb, std::vector<char>((size_t)ns, 0));
+        std::vector<std::vector<char>> liveOut(
+            (size_t)nb, std::vector<char>((size_t)ns, 0));
+        bool adjust = true;
+        while (adjust) {
+            adjust = false;
+            for (int bi = nb - 1; bi >= 0; --bi) {
+                std::vector<char> out((size_t)ns, 0);
+                for (int s : function.blocks[(size_t)bi].succ) {
+                    if (s < 0 || s >= nb) continue;
+                    for (int k = 0; k < ns; ++k)
+                        if (liveIn[(size_t)s][(size_t)k])
+                            out[(size_t)k] = 1;
+                }
+                std::vector<char> in((size_t)ns, 0);
+                for (int k = 0; k < ns; ++k) {
+                    if (uses[(size_t)bi][(size_t)k] ||
+                        (out[(size_t)k] &&
+                         !defs[(size_t)bi][(size_t)k]))
+                        in[(size_t)k] = 1;
+                }
+                if (out != liveOut[(size_t)bi] ||
+                    in != liveIn[(size_t)bi]) {
+                    liveOut[(size_t)bi] = std::move(out);
+                    liveIn[(size_t)bi] = std::move(in);
+                    adjust = true;
+                }
+            }
+        }
+        bool removed = false;
+        for (int bi = 0; bi < nb; ++bi) {
+            auto& list = function.blocks[(size_t)bi].insts;
+            std::vector<char> erase(list.size(), 0);
+            std::vector<char> live = liveOut[(size_t)bi];
+            for (int i = (int)list.size() - 1; i >= 0; --i) {
+                SlotAccess a = accessOf(list[(size_t)i]);
+                if (a.id < 0) continue;
+                if (a.store && !live[(size_t)a.id]) {
+                    erase[(size_t)i] = 1;
+                    removed = true;
+                }
+                if (a.store) live[(size_t)a.id] = 0;
+                if (a.load) live[(size_t)a.id] = 1;
+            }
+            if (!removed) continue;
+            std::vector<ir::Inst> out;
+            out.reserve(list.size());
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (erase[i]) continue;
+                out.push_back(std::move(list[i]));
+            }
+            list = std::move(out);
+        }
+        if (!removed) return changed;
+        changed = true;
+    }
+}
+
+static void computeVRegLiveness(
+    const ir::Function& function,
+    std::vector<std::vector<char>>& liveIn,
+    std::vector<std::vector<char>>& liveOut);
+
+// Block-local live-range splitting for spilled pointer values.  If a private
+// slot is loaded several times in one straight-line block, no store writes it
+// in that block, and a whole physical pair is dead throughout the block, keep
+// the slot's value in that pair for the block.  The repeated 16-bit memory
+// loads become register-to-register copies.  This is deliberately a local
+// recolouring pass: it does not change global interference, it only uses
+// registers that are provably unused for the lifetime of this block.
+static bool promoteSpilledPairsInBlocks(
+    ir::Function& function, std::vector<ir::Reg>& assignment) {
+    const int nv = (int)function.vregs.size();
+    if ((int)assignment.size() != nv || nv == 0) return false;
+    std::vector<std::vector<char>> liveIn, liveOut;
+    computeVRegLiveness(function, liveIn, liveOut);
+    const ir::Reg pairs[3] = {ir::Reg::BC, ir::Reg::DE, ir::Reg::HL};
+    auto writesOf = [&](const ir::Inst& in) {
+        uint32_t mask = ir::clobberMask(in);
+        for (int v : in.defs)
+            if (v >= 0 && v < nv)
+                mask |= physicalRegMask(assignment[(size_t)v]);
+        return mask;
+    };
+    const uint32_t allOrdMask =
+        physicalRegMask(ir::Reg::BC) | physicalRegMask(ir::Reg::DE) |
+        physicalRegMask(ir::Reg::HL) | (1u << (int)ir::Reg::A);
+    auto writesForRange = [&](const ir::Inst& in) {
+        uint32_t mask = writesOf(in);
+        // A compare/truth branch often has its source already in A and then
+        // emits CP/OR A without changing A.  The generic clobber mask is
+        // conservative; for the local range model this value is observable
+        // after the branch, so undo that clobber when the operand is A.
+        if ((in.op == ir::Op::CmpBranch8 ||
+             in.op == ir::Op::CmpBranch8Imm ||
+             in.op == ir::Op::TruthBranch8) &&
+            in.uses.size() >= 1 && in.uses[0] >= 0 &&
+            in.uses[0] < nv &&
+            assignment[(size_t)in.uses[0]] == ir::Reg::A)
+            mask &= ~(1u << (int)ir::Reg::A);
+        return mask;
+    };
+    bool changed = false;
+    for (int bi = 0; bi < (int)function.blocks.size(); ++bi) {
+        ir::Block& block = function.blocks[(size_t)bi];
+        const int n = (int)block.insts.size();
+        if (n == 0) continue;
+        // Live set before every instruction, so a promoted pair is also proven
+        // dead across the two ends of the sub-range, not just untouched in its
+        // body.
+        std::vector<std::vector<char>> liveBefore(
+            (size_t)n + 1, std::vector<char>((size_t)nv, 0));
+        std::vector<char> live = liveOut[(size_t)bi];
+        liveBefore[(size_t)n] = live;
+        for (int i = n - 1; i >= 0; --i) {
+            const ir::Inst& in = block.insts[(size_t)i];
+            for (int v : in.defs)
+                if (v >= 0 && v < nv) live[(size_t)v] = 0;
+            for (int v : in.uses)
+                if (v >= 0 && v < nv) live[(size_t)v] = 1;
+            liveBefore[(size_t)i] = live;
+        }
+        struct LoadRun { int first = -1; int last = -1; int count = 0; };
+        std::unordered_map<std::string, LoadRun> runs;
+        for (int i = 0; i < n; ++i) {
+            const ir::Inst& in = block.insts[(size_t)i];
+            std::string slot;
+            if (in.op == ir::Op::Init16Operand &&
+                in.defs.size() == 1 && in.uses.empty() &&
+                privateTempOperand(in.operand, slot)) {
+                auto& run = runs[slot];
+                if (run.first < 0) run.first = i;
+                run.last = i;
+                run.count++;
+            }
+        }
+        std::vector<std::pair<int, std::string>> order;
+        for (const auto& kv : runs)
+            if (kv.second.count >= 3)
+                order.push_back({kv.second.count, kv.first});
+        std::sort(order.begin(), order.end(),
+                  [](const auto& a, const auto& b) {
+                      if (a.first != b.first) return a.first > b.first;
+                      return a.second < b.second;
+                  });
+        bool promotedHere = false;
+        for (const auto& ord : order) {
+            const std::string& slot = ord.second;
+            const LoadRun run = runs[slot];
+            const int startIdx = run.first;
+            const int endIdx = run.last;
+            bool rangeOk = true;
+            uint32_t rangeWrites = 0;
+            uint32_t rangeUses = 0;
+            for (int i = startIdx; i <= endIdx && rangeOk; ++i) {
+                const ir::Inst& in = block.insts[(size_t)i];
+                std::string mentioned;
+                bool isLoad = in.op == ir::Op::Init16Operand &&
+                              in.defs.size() == 1 && in.uses.empty() &&
+                              privateTempOperand(in.operand, mentioned) &&
+                              mentioned == slot;
+                if (isLoad) {
+                    rangeWrites |= writesOf(in);
+                    continue;
+                }
+                bool mentionsSlot = false;
+                if (privateTempOperand(in.operand, mentioned) &&
+                    mentioned == slot)
+                    mentionsSlot = true;
+                if (privateTempOperand(in.operand2, mentioned) &&
+                    mentioned == slot)
+                    mentionsSlot = true;
+                if (mentionsSlot) {
+                    rangeOk = false;
+                    break;
+                }
+                rangeWrites |= writesForRange(in);
+                if (in.op == ir::Op::Call ||
+                    in.op == ir::Op::CallIndirectBC ||
+                    in.op == ir::Op::AsmBlock)
+                    rangeWrites |= allOrdMask;
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv)
+                        rangeUses |= physicalRegMask(assignment[(size_t)v]);
+            }
+            if (!rangeOk) continue;
+            uint32_t boundary = 0;
+            for (int v = 0; v < nv; ++v)
+                if (liveBefore[(size_t)startIdx][(size_t)v] ||
+                    liveBefore[(size_t)endIdx + 1][(size_t)v])
+                    boundary |= physicalRegMask(assignment[(size_t)v]);
+            ir::Reg chosen = ir::Reg::None;
+            for (ir::Reg r : pairs) {
+                uint32_t mask = physicalRegMask(r);
+                if ((rangeWrites & mask) == 0 &&
+                    (rangeUses & mask) == 0 &&
+                    (boundary & mask) == 0) {
+                    chosen = r;
+                    break;
+                }
+            }
+            if (chosen == ir::Reg::None) continue;
+            const int promoted = (int)function.vregs.size();
+            ir::VReg pv;
+            pv.width = 2;
+            function.vregs.push_back(pv);
+            assignment.push_back(chosen);
+            std::vector<ir::Inst> out;
+            out.reserve(block.insts.size() + 1);
+            for (int i = 0; i < n; ++i) {
+                ir::Inst& in = block.insts[(size_t)i];
+                if (i == startIdx) {
+                    ir::Inst initial;
+                    initial.op = ir::Op::Init16Operand;
+                    initial.defs.push_back(promoted);
+                    initial.operand = "(" + slot + ")";
+                    initial.forced.push_back({promoted, chosen});
+                    out.push_back(std::move(initial));
+                }
+                if (i >= startIdx && i <= endIdx &&
+                    in.op == ir::Op::Init16Operand &&
+                    in.defs.size() == 1 && in.uses.empty()) {
+                    std::string s;
+                    if (privateTempOperand(in.operand, s) && s == slot) {
+                        ir::Inst mv;
+                        mv.op = ir::Op::Move16;
+                        mv.uses.push_back(promoted);
+                        mv.defs.push_back(in.defs[0]);
+                        out.push_back(std::move(mv));
+                        continue;
+                    }
+                }
+                out.push_back(std::move(in));
+            }
+            block.insts = std::move(out);
+            changed = true;
+            promotedHere = true;
+            break;
+        }
+        if (!promotedHere) {
+            std::unordered_map<std::string, LoadRun> byteRuns;
+            for (int i = 0; i < n; ++i) {
+                const ir::Inst& in = block.insts[(size_t)i];
+                std::string slot;
+                if (in.op == ir::Op::Init8Operand &&
+                    in.defs.size() == 1 && in.uses.empty() &&
+                    privateTempOperand(in.operand, slot)) {
+                    auto& run = byteRuns[slot];
+                    if (run.first < 0) run.first = i;
+                    run.last = i;
+                    run.count++;
+                }
+            }
+            std::vector<std::pair<int, std::string>> byteOrder;
+            for (const auto& kv : byteRuns)
+                if (kv.second.count >= 3)
+                    byteOrder.push_back({kv.second.count, kv.first});
+            std::sort(byteOrder.begin(), byteOrder.end(),
+                      [](const auto& a, const auto& b) {
+                          if (a.first != b.first) return a.first > b.first;
+                          return a.second < b.second;
+                      });
+            for (const auto& ord : byteOrder) {
+                const std::string& slot = ord.second;
+                const LoadRun run = byteRuns[slot];
+                const int startIdx = run.first;
+                const int endIdx = run.last;
+                int firstDef = block.insts[(size_t)startIdx].defs[0];
+                if (firstDef < 0 || firstDef >= nv) continue;
+                ir::Reg common = assignment[(size_t)firstDef];
+                if (common != ir::Reg::A && common != ir::Reg::B &&
+                    common != ir::Reg::C && common != ir::Reg::D &&
+                    common != ir::Reg::E && common != ir::Reg::H &&
+                    common != ir::Reg::L)
+                    continue;
+                bool rangeOk = true;
+                uint32_t rangeWrites = 0;
+                for (int i = startIdx; i <= endIdx && rangeOk; ++i) {
+                    const ir::Inst& in = block.insts[(size_t)i];
+                    std::string mentioned;
+                    bool isLoad = false;
+                    if (in.op == ir::Op::Init8Operand &&
+                        in.defs.size() == 1 && in.uses.empty() &&
+                        privateTempOperand(in.operand, mentioned) &&
+                        mentioned == slot) {
+                        isLoad = true;
+                        if (in.defs[0] < 0 || in.defs[0] >= nv ||
+                            assignment[(size_t)in.defs[0]] != common)
+                            rangeOk = false;
+                    }
+                    if (isLoad) continue;
+                    bool mentionsSlot = false;
+                    if (privateTempOperand(in.operand, mentioned) &&
+                        mentioned == slot)
+                        mentionsSlot = true;
+                    if (privateTempOperand(in.operand2, mentioned) &&
+                        mentioned == slot)
+                        mentionsSlot = true;
+                    if (mentionsSlot) {
+                        rangeOk = false;
+                        break;
+                    }
+                    rangeWrites |= writesForRange(in);
+                    if (in.op == ir::Op::Call ||
+                        in.op == ir::Op::CallIndirectBC ||
+                        in.op == ir::Op::AsmBlock)
+                        rangeWrites |= allOrdMask;
+                }
+                if (!rangeOk) continue;
+                uint32_t startBoundary = 0;
+                for (int v = 0; v < nv; ++v)
+                    if (liveBefore[(size_t)startIdx][(size_t)v])
+                        startBoundary |=
+                            physicalRegMask(assignment[(size_t)v]);
+                if ((startBoundary & physicalRegMask(common)) != 0)
+                    continue;
+                if (common != ir::Reg::A &&
+                    (startBoundary & (1u << (int)ir::Reg::A)) != 0)
+                    continue;
+                if ((rangeWrites & physicalRegMask(common)) != 0)
+                    continue;
+                const int promoted = (int)function.vregs.size();
+                ir::VReg pv;
+                pv.width = 1;
+                function.vregs.push_back(pv);
+                assignment.push_back(common);
+                std::vector<ir::Inst> out;
+                out.reserve(block.insts.size() + 1);
+                for (int i = 0; i < n; ++i) {
+                    ir::Inst& in = block.insts[(size_t)i];
+                    if (i == startIdx) {
+                        ir::Inst initial;
+                        initial.op = ir::Op::Init8Operand;
+                        initial.defs.push_back(promoted);
+                        initial.operand = "(" + slot + ")";
+                        initial.forced.push_back({promoted, common});
+                        out.push_back(std::move(initial));
+                    }
+                    if (i >= startIdx && i <= endIdx &&
+                        in.op == ir::Op::Init8Operand &&
+                        in.defs.size() == 1 && in.uses.empty()) {
+                        std::string s;
+                        if (privateTempOperand(in.operand, s) &&
+                            s == slot &&
+                            in.defs[0] >= 0 && in.defs[0] < nv &&
+                            assignment[(size_t)in.defs[0]] == common) {
+                            ir::Inst mv;
+                            mv.op = ir::Op::Move8;
+                            mv.uses.push_back(promoted);
+                            mv.defs.push_back(in.defs[0]);
+                            out.push_back(std::move(mv));
+                            continue;
+                        }
+                    }
+                    out.push_back(std::move(in));
+                }
+                block.insts = std::move(out);
+                changed = true;
+                promotedHere = true;
+                break;
+            }
+        }
+        (void)promotedHere;
+    }
+    return changed;
+}
+
+// The loop-counter PUSH/POP transform is speculative: it only pays off when
+// the allocator actually uses B or C for some non-counter value inside the
+// loop.  After colouring we know that answer.  If the body uses neither byte
+// (and contains no calls/inline asm that could clobber BC), replace the
+// save/restore pair with the original DJNZ and remove the otherwise useless
+// stack traffic.
+static bool pruneUnusedCounterSaves(
+    ir::Function& function, const std::vector<ir::Reg>& assignment) {
+    const int nb = (int)function.blocks.size();
+    const int nv = (int)function.vregs.size();
+    if ((int)assignment.size() != nv) return false;
+    const uint32_t bcBits =
+        (1u << (int)ir::Reg::B) | (1u << (int)ir::Reg::C);
+    bool changed = false;
+    for (int bi = 0; bi < nb; ++bi) {
+        auto& insts = function.blocks[(size_t)bi].insts;
+        if (insts.empty() || insts.front().op != ir::Op::PushBC ||
+            insts.front().uses.size() != 2)
+            continue;
+        int vb = insts.front().uses[0];
+        int vc = insts.front().uses[1];
+        if (vb < 0 || vb >= nv || vc < 0 || vc >= nv)
+            continue;
+        if (assignment[(size_t)vb] != ir::Reg::B ||
+            assignment[(size_t)vc] != ir::Reg::C)
+            continue;
+        int popBlock = -1;
+        int popIndex = -1;
+        int popCount = 0;
+        for (int b = 0; b < nb; ++b) {
+            auto& list = function.blocks[(size_t)b].insts;
+            for (size_t i = 0; i < list.size(); ++i) {
+                if (list[i].op == ir::Op::PopBCDjnz &&
+                    list[i].targetBlock == bi) {
+                    popBlock = b;
+                    popIndex = (int)i;
+                    ++popCount;
+                }
+            }
+        }
+        if (popCount != 1) continue;
+        std::vector<int> work{bi};
+        std::vector<char> seen((size_t)nb, 0);
+        bool usesBC = false;
+        bool unsafe = false;
+        while (!work.empty() && !usesBC && !unsafe) {
+            int b = work.back();
+            work.pop_back();
+            if (b < 0 || b >= nb || seen[(size_t)b]) continue;
+            seen[(size_t)b] = 1;
+            auto& list = function.blocks[(size_t)b].insts;
+            bool isStep = false;
+            for (const ir::Inst& in : list)
+                if (in.op == ir::Op::PopBCDjnz) isStep = true;
+            if (isStep) continue;
+            for (const ir::Inst& in : list) {
+                if (in.op == ir::Op::PushBC ||
+                    in.op == ir::Op::PopBCDjnz)
+                    continue;
+                if (in.op == ir::Op::Call ||
+                    in.op == ir::Op::CallIndirectBC ||
+                    in.op == ir::Op::AsmBlock) {
+                    unsafe = true;
+                    break;
+                }
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv &&
+                        (physicalRegMask(assignment[(size_t)v]) & bcBits)) {
+                        usesBC = true;
+                        break;
+                    }
+                if (usesBC) break;
+                for (int v : in.defs)
+                    if (v >= 0 && v < nv &&
+                        (physicalRegMask(assignment[(size_t)v]) & bcBits)) {
+                        usesBC = true;
+                        break;
+                    }
+                if (usesBC) break;
+            }
+            if (isStep || usesBC || unsafe) continue;
+            for (int s : function.blocks[(size_t)b].succ)
+                work.push_back(s);
+        }
+        if (usesBC || unsafe) continue;
+        ir::Inst dj;
+        dj.op = ir::Op::Djnz;
+        dj.uses = {vb};
+        dj.targetBlock = bi;
+        if (popBlock < 0 || popIndex < 0) continue;
+        function.blocks[(size_t)popBlock].insts[(size_t)popIndex] =
+            std::move(dj);
+        insts.erase(insts.begin());
+        changed = true;
     }
     return changed;
 }
@@ -5514,39 +6120,32 @@ bool CodeGen::foldImm16Moves(ir::Function& function) {
 // afterwards, so the pointer's constant additions can use the short
 // ld de,K; add/sbc hl,de forms.
 bool CodeGen::foldHotPairClobberSave(ir::Function& function) {
-    const int nv = (int)function.vregs.size();
-    if (nv == 0 || function.blocks.empty()) return true;
-    std::vector<int> hot((size_t)nv, 0);
+    const int initialNv = (int)function.vregs.size();
+    if (initialNv == 0 || function.blocks.empty()) return true;
+    std::vector<int> hot((size_t)initialNv, 0);
     for (const ir::Block& b : function.blocks)
         for (const ir::Inst& in : b.insts)
             if (in.op == ir::Op::Add16Imm ||
                 in.op == ir::Op::Sub16Imm) {
                 for (int v : in.uses)
-                    if (v >= 0 && v < nv) hot[(size_t)v]++;
+                    if (v >= 0 && v < initialNv) hot[(size_t)v]++;
                 for (int v : in.defs)
-                    if (v >= 0 && v < nv) hot[(size_t)v]++;
+                    if (v >= 0 && v < initialNv) hot[(size_t)v]++;
             }
-    int vtop = -1;
-    for (int v = 0; v < nv; ++v) {
-        if (function.vregs[(size_t)v].width != 2) continue;
-        if (hot[(size_t)v] < 2) continue;
-        if (vtop < 0 || hot[(size_t)v] > hot[(size_t)vtop]) vtop = v;
-    }
-    if (vtop < 0) return true;
-    std::vector<std::vector<char>> liveIn, liveOut;
-    computeVRegLiveness(function, liveIn, liveOut);
+    std::vector<int> candidates;
+    for (int v = 0; v < initialNv; ++v)
+        if (function.vregs[(size_t)v].width == 2 &&
+            hot[(size_t)v] >= 2)
+            candidates.push_back(v);
+    std::sort(candidates.begin(), candidates.end(),
+              [&](int a, int b) { return hot[(size_t)a] > hot[(size_t)b]; });
+    if (candidates.empty()) return true;
     const uint32_t hlMask = physicalRegMask(ir::Reg::HL);
-    auto refsTop = [&](const ir::Inst& in) {
-        for (int v : in.uses)
-            if (v == vtop) return true;
-        for (int v : in.defs)
-            if (v == vtop) return true;
-        return false;
-    };
     auto boundary = [](const ir::Inst& in) {
         switch (in.op) {
             case ir::Op::PushBC:
             case ir::Op::PopBCDjnz:
+            case ir::Op::Exchange16:
             case ir::Op::Call:
             case ir::Op::CallIndirectBC:
             case ir::Op::AsmBlock:
@@ -5571,80 +6170,291 @@ bool CodeGen::foldHotPairClobberSave(ir::Function& function) {
                 return false;
         }
     };
-    bool changed = false;
-    for (ir::Block& block : function.blocks) {
-        std::vector<ir::Inst> orig =
-            std::move(block.insts);
-        if (orig.empty()) {
-            block.insts.clear();
-            continue;
+    for (int vtop : candidates) {
+        const int nv = (int)function.vregs.size();
+        std::vector<std::vector<char>> liveIn, liveOut;
+        computeVRegLiveness(function, liveIn, liveOut);
+        // Two different hot vregs can both live in HL only if their live
+        // ranges do not overlap.  Previous candidates already forced HL; if
+        // such a value is live at the same point, leave this candidate to the
+        // normal allocator.
+        std::vector<int> forcedHL;
+        for (const ir::Block& b : function.blocks)
+            for (const ir::Inst& in : b.insts)
+                for (const auto& f : in.forced)
+                    if (f.second == ir::Reg::HL && f.first >= 0 &&
+                        f.first < nv && f.first != vtop)
+                        forcedHL.push_back(f.first);
+        bool overlap = false;
+        for (int p : forcedHL) {
+            for (int bi = 0; bi < (int)function.blocks.size() && !overlap;
+                 ++bi) {
+                std::vector<char> live = liveOut[(size_t)bi];
+                if (live[(size_t)vtop] && live[(size_t)p]) overlap = true;
+                const auto& list = function.blocks[(size_t)bi].insts;
+                for (int ii = (int)list.size() - 1; ii >= 0 && !overlap;
+                     --ii) {
+                    const ir::Inst& in = list[(size_t)ii];
+                    for (int v : in.defs)
+                        if (v >= 0 && v < nv) live[(size_t)v] = 0;
+                    for (int v : in.uses)
+                        if (v >= 0 && v < nv) live[(size_t)v] = 1;
+                    if (live[(size_t)vtop] && live[(size_t)p])
+                        overlap = true;
+                }
+            }
+            if (overlap) break;
         }
-        // liveBefore[i] is the set of vregs live just before orig[i].
-        std::vector<std::vector<char>> liveBefore(
-            orig.size() + 1, std::vector<char>((size_t)nv, 0));
-        std::vector<char> live = liveOut[(size_t)(&block - &function.blocks[0])];
-        liveBefore[orig.size()] = live;
-        for (int i = (int)orig.size() - 1; i >= 0; --i) {
-            const ir::Inst& in = orig[(size_t)i];
-            for (int v : in.defs)
-                if (v >= 0 && v < nv) live[(size_t)v] = 0;
-            for (int v : in.uses)
-                if (v >= 0 && v < nv) live[(size_t)v] = 1;
-            liveBefore[(size_t)i] = live;
-        }
-        std::vector<ir::Inst> out;
-        size_t i = 0;
-        while (i < orig.size()) {
-            if (refsTop(orig[i]) || boundary(orig[i])) {
-                out.push_back(orig[i]);
-                ++i;
+        if (overlap) continue;
+        for (int bi = 0; bi < (int)function.blocks.size(); ++bi) {
+            ir::Block& block = function.blocks[(size_t)bi];
+            std::vector<ir::Inst> orig = std::move(block.insts);
+            if (orig.empty()) {
+                block.insts.clear();
                 continue;
             }
-            size_t j = i;
-            bool clobbersHL = false;
-            while (j < orig.size() && !refsTop(orig[j]) &&
-                   !boundary(orig[j])) {
-                if (ir::clobberMask(orig[j]) & hlMask)
-                    clobbersHL = true;
-                ++j;
+            std::vector<std::vector<char>> liveBefore(
+                orig.size() + 1, std::vector<char>((size_t)nv, 0));
+            std::vector<char> live = liveOut[(size_t)bi];
+            liveBefore[orig.size()] = live;
+            for (int i = (int)orig.size() - 1; i >= 0; --i) {
+                const ir::Inst& in = orig[(size_t)i];
+                for (int v : in.defs)
+                    if (v >= 0 && v < nv) live[(size_t)v] = 0;
+                for (int v : in.uses)
+                    if (v >= 0 && v < nv) live[(size_t)v] = 1;
+                liveBefore[(size_t)i] = live;
             }
-            bool liveAcross =
-                liveBefore[i][(size_t)vtop] &&
-                liveBefore[j][(size_t)vtop];
-            if (!clobbersHL || !liveAcross ||
-                (j == orig.size() && i == 0)) {
+            auto refsTop = [&](const ir::Inst& in) {
+                for (int v : in.uses)
+                    if (v == vtop) return true;
+                for (int v : in.defs)
+                    if (v == vtop) return true;
+                return false;
+            };
+            std::vector<ir::Inst> out;
+            size_t i = 0;
+            while (i < orig.size()) {
+                if (refsTop(orig[i]) || boundary(orig[i])) {
+                    out.push_back(orig[i]);
+                    ++i;
+                    continue;
+                }
+                size_t j = i;
+                bool clobbersHL = false;
+                while (j < orig.size() && !refsTop(orig[j]) &&
+                       !boundary(orig[j])) {
+                    if (ir::clobberMask(orig[j]) & hlMask)
+                        clobbersHL = true;
+                    ++j;
+                }
+                bool liveAcross =
+                    liveBefore[i][(size_t)vtop] &&
+                    liveBefore[j][(size_t)vtop];
+                if (!clobbersHL || !liveAcross ||
+                    (j == orig.size() && i == 0)) {
+                    for (size_t k = i; k < j; ++k)
+                        out.push_back(std::move(orig[k]));
+                    i = j;
+                    continue;
+                }
+                ir::VReg sv;
+                sv.width = 2;
+                int saved = (int)function.vregs.size();
+                function.vregs.push_back(sv);
+                ir::Inst save;
+                save.op = ir::Op::Exchange16;
+                save.uses.push_back(vtop);
+                save.defs.push_back(saved);
+                save.forced.push_back({vtop, ir::Reg::HL});
+                save.forced.push_back({saved, ir::Reg::DE});
+                out.push_back(std::move(save));
                 for (size_t k = i; k < j; ++k)
                     out.push_back(std::move(orig[k]));
+                ir::Inst restore;
+                restore.op = ir::Op::Exchange16;
+                restore.uses.push_back(saved);
+                restore.defs.push_back(vtop);
+                restore.forced.push_back({saved, ir::Reg::DE});
+                restore.forced.push_back({vtop, ir::Reg::HL});
+                out.push_back(std::move(restore));
                 i = j;
+            }
+            block.insts = std::move(out);
+        }
+    }
+    return true;
+}
+
+// Parameter slots (__c8_p_*) are compiler-owned globals.  A callee never
+// writes its own incoming parameter slots; nested calls may write the slots
+// of other functions, so a direct call invalidates every parameter value
+// except the callee's own argument slots.  This makes it possible to keep a
+// small available-constant map per block across calls and drop a repeated
+// store of the same constant.  show_help in mword repeats an attribute-slot
+// store before each draw_str call and is the main beneficiary.
+bool CodeGen::foldCallArgStores(ir::Function& function) {
+    auto paramSlot = [](const std::string& operand, std::string& slot) {
+        if (operand.size() < 4 || operand.front() != '(' ||
+            operand.back() != ')')
+            return false;
+        std::string inner = operand.substr(1, operand.size() - 2);
+        if (inner.rfind("__c8_p_", 0) != 0) return false;
+        slot = std::move(inner);
+        return true;
+    };
+    const int nv = (int)function.vregs.size();
+    std::vector<int> defCount((size_t)nv, 0);
+    std::vector<char> constWidth((size_t)nv, 0);
+    std::vector<int64_t> constValue((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks) {
+        for (const ir::Inst& in : b.insts) {
+            for (int d : in.defs)
+                if (d >= 0 && d < nv) defCount[(size_t)d]++;
+            if ((in.op == ir::Op::Init8Const ||
+                 in.op == ir::Op::Init16Const) &&
+                in.defs.size() == 1 && in.defs[0] >= 0 &&
+                in.defs[0] < nv) {
+                int d = in.defs[0];
+                constWidth[(size_t)d] =
+                    in.op == ir::Op::Init8Const ? 1 : 2;
+                constValue[(size_t)d] = in.imm;
+            }
+        }
+    }
+    auto storeValue = [&](const ir::Inst& in, int width,
+                          int64_t& value) {
+        if (in.op == ir::Op::Store8OperandImm ||
+            in.op == ir::Op::Store16OperandImm) {
+            value = in.imm;
+            return true;
+        }
+        if (in.uses.size() != 1) return false;
+        int v = in.uses[0];
+        if (v < 0 || v >= nv || defCount[(size_t)v] != 1 ||
+            constWidth[(size_t)v] != width)
+            return false;
+        value = constValue[(size_t)v];
+        if (width == 1) value &= 0xFF;
+        return true;
+    };
+    using State = std::unordered_map<std::string, int64_t>;
+    auto transfer = [&](int bi, const State& start, State* outState,
+                        std::vector<char>* erase) {
+        State cur = start;
+        auto& list = function.blocks[(size_t)bi].insts;
+        for (size_t i = 0; i < list.size(); ++i) {
+            const ir::Inst& in = list[i];
+            std::string slot;
+            bool isStore8 = in.op == ir::Op::Store8Operand ||
+                            in.op == ir::Op::Store8OperandImm;
+            bool isStore16 = in.op == ir::Op::Store16Operand ||
+                             in.op == ir::Op::Store16OperandImm;
+            if ((isStore8 || isStore16) &&
+                paramSlot(in.operand, slot)) {
+                int width = isStore16 ? 2 : 1;
+                int64_t value = 0;
+                if (storeValue(in, width, value)) {
+                    if (erase) {
+                        auto it = cur.find(slot);
+                        if (it != cur.end() && it->second == value)
+                            (*erase)[i] = 1;
+                    }
+                    cur[slot] = value;
+                } else {
+                    cur.erase(slot);
+                }
                 continue;
             }
-            ir::VReg sv;
-            sv.width = 2;
-            int saved = (int)function.vregs.size();
-            function.vregs.push_back(sv);
-            ir::Inst save;
-            save.op = ir::Op::Exchange16;
-            save.uses.push_back(vtop);
-            save.defs.push_back(saved);
-            save.forced.push_back({vtop, ir::Reg::HL});
-            save.forced.push_back({saved, ir::Reg::DE});
-            out.push_back(std::move(save));
-            for (size_t k = i; k < j; ++k)
-                out.push_back(std::move(orig[k]));
-            ir::Inst restore;
-            restore.op = ir::Op::Exchange16;
-            restore.uses.push_back(saved);
-            restore.defs.push_back(vtop);
-            restore.forced.push_back({saved, ir::Reg::DE});
-            restore.forced.push_back({vtop, ir::Reg::HL});
-            out.push_back(std::move(restore));
-            changed = true;
-            i = j;
+            if (in.op == ir::Op::Call) {
+                std::string callee;
+                if (in.operand.rfind("__c8_f_", 0) == 0)
+                    callee = in.operand.substr(7);
+                if (callee.empty()) {
+                    cur.clear();
+                } else {
+                    const std::string prefix =
+                        "__c8_p_" + callee + "_";
+                    for (auto it = cur.begin(); it != cur.end();) {
+                        if (it->first.rfind(prefix, 0) != 0)
+                            it = cur.erase(it);
+                        else
+                            ++it;
+                    }
+                }
+                continue;
+            }
+            if (in.op == ir::Op::CallIndirectBC ||
+                in.op == ir::Op::AsmBlock) {
+                cur.clear();
+                continue;
+            }
+            // Any non-load use of a parameter slot in operand position
+            // invalidates its known value conservatively.
+            if (paramSlot(in.operand, slot) &&
+                in.op != ir::Op::Init8Operand &&
+                in.op != ir::Op::Init16Operand)
+                cur.erase(slot);
+            if (paramSlot(in.operand2, slot))
+                cur.erase(slot);
         }
-        block.insts = std::move(out);
+        if (outState) *outState = std::move(cur);
+    };
+    const int nb = (int)function.blocks.size();
+    std::vector<std::vector<int>> preds((size_t)nb);
+    for (int bi = 0; bi < nb; ++bi)
+        for (int s : function.blocks[(size_t)bi].succ)
+            if (s >= 0 && s < nb) preds[(size_t)s].push_back(bi);
+    std::vector<State> in((size_t)nb), out((size_t)nb);
+    bool adjust = true;
+    while (adjust) {
+        adjust = false;
+        for (int bi = 0; bi < nb; ++bi) {
+            State cur;
+            if (!preds[(size_t)bi].empty()) {
+                cur = out[(size_t)preds[(size_t)bi][0]];
+                for (size_t k = 1; k < preds[(size_t)bi].size(); ++k) {
+                    const State& other =
+                        out[(size_t)preds[(size_t)bi][k]];
+                    for (auto it = cur.begin(); it != cur.end();) {
+                        auto ot = other.find(it->first);
+                        if (ot == other.end() ||
+                            ot->second != it->second)
+                            it = cur.erase(it);
+                        else
+                            ++it;
+                    }
+                }
+            }
+            State next;
+            transfer(bi, cur, &next, nullptr);
+            if (cur != in[(size_t)bi] || next != out[(size_t)bi]) {
+                in[(size_t)bi] = std::move(cur);
+                out[(size_t)bi] = std::move(next);
+                adjust = true;
+            }
+        }
     }
-    (void)changed;
-    return true;
+    bool changed = false;
+    for (int bi = 0; bi < nb; ++bi) {
+        auto& list = function.blocks[(size_t)bi].insts;
+        std::vector<char> erase(list.size(), 0);
+        transfer(bi, in[(size_t)bi], nullptr, &erase);
+        bool any = false;
+        for (char e : erase) any |= (e != 0);
+        if (!any) continue;
+        std::vector<ir::Inst> outList;
+        outList.reserve(list.size());
+        for (size_t i = 0; i < list.size(); ++i) {
+            if (erase[i]) {
+                changed = true;
+                continue;
+            }
+            outList.push_back(std::move(list[i]));
+        }
+        list = std::move(outList);
+    }
+    return changed;
 }
 
 // A private compiler temporary used only by an adjacent store/load pair is a
@@ -5702,6 +6512,149 @@ bool CodeGen::foldTempCopyForward(ir::Function& function) {
     return true;
 }
 
+// Approximate T-state cost of one emitted Z80 instruction.  This is used only
+// for compiler choices (which spill strategy / whether an IX variant is worth
+// its prefix overhead), never for exact timing.  Branch cost uses the taken
+// case; that is the common case in the tight loops this pass cares about.
+static int z80CycleEstimate(const std::string& raw) {
+    std::string s = raw;
+    auto trim = [](std::string t) {
+        size_t a = t.find_first_not_of(" \t");
+        if (a == std::string::npos) return std::string();
+        size_t b = t.find_last_not_of(" \t");
+        return t.substr(a, b - a + 1);
+    };
+    s = trim(s);
+    if (s.empty()) return 0;
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z') c = (char)(c - 'A' + 'a');
+    size_t sp = s.find(' ');
+    std::string mn = sp == std::string::npos ? s : s.substr(0, sp);
+    std::string op = sp == std::string::npos ? std::string()
+                                             : trim(s.substr(sp + 1));
+    auto isPair = [](const std::string& x) {
+        return x == "bc" || x == "de" || x == "hl" || x == "sp" ||
+               x == "ix" || x == "iy" || x == "af";
+    };
+    auto isByteReg = [](const std::string& x) {
+        return x == "a" || x == "b" || x == "c" || x == "d" ||
+               x == "e" || x == "h" || x == "l";
+    };
+    auto isImm = [&](const std::string& x) {
+        return !x.empty() && x[0] != '(' && x != "bc" && x != "de" &&
+               x != "hl" && x != "sp" && x != "ix" && x != "iy" &&
+               x != "af" && !isByteReg(x);
+    };
+    if (mn == "ld") {
+        size_t comma = op.find(',');
+        if (comma == std::string::npos) return 8;
+        std::string dst = trim(op.substr(0, comma));
+        std::string src = trim(op.substr(comma + 1));
+        bool usesIX = op.find("ix") != std::string::npos ||
+                      op.find("iy") != std::string::npos;
+        bool dstMem = dst.find('(') != std::string::npos;
+        bool srcMem = src.find('(') != std::string::npos;
+        if (usesIX) {
+            if (srcMem && src != "(ix)" && src != "(iy)") return 20;
+            if (dstMem && (isPair(dst) || src == "sp" || src == "hl"))
+                return 20;
+            return 19;
+        }
+        if (srcMem) {
+            if (src == "(hl)" || src == "(bc)" || src == "(de)")
+                return isPair(dst) ? 20 : 7;
+            if (isPair(dst)) return dst == "hl" ? 16 : 20;
+            return 13;  // ld r,(nn)
+        }
+        if (dstMem) {
+            if (dst == "(hl)" || dst == "(bc)" || dst == "(de)")
+                return isByteReg(src) ? 7 : 10;
+            if (isPair(src)) return src == "hl" ? 16 : 20;
+            return 13;  // ld (nn),r
+        }
+        if (dst == "sp") {
+            if (src == "hl" || src == "ix" || src == "iy") return 6;
+            return 10;
+        }
+        if (dst == "ix" || dst == "iy" || dst == "bc" || dst == "de" ||
+            dst == "hl")
+            return isPair(src) ? 8 : 10;
+        if (src == "ixh" || src == "ixl" || src == "iyh" ||
+            src == "iyl" || dst == "ixh" || dst == "ixl" ||
+            dst == "iyh" || dst == "iyl")
+            return 8;
+        if (isByteReg(dst) && isByteReg(src)) return 4;
+        if (isByteReg(dst) && isImm(src)) return 7;
+        return 8;
+    }
+    if (mn == "push")
+        return (op == "ix" || op == "iy") ? 15 : 11;
+    if (mn == "pop")
+        return (op == "ix" || op == "iy") ? 14 : 10;
+    if (mn == "call") return 17;
+    if (mn == "ret") return op.empty() ? 10 : 11;
+    if (mn == "jp") return 10;
+    if (mn == "jr") return 12;
+    if (mn == "djnz") return 13;
+    if (mn == "ex")
+        return (op == "(sp),hl" || op == "(sp),ix" || op == "(sp),iy")
+                   ? 19
+                   : 4;
+    if (mn == "inc" || mn == "dec") {
+        if (op.find("ix") != std::string::npos ||
+            op.find("iy") != std::string::npos)
+            return 23;
+        if (op.find("(hl)") != std::string::npos) return 11;
+        return isPair(op) ? 6 : 4;
+    }
+    if (mn == "add" || mn == "adc" || mn == "sbc" || mn == "sub" ||
+        mn == "and" || mn == "xor" || mn == "or" || mn == "cp") {
+        if (op.rfind("hl,", 0) == 0 || op.rfind("ix,", 0) == 0 ||
+            op.rfind("iy,", 0) == 0) {
+            if (op.rfind("ix,", 0) == 0 || op.rfind("iy,", 0) == 0)
+                return 15;
+            if (mn == "adc" || mn == "sbc") return 15;
+            if (op == "hl,hl") return 11;
+            return 11;
+        }
+        if (op.find("ix") != std::string::npos ||
+            op.find("iy") != std::string::npos)
+            return 19;
+        if (op.find("(hl)") != std::string::npos) return 7;
+        return isImm(op) && op != "a" ? 7 : 4;
+    }
+    if (mn == "neg") return 8;
+    if (mn == "sla" || mn == "sra" || mn == "srl" || mn == "sll" ||
+        mn == "swap" || mn == "rr" || mn == "rl" || mn == "rrc" ||
+        mn == "rlc") {
+        if (op.find("ix") != std::string::npos ||
+            op.find("iy") != std::string::npos)
+            return 23;
+        if (op.find("(hl)") != std::string::npos) return 15;
+        return 8;
+    }
+    if (mn == "bit" || mn == "res" || mn == "set") {
+        if (op.find("ix") != std::string::npos ||
+            op.find("iy") != std::string::npos)
+            return 20;
+        if (op.find("(hl)") != std::string::npos) return 12;
+        return 8;
+    }
+    if (mn == "ldir" || mn == "lddr" || mn == "cpir" || mn == "cpdr" ||
+        mn == "inir" || mn == "otir")
+        return 21;
+    if (mn == "ldi" || mn == "ldd" || mn == "cpi" || mn == "cpd")
+        return 16;
+    if (mn == "in" || mn == "out") return 11;
+    if (mn == "rst") return 11;
+    if (mn == "exx" || mn == "nop" || mn == "halt" || mn == "di" ||
+        mn == "ei" || mn == "cpl" || mn == "ccf" || mn == "scf")
+        return 4;
+    if (mn == "rla" || mn == "rlca" || mn == "rra" || mn == "rrca")
+        return 4;
+    return 8;
+}
+
 bool CodeGen::allocateIRWithSpills(ir::Function& function,
                                    std::vector<ir::Reg>& assignment) {
     size_t tempsBefore = temps_.size();
@@ -5754,6 +6707,12 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             temps_.resize(tempsBefore);
             return false;
         }
+        if (foldCallArgStores(function)) {
+            if (!foldIRConstants(function)) {
+                temps_.resize(tempsBefore);
+                return false;
+            }
+        }
         if (!foldIncDecBranches(function)) {
             temps_.resize(tempsBefore);
             return false;
@@ -5794,11 +6753,29 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
     bool ixWasReserved = (function.reserved & ixBit) != 0;
     bool tryWithoutIX = opts_.optimize2 && !ixWasReserved;
     if (tryWithoutIX) function.reserved |= ixBit;
+    auto runLateCleanupAndRecolor =
+        [&](ir::Function& fn, std::vector<ir::Reg>& assign) {
+            for (int round = 0; round < 3; ++round) {
+                bool changed = false;
+                changed |= foldAssignedTempReloads(fn, assign);
+                if (currentFunc_ == "main")
+                    changed |= foldAssignedPairExchanges(fn, assign);
+                changed |= pruneUnusedCounterSaves(fn, assign);
+                changed |= foldDeadTempStores(fn);
+                changed |= promoteSpilledPairsInBlocks(fn, assign);
+                if (!changed || round == 2) break;
+                // Late cleanup removed instructions and may have freed a
+                // register or split a live range.  Re-run the colourer on the
+                // simplified IR.  The promoted block-local values carry
+                // forced hints, so this cannot undo the new local lifetimes.
+                std::vector<ir::Reg> recolored;
+                if (!ir::allocate(fn, recolored, opts_.optimize)) break;
+                assign = std::move(recolored);
+            }
+        };
     if (ir::allocate(function, assignment, opts_.optimize)) {
         if (opts_.optimize) {
-            foldAssignedTempReloads(function, assignment);
-            if (currentFunc_ == "main")
-                foldAssignedPairExchanges(function, assignment);
+            runLateCleanupAndRecolor(function, assignment);
             compactUnusedVRegs(function, assignment);
             markImm16PairScratch(function, assignment);
         }
@@ -5808,9 +6785,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
         function.reserved &= ~ixBit;
         if (ir::allocate(function, assignment, opts_.optimize)) {
             if (opts_.optimize) {
-                foldAssignedTempReloads(function, assignment);
-                if (currentFunc_ == "main")
-                    foldAssignedPairExchanges(function, assignment);
+                runLateCleanupAndRecolor(function, assignment);
                 compactUnusedVRegs(function, assignment);
                 markImm16PairScratch(function, assignment);
             }
@@ -5949,6 +6924,11 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
     };
     while (true) {
         if (ir::allocate(fn, assign, opts_.optimize)) {
+            if (opts_.optimize)
+                pruneUnusedCounterSaves(fn, assign);
+            foldDeadTempStores(fn);
+            if (opts_.optimize)
+                promoteSpilledPairsInBlocks(fn, assign);
             compactUnusedVRegs(fn, assign);
             if (opts_.optimize)
                 markImm16PairScratch(fn, assign);
@@ -6154,7 +7134,8 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
     if (oldOk && newOk) {
         auto optimizedBodyBytes =
             [&](const ir::Function& fn,
-                const std::vector<ir::Reg>& assign) -> long long {
+                const std::vector<ir::Reg>& assign)
+                -> std::pair<long long, long long> {
                 const size_t outStart = out_.size();
                 const int labelStart = labelCounter_;
                 const bool ixStart = usesIX_;
@@ -6164,7 +7145,45 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
                 out_.resize(outStart);
                 labelCounter_ = labelStart;
                 usesIX_ = ixStart;
-                if (!ok) return (long long)1 << 60;
+                if (!ok)
+                    return std::make_pair((long long)1 << 60,
+                                          (long long)1 << 60);
+                // Score the unpeepholed emitted body by block weight and
+                // Z80 T-states.  Labels for IR blocks were allocated in block
+                // order, so labelStart + block index maps them back to the
+                // loop-depth weights computed above.  Peepholes are already
+                // reflected in the byte score below; the cycle score has to
+                // reflect allocation choices before those rewrites.
+                long long cycles = 0;
+                int currentWeight = 1;
+                const std::string blockPrefix =
+                    "__c8_L_" + currentFunc_ + "_ir_";
+                for (const AsmLine& line : probe) {
+                    std::string text = line.text;
+                    size_t a = text.find_first_not_of(" \t");
+                    if (a == std::string::npos) continue;
+                    size_t b = text.find_last_not_of(" \t");
+                    text = text.substr(a, b - a + 1);
+                    if (!line.instruction) {
+                        if (text.size() >= 2 && text.back() == ':' &&
+                            text.rfind(blockPrefix, 0) == 0) {
+                            std::string num = text.substr(
+                                blockPrefix.size(),
+                                text.size() - 1 - blockPrefix.size());
+                            try {
+                                int id = std::stoi(num) - labelStart;
+                                if (id >= 0 &&
+                                    id < (int)blockWeight.size())
+                                    currentWeight =
+                                        blockWeight[(size_t)id];
+                            } catch (...) {
+                            }
+                        }
+                    } else {
+                        cycles += (long long)currentWeight *
+                                  z80CycleEstimate(text);
+                    }
+                }
                 if (opts_.optimize) {
                     OptimizeStats probeStats;
                     probe = optimizeAssembly(std::move(probe), probeStats,
@@ -6182,16 +7201,20 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
                     for (ir::Reg r : assign)
                         if (r == ir::Reg::IX) {
                             bytes += 4;  // push/pop ix in the wrapper
+                            cycles += 29;
                             break;
                         }
                 }
-                return bytes;
+                return std::make_pair(cycles, bytes);
             };
-        const long long oldBytes =
+        const std::pair<long long, long long> oldScore =
             optimizedBodyBytes(oldFn, oldAssign);
-        const long long newBytes =
+        const std::pair<long long, long long> newScore =
             optimizedBodyBytes(newFn, newAssign);
-        chooseNew = newBytes < oldBytes;
+        if (newScore.first != oldScore.first)
+            chooseNew = newScore.first < oldScore.first;
+        else
+            chooseNew = newScore.second < oldScore.second;
     }
     if (chooseNew) {
         temps_.insert(temps_.end(), newTemps.begin(), newTemps.end());
@@ -6205,9 +7228,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
         assignment = std::move(oldAssign);
     }
     if (opts_.optimize) {
-        foldAssignedTempReloads(function, assignment);
-        if (currentFunc_ == "main")
-            foldAssignedPairExchanges(function, assignment);
+        runLateCleanupAndRecolor(function, assignment);
         compactUnusedVRegs(function, assignment);
         markImm16PairScratch(function, assignment);
     }
@@ -10978,8 +11999,26 @@ void CodeGen::emitRuntimeAll() {
     // 16 x 16 -> low 16 bits.
     label("__c8_mul16");
     ins("ld (__c8_rt_mul_a), hl");
-    ins("ld hl, 0");
-    ins("ld b, 16");
+    if (opts_.optimize) {
+        // If the multiplier (DE) is a zero-extended byte, only its eight low
+        // bits can contribute.  The IR commutative pass puts a byte operand
+        // in DE when one is known; this quick path then avoids eight empty
+        // high-byte iterations.
+        ins("ld a, d");
+        ins("or a");
+        ins("ld hl, 0");
+        ins("ld b, 16");
+        ins("jr nz, __c8_mul16_loop");
+        // The loop consumes the multiplier from its high byte downward.  A
+        // zero high byte normally costs eight empty iterations, so move the
+        // low byte into D and skip them.
+        ins("ld d, e");
+        ins("ld e, 0");
+        ins("ld b, 8");
+    } else {
+        ins("ld hl, 0");
+        ins("ld b, 16");
+    }
     label("__c8_mul16_loop");
     ins("add hl, hl");
     ins("ex de, hl");

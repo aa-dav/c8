@@ -522,8 +522,14 @@ __c8_mul8_skip:
         ret
 __c8_mul16:
         ld (__c8_rt_mul_a), hl
+        ld a, d
+        or a
         ld hl, 0
         ld b, 16
+        jr nz, __c8_mul16_loop
+        ld d, e
+        ld e, 0
+        ld b, 8
 __c8_mul16_loop:
         add hl, hl
         ex de, hl

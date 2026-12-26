@@ -110,10 +110,10 @@ __c8_L_blit_shift3_ir_11:
         cp 4
         jr nc, __c8_L_blit_shift3_ir_13
         ld hl, (__c8_t_blit_shift3_1)
-        ld a, (hl)
+        ld d, (hl)
         inc hl
-        ld d, a
         ld (__c8_t_blit_shift3_1), hl
+        ld a, d
         add a, a
         add a, a
         add a, a
@@ -297,8 +297,6 @@ __c8_L_main_ir_29:
         ld hl, __c8_g_bitmap
         call __c8_f_checksum
         ld (__c8_g_out), a
-        ld a, 64
-        ld (__c8_p_checksum_count), a
         ld hl, __c8_g_bitmap+64
         call __c8_f_checksum
         ld (__c8_g_out+1), a

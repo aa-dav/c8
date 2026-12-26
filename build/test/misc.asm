@@ -110,8 +110,7 @@ __c8_L_main_ir_4:
         ld b, 0
         ld c, d
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         add a, b
         ld e, a

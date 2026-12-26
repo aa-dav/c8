@@ -386,21 +386,18 @@ __c8_L_loop_pointers_ir_41:
         ld hl, __c8_g_plane
         ld bc, 0
         add hl, bc
-        ld a, (hl)
-        ld d, a
+        ld d, (hl)
         ld hl, __c8_g_plane
         ld bc, 256
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, d
         add a, b
         ld d, a
         ld hl, __c8_g_plane
         ld bc, 1792
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, d
         add a, b
         pop bc

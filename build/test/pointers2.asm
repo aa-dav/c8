@@ -88,56 +88,49 @@ __c8_L_loop_pressure_ir_5:
         ld hl, __c8_g_loop_dst
         ld bc, 1
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         ld (__c8_t_loop_pressure_1), a
         ld hl, __c8_g_loop_dst
         ld bc, 8
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         ld (__c8_t_loop_pressure_1), a
         ld hl, __c8_g_loop_dst
         ld bc, 9
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         ld (__c8_t_loop_pressure_1), a
         ld hl, __c8_g_loop_dst
         ld bc, 16
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         ld (__c8_t_loop_pressure_1), a
         ld hl, __c8_g_loop_dst
         ld bc, 17
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         ld (__c8_t_loop_pressure_1), a
         ld hl, __c8_g_loop_dst
         ld bc, 24
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         ld (__c8_t_loop_pressure_1), a
         ld hl, __c8_g_loop_dst
         ld bc, 25
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_loop_pressure_1)
         add a, b
         pop bc

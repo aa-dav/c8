@@ -215,8 +215,7 @@ __c8_L_checksum_ir_19:
         jp nz, __c8_L_checksum_ir_20
         jp __c8_L_checksum_ir_21
 __c8_L_checksum_ir_20:
-        ld a, (hl)
-        ld d, a
+        ld d, (hl)
         ld a, c
         add a, d
         ld c, a

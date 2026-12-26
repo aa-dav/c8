@@ -140,8 +140,6 @@ __c8_f_main:
         xor a
         call __c8_f_choose
         ld (__c8_g_out), a
-        ld a, 9
-        ld (__c8_p_choose_b), a
         ld a, 1
         call __c8_f_choose
         ld (__c8_g_out+1), a
@@ -150,8 +148,6 @@ __c8_f_main:
         ld a, 3
         call __c8_f_max2
         ld (__c8_g_out+2), a
-        ld a, 5
-        ld (__c8_p_max2_b), a
         ld a, 8
         call __c8_f_max2
         ld (__c8_g_out+3), a
@@ -169,21 +165,15 @@ __c8_f_main:
         ld (__c8_p_nested_b), a
         call __c8_f_nested
         ld (__c8_g_out+7), a
-        xor a
-        ld (__c8_p_nested_c), a
-        ld (__c8_p_nested_b), a
         ld a, 1
         call __c8_f_nested
         ld (__c8_g_out+8), a
-        xor a
-        ld (__c8_p_nested_c), a
         ld a, 1
         ld (__c8_p_nested_b), a
         call __c8_f_nested
         ld (__c8_g_out+9), a
         ld a, 1
         ld (__c8_p_nested_c), a
-        ld (__c8_p_nested_b), a
         xor a
         call __c8_f_nested
         ld (__c8_g_out+10), a

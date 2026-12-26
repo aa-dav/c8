@@ -103,21 +103,18 @@ __c8_L_arrinit_ir_3:
         ld hl, __c8_l_arrinit_a_4
         ld bc, 0
         add hl, bc
-        ld a, (hl)
-        ld d, a
+        ld d, (hl)
         ld hl, __c8_l_arrinit_a_4
         ld bc, 1
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, d
         add a, b
         ld d, a
         ld hl, __c8_l_arrinit_a_4
         ld bc, 3
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, d
         add a, b
         pop bc

@@ -662,6 +662,65 @@ bool allocate(const Function& function, std::vector<Reg>& assignment,
         if (v >= 0 && v < nv && hint[(size_t)v] == Reg::None)
             hint[(size_t)v] = r;
     };
+    // A byte loaded from a pointer and immediately consumed by a single byte
+    // store is the canonical LD (ptr),A / STORE (ptr),A chain.  Prefer A for
+    // the loaded value: the alternative colour (for example B) forces an
+    // extra register move and often a callee-save push/pop around the loop,
+    // even though the direct LD r,(HL) form itself is shorter.
+    std::vector<int> byteUseCount((size_t)nv, 0);
+    std::vector<char> byteUseIsStoreOrBranch((size_t)nv, 1);
+    std::vector<int> byteDefOp((size_t)nv, -1);
+    for (const Block& b : function.blocks) {
+        for (const Inst& in : b.insts) {
+            for (int d : in.defs)
+                if (d >= 0 && d < nv)
+                    byteDefOp[(size_t)d] = (int)in.op;
+            for (int u : in.uses) {
+                if (u >= 0 && u < nv) {
+                    byteUseCount[(size_t)u]++;
+                    bool ok = in.op == Op::Store8Ptr ||
+                              in.op == Op::Store8PtrPostInc ||
+                              in.op == Op::Store8 ||
+                              in.op == Op::CmpBranch8 ||
+                              in.op == Op::CmpBranch8Imm ||
+                              in.op == Op::TruthBranch8 ||
+                              in.op == Op::SetArgA ||
+                              in.op == Op::Return8;
+                    if (!ok)
+                        byteUseIsStoreOrBranch[(size_t)u] = 0;
+                }
+            }
+        }
+    }
+    for (const Block& b : function.blocks) {
+        for (const Inst& in : b.insts) {
+            if ((in.op != Op::Load8Ptr &&
+                 in.op != Op::Load8PtrPostInc) ||
+                in.defs.size() != 1)
+                continue;
+            int d = in.defs[0];
+            if (d < 0 || d >= nv || byteUseCount[(size_t)d] == 0 ||
+                !byteUseIsStoreOrBranch[(size_t)d])
+                continue;
+            setHint(d, Reg::A);
+        }
+    }
+    for (const Block& b : function.blocks) {
+        for (const Inst& in : b.insts) {
+            if (in.op != Op::Move8 || in.defs.size() != 1 ||
+                in.uses.size() != 1)
+                continue;
+            int d = in.defs[0], s = in.uses[0];
+            if (d < 0 || d >= nv || s < 0 || s >= nv ||
+                byteUseCount[(size_t)d] == 0 ||
+                !byteUseIsStoreOrBranch[(size_t)d])
+                continue;
+            Op srcOp = (Op)byteDefOp[(size_t)s];
+            if (srcOp == Op::Load8 || srcOp == Op::Load8Ptr ||
+                srcOp == Op::Load8PtrPostInc)
+                setHint(d, Reg::A);
+        }
+    }
     std::vector<char> incrementedInPlace((size_t)nv, 0);
     for (const Block& b : function.blocks) {
         for (const Inst& in : b.insts) {
@@ -759,6 +818,16 @@ bool allocate(const Function& function, std::vector<Reg>& assignment,
                     if (in.uses.size() >= 1) setHint(in.uses[0], Reg::A);
                     if (in.uses.size() >= 2) setHint(in.uses[1], Reg::E);
                     defHint(Reg::A);
+                    break;
+                case Op::Shl16:
+                    if (optimize) {
+                        // add hl,hl is both the shortest shift and the natural
+                        // accumulator form.  Keeping the input and result in
+                        // HL avoids materialising a separate DE copy.
+                        if (in.uses.size() >= 1)
+                            setHint(in.uses[0], Reg::HL);
+                        defHint(Reg::HL);
+                    }
                     break;
                 case Op::Add16:
                 case Op::Sub16:

@@ -586,8 +586,6 @@ __c8_f_main:
         ld (__c8_g_out+35), a
         ld a, h
         ld (__c8_g_out+36), a
-        ld hl, 4660
-        ld (__c8_p_logicVal_b), hl
         xor a
         call __c8_f_logicVal
         ld a, l

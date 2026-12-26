@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 118
+        ld bc, 117
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -64,22 +64,22 @@ __c8_f_fill_arr:
         push de
         push bc
         ld a, (__c8_p_fill_arr_base)
-        ld b, a
+        ld (__c8_t_fill_arr_0), a
         inc hl
         ld (__c8_t_fill_arr_1), hl
-        ld c, 0
+        ld b, 0
 __c8_L_fill_arr_ir_6:
-        ld a, c
+        ld a, b
         cp 8
         jr nc, __c8_L_fill_arr_ir_8
         ld d, 0
-        ld e, c
+        ld e, b
         ld hl, (__c8_t_fill_arr_1)
         add hl, de
-        ld a, b
-        add a, c
+        ld a, (__c8_t_fill_arr_0)
+        add a, b
         ld (hl), a
-        inc c
+        inc b
         jr __c8_L_fill_arr_ir_6
 __c8_L_fill_arr_ir_8:
         pop bc
@@ -264,6 +264,8 @@ __c8_g_out:
 __c8_p_sum_arr_n:
     ds 1
 __c8_p_fill_arr_base:
+    ds 1
+__c8_t_fill_arr_0:
     ds 1
 __c8_t_fill_arr_1:
     ds 2

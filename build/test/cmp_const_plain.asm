@@ -3786,13 +3786,14 @@ __c8_f_v_s16:
         push de
         push bc
 __c8_L_v_s16_ir_448:
-        ld (__c8_t_v_s16_1), hl
-        ld de, (__c8_p_v_s16_c)
-        ld hl, 0
         ld (__c8_t_v_s16_0), hl
-        ld hl, (__c8_t_v_s16_1)
+        ld hl, (__c8_p_v_s16_c)
+        ld (__c8_t_v_s16_1), hl
+        ld de, 0
+        ld hl, (__c8_t_v_s16_0)
+        ld bc, (__c8_t_v_s16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp m, __c8_L_v_s16_sgn_469
         jp pe, __c8_L_v_s16_ir_449
         jp __c8_L_v_s16_ir_450
@@ -3801,7 +3802,8 @@ __c8_L_v_s16_sgn_469:
         jp __c8_L_v_s16_ir_450
 __c8_L_v_s16_ir_449:
         ld bc, 1
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3812,12 +3814,14 @@ __c8_L_v_s16_ir_449:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_450
 __c8_L_v_s16_ir_450:
-        ld hl, (__c8_t_v_s16_1)
+        ld hl, (__c8_t_v_s16_0)
+        ld bc, (__c8_t_v_s16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp z, __c8_L_v_s16_ir_451
         jp m, __c8_L_v_s16_sgn_470
         jp pe, __c8_L_v_s16_ir_451
@@ -3827,7 +3831,8 @@ __c8_L_v_s16_sgn_470:
         jp __c8_L_v_s16_ir_452
 __c8_L_v_s16_ir_451:
         ld bc, 2
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3838,12 +3843,14 @@ __c8_L_v_s16_ir_451:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_452
 __c8_L_v_s16_ir_452:
-        ld hl, (__c8_t_v_s16_1)
+        ld hl, (__c8_t_v_s16_0)
+        ld bc, (__c8_t_v_s16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp z, __c8_L_v_s16_ir_454
         jp m, __c8_L_v_s16_sgn_471
         jp po, __c8_L_v_s16_ir_453
@@ -3853,7 +3860,8 @@ __c8_L_v_s16_sgn_471:
         jp __c8_L_v_s16_ir_454
 __c8_L_v_s16_ir_453:
         ld bc, 4
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3864,12 +3872,14 @@ __c8_L_v_s16_ir_453:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_454
 __c8_L_v_s16_ir_454:
-        ld hl, (__c8_t_v_s16_1)
+        ld hl, (__c8_t_v_s16_0)
+        ld bc, (__c8_t_v_s16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp m, __c8_L_v_s16_sgn_472
         jp po, __c8_L_v_s16_ir_455
         jp __c8_L_v_s16_ir_456
@@ -3878,7 +3888,8 @@ __c8_L_v_s16_sgn_472:
         jp __c8_L_v_s16_ir_456
 __c8_L_v_s16_ir_455:
         ld bc, 8
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3889,12 +3900,12 @@ __c8_L_v_s16_ir_455:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_456
 __c8_L_v_s16_ir_456:
-        ld bc, (__c8_t_v_s16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_s16_0)
+        ld hl, (__c8_t_v_s16_1)
         or a
         sbc hl, bc
         jp m, __c8_L_v_s16_sgn_473
@@ -3905,7 +3916,8 @@ __c8_L_v_s16_sgn_473:
         jp __c8_L_v_s16_ir_458
 __c8_L_v_s16_ir_457:
         ld bc, 16
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3916,12 +3928,12 @@ __c8_L_v_s16_ir_457:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_458
 __c8_L_v_s16_ir_458:
-        ld bc, (__c8_t_v_s16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_s16_0)
+        ld hl, (__c8_t_v_s16_1)
         or a
         sbc hl, bc
         jp z, __c8_L_v_s16_ir_459
@@ -3933,7 +3945,8 @@ __c8_L_v_s16_sgn_474:
         jp __c8_L_v_s16_ir_460
 __c8_L_v_s16_ir_459:
         ld bc, 32
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3944,12 +3957,12 @@ __c8_L_v_s16_ir_459:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_460
 __c8_L_v_s16_ir_460:
-        ld bc, (__c8_t_v_s16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_s16_0)
+        ld hl, (__c8_t_v_s16_1)
         or a
         sbc hl, bc
         jp z, __c8_L_v_s16_ir_462
@@ -3961,7 +3974,8 @@ __c8_L_v_s16_sgn_475:
         jp __c8_L_v_s16_ir_462
 __c8_L_v_s16_ir_461:
         ld bc, 64
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3972,12 +3986,12 @@ __c8_L_v_s16_ir_461:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_462
 __c8_L_v_s16_ir_462:
-        ld bc, (__c8_t_v_s16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_s16_0)
+        ld hl, (__c8_t_v_s16_1)
         or a
         sbc hl, bc
         jp m, __c8_L_v_s16_sgn_476
@@ -3988,7 +4002,8 @@ __c8_L_v_s16_sgn_476:
         jp __c8_L_v_s16_ir_464
 __c8_L_v_s16_ir_463:
         ld bc, 128
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -3999,17 +4014,20 @@ __c8_L_v_s16_ir_463:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_464
 __c8_L_v_s16_ir_464:
-        ld hl, (__c8_t_v_s16_1)
+        ld hl, (__c8_t_v_s16_0)
+        ld bc, (__c8_t_v_s16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp z, __c8_L_v_s16_ir_465
         jp __c8_L_v_s16_ir_466
 __c8_L_v_s16_ir_465:
         ld bc, 256
-        ld hl, (__c8_t_v_s16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4020,29 +4038,35 @@ __c8_L_v_s16_ir_465:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_s16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_s16_ir_466
 __c8_L_v_s16_ir_466:
-        ld hl, (__c8_t_v_s16_1)
+        ld hl, (__c8_t_v_s16_0)
+        ld bc, (__c8_t_v_s16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp nz, __c8_L_v_s16_ir_467
         jp __c8_L_v_s16_ir_468
 __c8_L_v_s16_ir_467:
-        ld de, 512
-        ld hl, (__c8_t_v_s16_0)
+        ld bc, 512
+        ld h, d
+        ld l, e
+        push de
+        ld d, b
+        ld e, c
         ld a, h
         or d
         ld h, a
         ld a, l
         or e
         ld l, a
+        pop de
         ld d, h
         ld e, l
-        ld (__c8_t_v_s16_0), de
         jp __c8_L_v_s16_ir_468
 __c8_L_v_s16_ir_468:
-        ld hl, (__c8_t_v_s16_0)
+        ex de, hl
         pop bc
         pop de
         pop af
@@ -4056,18 +4080,20 @@ __c8_f_v_u16:
         push de
         push bc
 __c8_L_v_u16_ir_477:
-        ld (__c8_t_v_u16_1), hl
-        ld de, (__c8_p_v_u16_c)
-        ld hl, 0
         ld (__c8_t_v_u16_0), hl
-        ld hl, (__c8_t_v_u16_1)
+        ld hl, (__c8_p_v_u16_c)
+        ld (__c8_t_v_u16_1), hl
+        ld de, 0
+        ld hl, (__c8_t_v_u16_0)
+        ld bc, (__c8_t_v_u16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp c, __c8_L_v_u16_ir_478
         jp __c8_L_v_u16_ir_479
 __c8_L_v_u16_ir_478:
         ld bc, 1
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4078,18 +4104,21 @@ __c8_L_v_u16_ir_478:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_479
 __c8_L_v_u16_ir_479:
-        ld hl, (__c8_t_v_u16_1)
+        ld hl, (__c8_t_v_u16_0)
+        ld bc, (__c8_t_v_u16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp c, __c8_L_v_u16_ir_480
         jp z, __c8_L_v_u16_ir_480
         jp __c8_L_v_u16_ir_481
 __c8_L_v_u16_ir_480:
         ld bc, 2
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4100,18 +4129,21 @@ __c8_L_v_u16_ir_480:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_481
 __c8_L_v_u16_ir_481:
-        ld hl, (__c8_t_v_u16_1)
+        ld hl, (__c8_t_v_u16_0)
+        ld bc, (__c8_t_v_u16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp c, __c8_L_v_u16_ir_483
         jp z, __c8_L_v_u16_ir_483
         jp __c8_L_v_u16_ir_482
 __c8_L_v_u16_ir_482:
         ld bc, 4
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4122,17 +4154,20 @@ __c8_L_v_u16_ir_482:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_483
 __c8_L_v_u16_ir_483:
-        ld hl, (__c8_t_v_u16_1)
+        ld hl, (__c8_t_v_u16_0)
+        ld bc, (__c8_t_v_u16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp nc, __c8_L_v_u16_ir_484
         jp __c8_L_v_u16_ir_485
 __c8_L_v_u16_ir_484:
         ld bc, 8
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4143,19 +4178,20 @@ __c8_L_v_u16_ir_484:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_485
 __c8_L_v_u16_ir_485:
-        ld bc, (__c8_t_v_u16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_u16_0)
+        ld hl, (__c8_t_v_u16_1)
         or a
         sbc hl, bc
         jp c, __c8_L_v_u16_ir_486
         jp __c8_L_v_u16_ir_487
 __c8_L_v_u16_ir_486:
         ld bc, 16
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4166,12 +4202,12 @@ __c8_L_v_u16_ir_486:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_487
 __c8_L_v_u16_ir_487:
-        ld bc, (__c8_t_v_u16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_u16_0)
+        ld hl, (__c8_t_v_u16_1)
         or a
         sbc hl, bc
         jp c, __c8_L_v_u16_ir_488
@@ -4179,7 +4215,8 @@ __c8_L_v_u16_ir_487:
         jp __c8_L_v_u16_ir_489
 __c8_L_v_u16_ir_488:
         ld bc, 32
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4190,12 +4227,12 @@ __c8_L_v_u16_ir_488:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_489
 __c8_L_v_u16_ir_489:
-        ld bc, (__c8_t_v_u16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_u16_0)
+        ld hl, (__c8_t_v_u16_1)
         or a
         sbc hl, bc
         jp c, __c8_L_v_u16_ir_491
@@ -4203,7 +4240,8 @@ __c8_L_v_u16_ir_489:
         jp __c8_L_v_u16_ir_490
 __c8_L_v_u16_ir_490:
         ld bc, 64
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4214,19 +4252,20 @@ __c8_L_v_u16_ir_490:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_491
 __c8_L_v_u16_ir_491:
-        ld bc, (__c8_t_v_u16_1)
-        ld h, d
-        ld l, e
+        ld bc, (__c8_t_v_u16_0)
+        ld hl, (__c8_t_v_u16_1)
         or a
         sbc hl, bc
         jp nc, __c8_L_v_u16_ir_492
         jp __c8_L_v_u16_ir_493
 __c8_L_v_u16_ir_492:
         ld bc, 128
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4237,17 +4276,20 @@ __c8_L_v_u16_ir_492:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_493
 __c8_L_v_u16_ir_493:
-        ld hl, (__c8_t_v_u16_1)
+        ld hl, (__c8_t_v_u16_0)
+        ld bc, (__c8_t_v_u16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp z, __c8_L_v_u16_ir_494
         jp __c8_L_v_u16_ir_495
 __c8_L_v_u16_ir_494:
         ld bc, 256
-        ld hl, (__c8_t_v_u16_0)
+        ld h, d
+        ld l, e
         push de
         ld d, b
         ld e, c
@@ -4258,29 +4300,35 @@ __c8_L_v_u16_ir_494:
         or e
         ld l, a
         pop de
-        ld (__c8_t_v_u16_0), hl
+        ld d, h
+        ld e, l
         jp __c8_L_v_u16_ir_495
 __c8_L_v_u16_ir_495:
-        ld hl, (__c8_t_v_u16_1)
+        ld hl, (__c8_t_v_u16_0)
+        ld bc, (__c8_t_v_u16_1)
         or a
-        sbc hl, de
+        sbc hl, bc
         jp nz, __c8_L_v_u16_ir_496
         jp __c8_L_v_u16_ir_497
 __c8_L_v_u16_ir_496:
-        ld de, 512
-        ld hl, (__c8_t_v_u16_0)
+        ld bc, 512
+        ld h, d
+        ld l, e
+        push de
+        ld d, b
+        ld e, c
         ld a, h
         or d
         ld h, a
         ld a, l
         or e
         ld l, a
+        pop de
         ld d, h
         ld e, l
-        ld (__c8_t_v_u16_0), de
         jp __c8_L_v_u16_ir_497
 __c8_L_v_u16_ir_497:
-        ld hl, (__c8_t_v_u16_0)
+        ex de, hl
         pop bc
         pop de
         pop af

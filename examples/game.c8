@@ -10,7 +10,9 @@
 // OR-mask / XOR-data sprite cell format from resources.inc:
 //     screen_byte = (screen_byte | mask) ^ data
 //
-// Actors fly diagonally at 45 degrees and bounce off the playfield walls.
+// Actors fly diagonally at 45 degrees, bounce off the playfield walls and
+// reflect from impassable room tiles.  A tile is hit when its geometric
+// center (column * 8 + 4, row * 8 + 4) lies inside the actor's rectangle.
 // Every frame only the character cells touched by an actor's old or new
 // position are rebuilt: each cell is composed in a small buffer from its
 // background tile and all current actors, then copied to the screen once.
@@ -26,6 +28,13 @@
 // Unpacked tile indices of the current room: 2*ROOM_HEIGHT character rows
 // of 2*ROOM_WIDTH tiles.
 u8 room_tiles[2 * ROOM_WIDTH * 2 * ROOM_HEIGHT];
+
+// Per-tile flags of the current room, same dimensions and layout as
+// room_tiles[].  Each byte is copied directly from the matching per-tile
+// ZXMetatile.flags entry: bit 0 = impassable (ROOM_PROP_IMPASSABLE),
+// bit 1 = ladder, bit 2 = harm.  Actor collision uses only bit 0 so far.
+#define ROOM_PROP_IMPASSABLE 0x01
+u8 room_props[2 * ROOM_WIDTH * 2 * ROOM_HEIGHT];
 
 // Dirty character cells for the current frame.  move_actors() collects every
 // cell touched by an actor's old or new position in dirty_list[] (cell
@@ -88,63 +97,83 @@ u8 actor_views_count;
 //   bitmap    : 0x4000..0x57FF (256 x 192, 1 bit per pixel, 32 bytes per row)
 //   attributes: 0x5800..0x5AFF (32 x 24 bytes, ink | paper << 3 | bright << 6)
 
-// screen_addr
-// -----------
-// Computes the address of the bitmap byte on the ZX Spectrum 48K screen.
-//
-// Arguments:
-//   x - byte (character) column, 0..31; each byte holds 8 pixels.
-//   y - pixel row, 0..191 (0 = top, 191 = bottom).
-// Returns:
-//   Pointer to the screen bitmap byte at (x, y) in 0x4000..0x57FF.
-//
-// Notes:
-//   The Spectrum bitmap is not linear: the address interleaves the pixel
-//   row bits (third of screen, scanline inside the character row, character
-//   row) and the column.  Only the standard 32-column screen is supported:
-//   x must be 0..31 and y must be 0..191.  There is no bounds check; y bits
-//   outside the 0xC0 / 0x38 / 0x07 masks are ignored and x is added as-is.
-//   This helper is used by draw_room_pixels() and draw_sprite() to locate
-//   screen bitmap bytes.
-u8 *screen_addr(u8 x, u8 y) {
-    u16 a;
+// Start address of the first bitmap byte (column 0) of every character row.
+// For pixel row y in character row r = y >> 3, the byte at column x is at
+// scr_line_start[r] + ((y & 7) << 8) + x = scr_scanline_start[y] + x.
+u16 scr_line_start[24] = {
+    0x4000, 0x4020, 0x4040, 0x4060, 0x4080, 0x40A0, 0x40C0, 0x40E0,
+    0x4800, 0x4820, 0x4840, 0x4860, 0x4880, 0x48A0, 0x48C0, 0x48E0,
+    0x5000, 0x5020, 0x5040, 0x5060, 0x5080, 0x50A0, 0x50C0, 0x50E0
+};
 
-    a = (u16)(0x4000
-        + ((u16)(y & 0xC0) << 5)
-        + ((u16)(y & 7) << 8)
-        + ((u16)(y & 0x38) << 2)
-        + x);
-    return (u8*)a;
-}
+// Start address of the first bitmap byte (column 0) of every pixel scanline
+// 0..191.  For pixel row y and column x the bitmap byte is at
+// scr_scanline_start[y] + x.  Within one character row consecutive
+// scanlines are 0x100 bytes apart; entry[r * 8] equals scr_line_start[r].
+u16 scr_scanline_start[192] = {
+    0x4000, 0x4100, 0x4200, 0x4300, 0x4400, 0x4500, 0x4600, 0x4700,
+    0x4020, 0x4120, 0x4220, 0x4320, 0x4420, 0x4520, 0x4620, 0x4720,
+    0x4040, 0x4140, 0x4240, 0x4340, 0x4440, 0x4540, 0x4640, 0x4740,
+    0x4060, 0x4160, 0x4260, 0x4360, 0x4460, 0x4560, 0x4660, 0x4760,
+    0x4080, 0x4180, 0x4280, 0x4380, 0x4480, 0x4580, 0x4680, 0x4780,
+    0x40A0, 0x41A0, 0x42A0, 0x43A0, 0x44A0, 0x45A0, 0x46A0, 0x47A0,
+    0x40C0, 0x41C0, 0x42C0, 0x43C0, 0x44C0, 0x45C0, 0x46C0, 0x47C0,
+    0x40E0, 0x41E0, 0x42E0, 0x43E0, 0x44E0, 0x45E0, 0x46E0, 0x47E0,
+    0x4800, 0x4900, 0x4A00, 0x4B00, 0x4C00, 0x4D00, 0x4E00, 0x4F00,
+    0x4820, 0x4920, 0x4A20, 0x4B20, 0x4C20, 0x4D20, 0x4E20, 0x4F20,
+    0x4840, 0x4940, 0x4A40, 0x4B40, 0x4C40, 0x4D40, 0x4E40, 0x4F40,
+    0x4860, 0x4960, 0x4A60, 0x4B60, 0x4C60, 0x4D60, 0x4E60, 0x4F60,
+    0x4880, 0x4980, 0x4A80, 0x4B80, 0x4C80, 0x4D80, 0x4E80, 0x4F80,
+    0x48A0, 0x49A0, 0x4AA0, 0x4BA0, 0x4CA0, 0x4DA0, 0x4EA0, 0x4FA0,
+    0x48C0, 0x49C0, 0x4AC0, 0x4BC0, 0x4CC0, 0x4DC0, 0x4EC0, 0x4FC0,
+    0x48E0, 0x49E0, 0x4AE0, 0x4BE0, 0x4CE0, 0x4DE0, 0x4EE0, 0x4FE0,
+    0x5000, 0x5100, 0x5200, 0x5300, 0x5400, 0x5500, 0x5600, 0x5700,
+    0x5020, 0x5120, 0x5220, 0x5320, 0x5420, 0x5520, 0x5620, 0x5720,
+    0x5040, 0x5140, 0x5240, 0x5340, 0x5440, 0x5540, 0x5640, 0x5740,
+    0x5060, 0x5160, 0x5260, 0x5360, 0x5460, 0x5560, 0x5660, 0x5760,
+    0x5080, 0x5180, 0x5280, 0x5380, 0x5480, 0x5580, 0x5680, 0x5780,
+    0x50A0, 0x51A0, 0x52A0, 0x53A0, 0x54A0, 0x55A0, 0x56A0, 0x57A0,
+    0x50C0, 0x51C0, 0x52C0, 0x53C0, 0x54C0, 0x55C0, 0x56C0, 0x57C0,
+    0x50E0, 0x51E0, 0x52E0, 0x53E0, 0x54E0, 0x55E0, 0x56E0, 0x57E0
+};
 
 // unpack_room_tiles
 // -----------------
 // Step 1 of room rendering.  Expands the room's 16 x 10 metatile map into
-// individual tile indices in the global room_tiles array.
+// individual tile indices in room_tiles[] and per-tile flag bytes in
+// room_props[].
 //
 // Arguments:
 //   room_idx - zero-based room index, 0..ROOMS_COUNT-1.  No bounds check.
 // Returns:
 //   Nothing.  Side effect: fills room_tiles[2*ROOM_HEIGHT][2*ROOM_WIDTH]
-//   (20 rows x 32 bytes = 640 bytes) with tile indices 0..TILES_COUNT-1.
+//   (20 rows x 32 bytes = 640 bytes) with tile indices 0..TILES_COUNT-1 and
+//   room_props[2*ROOM_HEIGHT][2*ROOM_WIDTH] with the same layout.
 //
 // Notes:
 //   Each metatile is 2 x 2 tiles stored as TL, TR, BL, BR in m->tiles[0..3].
 //   For metatile row `my` the top tile row starts at room_tiles + my*64
 //   (room_tiles + my*4*ROOM_WIDTH), and the bottom tile row starts 32 bytes
 //   later (room_tiles + my*64 + 2*ROOM_WIDTH).  TL/TR go to the top row,
-//   BL/BR to the bottom row.  The global ZXRoom/ZXMetatile arrays from
-//   resources.inc are read only; no screen memory is touched and the
-//   previously unpacked room data is simply overwritten.
+//   BL/BR to the bottom row.  room_props[] receives the matching ready-made
+//   ZXMetatile.flags[0..3] bytes unchanged (TL, TR, BL, BR): bit 0 is
+//   impassable, bit 1 is ladder and bit 2 is harm.  The global
+//   ZXRoom/ZXMetatile arrays from resources.inc are read only; no screen
+//   memory is touched and the previously unpacked room data is simply
+//   overwritten.
 void unpack_room_tiles(u8 room_idx) {
     u8 *cells;
     u8 *ptr;
+    u8 *props;
     u8 *m;
+    u8 *f;
+    ZXMetatile *mt;
     u8 mx;
     u8 my;
 
     cells = rooms[room_idx].cells;
 
+    // Pass 1: unpack tile indices into room_tiles[].
     ptr = &room_tiles[0];
     for (my = 0; my < ROOM_HEIGHT; my++) {
         // First tile row of this metatile row, then its second tile row.
@@ -158,6 +187,24 @@ void unpack_room_tiles(u8 room_idx) {
             ptr -= 2 * ROOM_WIDTH;
         }
         ptr += 2 * ROOM_WIDTH;
+    }
+
+    // Pass 2: copy the metatile per-tile flag bytes into room_props[].
+    cells = rooms[room_idx].cells;
+    props = &room_props[0];
+    for (my = 0; my < ROOM_HEIGHT; my++) {
+        for (mx = 0; mx < ROOM_WIDTH; mx++) {
+            mt = metatiles + *cells;
+            cells++;
+            f = mt->flags;
+            *props++ = *f++;
+            *props++ = *f++;
+            props += 2 * ROOM_WIDTH - 2;
+            *props++ = *f++;
+            *props++ = *f;
+            props -= 2 * ROOM_WIDTH;
+        }
+        props += 2 * ROOM_WIDTH;
     }
 }
 
@@ -203,7 +250,7 @@ void hide_screen_attrs() {
 //
 // Notes:
 //   src walks room_tiles sequentially without indexing.  For every tile row
-//   screen_addr(0, row * 8) gives the screen address of column 0, then scr
+//   scr_line_start[row] gives the screen address of column 0, then scr
 //   advances through the 32 character cells while src advances through the
 //   matching tile indices.  For each cell tile is set to tiles + index *
 //   TILE_BYTES and p copies TILE_BYTES scanlines; scanlines of one character
@@ -222,7 +269,7 @@ void draw_room_pixels() {
 
     src = room_tiles;
     for (row = 0; row < 2 * ROOM_HEIGHT; row++) {
-        scr = screen_addr(0, (u8)(row * 8));
+        scr = (u8*)scr_line_start[row];
         for (col = 0; col < 2 * ROOM_WIDTH; col++) {
             tile = tiles + (u16)(*src) * TILE_BYTES;
             src++;
@@ -263,34 +310,27 @@ void draw_room_pixels() {
 //   Call after hide_screen_attrs() and draw_room_pixels().
 void apply_room_attrs(u8 room_idx) {
     u8 *cells;
-    u8 *top;
-    u8 *bot;
+    u8 *ptr;
     u8 *attr;
     ZXMetatile *m;
     u8 my;
     u8 mx;
 
     cells = rooms[room_idx].cells;
-    top = (u8*)0x5800;
+    ptr = (u8*)0x5800;
     for (my = 0; my < ROOM_HEIGHT; my++) {
-        bot = top + 32;
         for (mx = 0; mx < ROOM_WIDTH; mx++) {
             m = metatiles + *cells;
             cells++;
             attr = &m->attrs[0];
-            *top = *attr;
-            attr++;
-            top++;
-            *top = *attr;
-            attr++;
-            top++;
-            *bot = *attr;
-            attr++;
-            bot++;
-            *bot = *attr;
-            bot++;
+            *ptr++ = *attr++;
+            *ptr++ = *attr++;
+            ptr += 32 - 2;
+            *ptr++ = *attr++;
+            *ptr++ = *attr;
+            ptr -= 32;
         }
-        top = bot;
+        ptr += 32;
     }
 }
 
@@ -322,22 +362,23 @@ void apply_room_attrs(u8 room_idx) {
 // Notes:
 //   The copy for the current alignment starts at s->data + shift_index *
 //   cells * height * 2.  Its bytes are used directly, with no shifting at run
-//   time: src walks rows and cells reading mask/data pairs.  For every pixel
-//   row screen_addr(cx, y) gives the starting screen byte scr, and col = 32 -
-//   cx is the number of columns available from cx.  Cells past the right
-//   screen edge are read from src but not written, clipping the spill cell.
-//   Each cell is applied to the existing screen byte b as:
+//   time: src walks rows and cells reading mask/data pairs.  The screen start
+//   of each pixel row comes directly from scr_scanline_start[top + row]
+//   (walked through a moving u16 pointer), and scr starts at column cx.
+//   col = 32 - cx is the number of columns available from cx.  Cells past the
+//   right screen edge are read from src but not written, clipping the spill
+//   cell.  Each cell is applied to the existing screen byte b as:
 //       b = (b | mask) ^ data
 void draw_sprite(u8 x, u8 top, ZXSprite *s) {
     u8 *src;
     u8 *scr;
+    u16 *scanp;
     u8 mask;
     u8 data;
     u8 cx;
     u8 allowed;
     u8 cells;
     u8 rows;
-    u8 y;
     u8 col;
     u8 row;
     u8 cell;
@@ -354,10 +395,11 @@ void draw_sprite(u8 x, u8 top, ZXSprite *s) {
     offset = (u16)shift_index * block_bytes;
     src = s->data + offset;
     allowed = 32 - cx;
-    y = top;
+    scanp = &scr_scanline_start[top];
 
     for (row = 0; row < rows; row++) {
-        scr = screen_addr(cx, y);
+        scr = (u8*)(*scanp) + cx;
+        scanp++;
         col = allowed;
         for (cell = 0; cell < cells; cell++) {
             mask = *src;
@@ -370,7 +412,6 @@ void draw_sprite(u8 x, u8 top, ZXSprite *s) {
                 col--;
             }
         }
-        y++;
     }
 }
 
@@ -521,11 +562,70 @@ void mark_box(u8 x, u8 top, u8 width, u8 height) {
     dirty_count = dc;
 }
 
+// box_blocked
+// -----------
+// Tests whether an actor rectangle contains the geometric center of any
+// impassable room tile.
+//
+// Arguments:
+//   x      - left pixel column of the rectangle.
+//   top    - top pixel row of the rectangle.
+//   width  - rectangle width in pixels.
+//   height - rectangle height in pixels.
+// Returns:
+//   1 if the rectangle covers the center (col * 8 + 4, row * 8 + 4) of at
+//   least one tile whose ROOM_PROP_IMPASSABLE bit is set, 0 otherwise.
+//
+// Notes:
+//   A tile's geometric center lies inside [x, x + width - 1] for tile
+//   columns c0 = (x + 3) >> 3 .. c1 = (x + width - 5) >> 3, and inside
+//   [top, top + height - 1] for tile rows computed the same way.  For a
+//   16-pixel actor this covers at most two columns and two rows (four tile
+//   centers).  The tile-flag pointer walks room_props[] with a row pad and
+//   stops at the first impassable tile.  Only bit 0 is tested; the ladder
+//   and harm bits do not affect actors yet.  room_props[] must be unpacked
+//   for the current room (draw_room() does that on every full redraw).
+u8 box_blocked(u8 x, u8 top, u8 width, u8 height) {
+    u8 c0;
+    u8 c1;
+    u8 r0;
+    u8 r1;
+    u8 cols;
+    u8 rows;
+    u8 pad;
+    u8 n;
+    u8 *p;
+
+    c0 = (u8)((x + 3) >> 3);
+    c1 = (u8)((x + width - 5) >> 3);
+    r0 = (u8)((top + 3) >> 3);
+    r1 = (u8)((top + height - 5) >> 3);
+    cols = c1 - c0 + 1;
+    rows = r1 - r0 + 1;
+    pad = 32 - cols;
+    p = room_props + ((u16)r0 << 5) + c0;
+
+    while (rows != 0) {
+        n = cols;
+        while (n != 0) {
+            if ((*p & ROOM_PROP_IMPASSABLE) != 0) {
+                return 1;
+            }
+            p++;
+            n--;
+        }
+        p += pad;
+        rows--;
+    }
+    return 0;
+}
+
 // move_actors
 // -----------
 // Moves all actors of the room by one pixel diagonally, bounces them off the
-// playfield walls, marks old and new sprite cells dirty and rebuilds the
-// per-frame actor view table.  Implemented in C8 with pointer traversal.
+// playfield walls and impassable room tiles, marks old and new sprite cells
+// dirty and rebuilds the per-frame actor view table.  Implemented in C8 with
+// pointer traversal.
 //
 // Arguments:
 //   room_idx - zero-based room index, 0..ROOMS_COUNT-1.
@@ -537,11 +637,18 @@ void mark_box(u8 x, u8 top, u8 width, u8 height) {
 // Notes:
 //   dirty_count is reset to zero and every dirty cell is queued once through
 //   cell_slot[] (0 -> 0xFF) in dirty_list[].  For each actor the old sprite
-//   rectangle is queued, x/top are stepped by dx/dy (+1 or -1), a wall hit
-//   reflects the coordinate to 1 pixel inside the wall and negates that
-//   velocity component, the new rectangle is queued, and the actor view is
-//   filled with a pointer into sprites[class].data for the displayed x
-//   (x with bit 0 cleared; pre-shifted copy index (x >> 1) & 3).
+//   rectangle is queued, x/top are stepped by dx/dy (+1 or -1), wall and
+//   obstacle hits negate the affected velocity component, the new rectangle
+//   is queued, and the actor view is filled with a pointer into
+//   sprites[class].data for the displayed x (x with bit 0 cleared;
+//   pre-shifted copy index (x >> 1) & 3).
+//   The horizontal and vertical steps are resolved independently so an
+//   actor can slide along an obstacle.  A candidate position is rejected
+//   when box_blocked() finds an impassable tile center inside the sprite
+//   rectangle; the velocity component is negated and the opposite step is
+//   tried (if both sides are blocked the actor stays on that axis).
+//   room_props[] is filled by unpack_room_tiles() during the current room's
+//   full redraw.
 //   ZXSprite.cells counts the pre-shifted spill cell, so the logical sprite
 //   width is (cells - 1) * 8 and the pre-shifted row stride is cells * 2.
 //   The actor, motion and view arrays are all walked through moving pointers;
@@ -598,6 +705,7 @@ void move_actors(u8 room_idx) {
 
         mark_box(x, top, width, height);
 
+        // Horizontal step: playfield wall first, then impassable tiles.
         if (m->dx == 1) {
             if (x == max_x) {
                 newx = max_x - 1;
@@ -613,7 +721,28 @@ void move_actors(u8 room_idx) {
                 newx = x - 1;
             }
         }
+        if (box_blocked(newx, top, width, height)) {
+            if (m->dx == 1) {
+                m->dx = -1;
+                if (x > 0) {
+                    newx = x - 1;
+                } else {
+                    newx = x;
+                }
+            } else {
+                m->dx = 1;
+                if (x < max_x) {
+                    newx = x + 1;
+                } else {
+                    newx = x;
+                }
+            }
+            if (box_blocked(newx, top, width, height)) {
+                newx = x;
+            }
+        }
 
+        // Vertical step: playfield wall first, then impassable tiles.
         if (m->dy == 1) {
             if (top == max_top) {
                 newtop = max_top - 1;
@@ -627,6 +756,26 @@ void move_actors(u8 room_idx) {
                 m->dy = 1;
             } else {
                 newtop = top - 1;
+            }
+        }
+        if (box_blocked(newx, newtop, width, height)) {
+            if (m->dy == 1) {
+                m->dy = -1;
+                if (top > 0) {
+                    newtop = top - 1;
+                } else {
+                    newtop = top;
+                }
+            } else {
+                m->dy = 1;
+                if (top < max_top) {
+                    newtop = top + 1;
+                } else {
+                    newtop = top;
+                }
+            }
+            if (box_blocked(newx, newtop, width, height)) {
+                newtop = top;
             }
         }
 
@@ -674,9 +823,10 @@ void move_actors(u8 room_idx) {
 //   Three passes keep the time during which the screen is modified minimal.
 //   Pass 1 walks dirty_list[] in discovery order.  Every dirty cell gets the
 //   slot equal to its list index: cell_slot[] is changed from the 0xFF queue
-//   marker to slot + 1, slot_screen[] records the screen bitmap address
-//   (derived directly from the cell offset) and the 8 background tile bytes
-//   are copied into dirty_buf[].
+//   marker to slot + 1, slot_screen[] records the screen bitmap address of
+//   the cell's top scanline via scr_scanline_start[] (row * 8 from the cell
+//   offset, plus the column) and the 8 background tile bytes are copied into
+//   dirty_buf[].
 //   Pass 2 visits each actor view row by row.  For every bounding cell it
 //   looks up the slot in cell_slot[], then overlays the mask/data pairs of
 //   the active scanlines from the pre-shifted resource copy into that slot.
@@ -751,7 +901,8 @@ void redraw_dirty_cells() {
         aidx++;
         *slotp = aidx;
 
-        scr = (u8*)(0x4000 + ((off & 0x0300) << 3) + (off & 0x00FF));
+        // Cell row = off >> 5, so its top scanline index is (off & 0x03E0) >> 2.
+        scr = (u8*)scr_scanline_start[(u8)((off & 0x03E0) >> 2)] + (u8)(off & 0x001F);
         *scrp = scr;
         scrp++;
 
@@ -861,12 +1012,13 @@ void redraw_dirty_cells() {
 //   room_idx - zero-based room index, 0..ROOMS_COUNT-1.  No bounds check.
 // Returns:
 //   Nothing.  Side effect: redraws the room's 32 x 20 character area and
-//   overwrites room_tiles and the screen attributes.
+//   overwrites room_tiles, room_props and the screen attributes.
 //
 // Notes:
 //   Used for the initial picture and when SPACE switches to another room.
 //   The redraw order is deliberate:
-//     1. unpack_room_tiles(room_idx) - fill room_tiles with tile indices;
+//     1. unpack_room_tiles(room_idx) - fill room_tiles with tile indices and
+//                                      room_props with per-tile flags;
 //     2. hide_screen_attrs()         - set all attributes black-on-black
 //                                      with a single LDIR;
 //     3. draw_room_pixels()          - write tile bitmap bytes (invisible);
@@ -921,7 +1073,7 @@ void main() {
     draw_room(room);
 
     for (;;) {
-        //wait_frame();
+        wait_frame();
         move_actors(room);
         redraw_dirty_cells();
 

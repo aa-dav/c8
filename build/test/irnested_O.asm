@@ -38,11 +38,8 @@ __c8_f_f:
         and 1
         ld h, 0
         ld l, a
-        ld (__c8_t_f_2), hl
-        ld bc, (__c8_t_f_2)
-        ld h, b
-        ld l, c
-        add hl, bc
+        ld (__c8_t_f_1), hl
+        add hl, hl
         ld b, h
         ld c, l
         add hl, de
@@ -50,7 +47,7 @@ __c8_f_f:
         and 1
         ld d, 0
         ld e, a
-        ld (__c8_t_f_1), de
+        ld (__c8_t_f_2), de
         add hl, de
         ld a, (__c8_t_f_0)
         ld d, a
@@ -61,7 +58,7 @@ __c8_f_f:
         ld (hl), a
         ld hl, __c8_l_f_local_2
         add hl, bc
-        ld de, (__c8_t_f_1)
+        ld de, (__c8_t_f_2)
         add hl, de
         ld a, (hl)
         ld (__c8_l_f_x_0), a
@@ -105,21 +102,21 @@ __c8_f_f:
         pop de
         pop bc
         ld de, __c8_g_mat
-        ld hl, (__c8_t_f_2)
+        ld hl, (__c8_t_f_1)
         add hl, hl
-        ld bc, (__c8_t_f_2)
+        ld bc, (__c8_t_f_1)
         add hl, bc
         ld b, h
         ld c, l
         add hl, de
-        ld de, (__c8_t_f_1)
+        ld de, (__c8_t_f_2)
         add hl, de
         ld a, (__c8_l_f_y_1)
         ld (hl), a
         ld de, (__c8_l_f_y_1+1)
         ld hl, __c8_g_mat
         add hl, bc
-        ld bc, (__c8_t_f_1)
+        ld bc, (__c8_t_f_2)
         add hl, bc
         ld b, 0
         ld c, (hl)

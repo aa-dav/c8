@@ -964,8 +964,8 @@ also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of 
 The value in this case is undefined.
 
 On a set of 59 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 36615 bytes, with `-O` (without `IX`) — 23846, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 23856 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+takes 36586 bytes, with `-O` (without `IX`) — 23988, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 23833 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/`-O2 -s`; the TAP with
 `-O -s` is 533 bytes, and with `-O2 -s` — 533 bytes.
 

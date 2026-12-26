@@ -32,9 +32,8 @@ __c8_f_twice:
         ld e, (hl)
         inc hl
         ld d, (hl)
-        ld h, d
-        ld l, e
-        add hl, de
+        ex de, hl
+        add hl, hl
         pop de
         ret
 

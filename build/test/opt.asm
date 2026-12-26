@@ -609,8 +609,7 @@ __c8_L_main_ir_45:
         ld a, (hl)
         call __c8_f_put
         ld hl, (__c8_t_main_0)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, b
         inc a
         ld hl, (__c8_t_main_0)

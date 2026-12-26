@@ -101,7 +101,6 @@ __c8_f_copy16_fused:
         ld a, (bc)
         inc bc
         ld h, a
-        ld (__c8_t_copy16_fused_0), bc
         ld a, l
         ld (de), a
         inc de
@@ -114,7 +113,6 @@ __c8_f_copy16_fused:
         ld a, (bc)
         inc bc
         ld h, a
-        ld (__c8_t_copy16_fused_0), bc
         ld a, l
         ld (de), a
         inc de

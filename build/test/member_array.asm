@@ -42,8 +42,7 @@ __c8_L_sum_arr_ir_1:
         jp nz, __c8_L_sum_arr_ir_2
         jp __c8_L_sum_arr_ir_3
 __c8_L_sum_arr_ir_2:
-        ld a, (hl)
-        ld d, a
+        ld d, (hl)
         ld a, c
         add a, d
         ld c, a

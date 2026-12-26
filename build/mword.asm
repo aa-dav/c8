@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 13413
+        ld bc, 13412
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -426,23 +426,20 @@ __c8_f_cursor:
         push de
         push bc
 __c8_L_cursor_ir_34:
-        ld d, a
+        ld (__c8_t_cursor_0), a
         ld a, (__c8_p_cursor_y)
-        ld e, a
-        ld a, e
+        ld (__c8_t_cursor_1), a
+        ld a, (__c8_t_cursor_1)
         call __c8_f_char_row_addr
-        ld (__c8_t_cursor_0), hl
-        ld h, 0
-        ld l, d
-        ld (__c8_t_cursor_1), hl
-        ld hl, (__c8_t_cursor_0)
-        ld bc, (__c8_t_cursor_1)
+        ld a, (__c8_t_cursor_0)
+        ld b, 0
+        ld c, a
         add hl, bc
-        ld (__c8_t_cursor_0), hl
-        ld hl, (__c8_t_cursor_0)
         ld (__c8_g_scr_pix), hl
+        ld de, 22528
+        ld a, (__c8_t_cursor_1)
         ld h, 0
-        ld l, e
+        ld l, a
         add hl, hl
         add hl, hl
         add hl, hl
@@ -450,15 +447,17 @@ __c8_L_cursor_ir_34:
         add hl, hl
         ld b, h
         ld c, l
-        ld hl, 22528
+        ld h, d
+        ld l, e
         add hl, bc
+        ld a, (__c8_t_cursor_0)
         ld b, 0
-        ld c, d
+        ld c, a
         add hl, bc
         ld (__c8_g_scr_attrp), hl
-        ld a, d
+        ld a, (__c8_t_cursor_0)
         ld (__c8_g_scr_x), a
-        ld a, e
+        ld a, (__c8_t_cursor_1)
         ld (__c8_g_scr_y), a
         xor a
         ld (__c8_g_scr_first), a
@@ -6620,18 +6619,24 @@ __c8_L_find_backward_ir_676:
         ret
 __c8_L_find_backward_ir_677:
         ld a, (__c8_g_search_len)
-        ld b, 0
-        ld c, a
+        ld d, 0
+        ld e, a
+        ld (__c8_t_find_backward_4), de
         ld hl, (__c8_t_find_backward_1)
+        ld de, (__c8_t_find_backward_4)
         or a
-        sbc hl, bc
+        sbc hl, de
+        ld (__c8_t_find_backward_1), hl
+        ld hl, (__c8_t_find_backward_1)
         ld d, h
         ld e, l
         ld (__c8_t_find_backward_1), de
-        ld bc, 1
         ld hl, (__c8_t_find_backward_0)
+        ld bc, 1
         or a
         sbc hl, bc
+        ld (__c8_t_find_backward_0), hl
+        ld hl, (__c8_t_find_backward_0)
         ld d, h
         ld e, l
         ld (__c8_t_find_backward_0), de
@@ -6646,7 +6651,9 @@ __c8_L_find_backward_ir_678:
         ld a, (__c8_g_search_len)
         ld d, 0
         ld e, a
+        ld (__c8_t_find_backward_4), de
         ld hl, (__c8_t_find_backward_1)
+        ld de, (__c8_t_find_backward_4)
         or a
         sbc hl, de
         jp c, __c8_L_find_backward_ir_676
@@ -6667,7 +6674,7 @@ __c8_L_find_backward_ir_681:
         jp __c8_L_find_backward_ir_682
 __c8_L_find_backward_ir_682:
         xor a
-        ld (__c8_t_find_backward_4), a
+        ld d, a
         jp __c8_L_find_backward_ir_685
 __c8_L_find_backward_ir_683:
         jp __c8_L_find_backward_ir_682
@@ -6680,64 +6687,58 @@ __c8_L_find_backward_ir_684:
 __c8_L_find_backward_ir_685:
         ld a, (__c8_g_search_len)
         ld b, a
-        ld a, (__c8_t_find_backward_4)
+        ld a, d
         cp b
         jp c, __c8_L_find_backward_ir_686
         jp __c8_L_find_backward_ir_687
 __c8_L_find_backward_ir_686:
-        ld de, __c8_g_clip
-        ld a, (__c8_t_find_backward_4)
         ld b, 0
-        ld c, a
+        ld c, d
         ld hl, (__c8_t_find_backward_0)
         add hl, bc
         ld b, h
         ld c, l
-        ld h, d
-        ld l, e
+        ld hl, __c8_g_clip
         add hl, bc
         ld a, (hl)
-        ld d, a
-        ld a, d
+        ld e, a
+        ld a, e
         cp 97
         jp nc, __c8_L_find_backward_ir_690
         jp __c8_L_find_backward_ir_689
 __c8_L_find_backward_ir_687:
         ld a, (__c8_g_search_len)
         ld b, a
-        ld a, (__c8_t_find_backward_4)
+        ld a, d
         cp b
         jp z, __c8_L_find_backward_ir_693
         jp __c8_L_find_backward_ir_694
 __c8_L_find_backward_ir_688:
         ld b, 32
-        ld a, d
+        ld a, e
         sub b
-        ld d, a
+        ld e, a
         jp __c8_L_find_backward_ir_689
 __c8_L_find_backward_ir_689:
         ld hl, __c8_g_search_buf
-        ld a, (__c8_t_find_backward_4)
         ld b, 0
-        ld c, a
+        ld c, d
         add hl, bc
         ld a, (hl)
         ld b, a
-        ld a, d
+        ld a, e
         cp b
         jp nz, __c8_L_find_backward_ir_691
         jp __c8_L_find_backward_ir_692
 __c8_L_find_backward_ir_690:
-        ld a, d
+        ld a, e
         cp 123
         jp c, __c8_L_find_backward_ir_688
         jp __c8_L_find_backward_ir_689
 __c8_L_find_backward_ir_691:
         jp __c8_L_find_backward_ir_687
 __c8_L_find_backward_ir_692:
-        ld a, (__c8_t_find_backward_4)
-        inc a
-        ld (__c8_t_find_backward_4), a
+        inc d
         jp __c8_L_find_backward_ir_685
 __c8_L_find_backward_ir_693:
         ld hl, (__c8_t_find_backward_0)
@@ -8340,9 +8341,9 @@ __c8_t_scroll_text_area_0:
 __c8_t_scroll_text_area_1:
     ds 2
 __c8_t_cursor_0:
-    ds 2
+    ds 1
 __c8_t_cursor_1:
-    ds 2
+    ds 1
 __c8_t_screen_put_0:
     ds 1
 __c8_t_screen_put_1:
@@ -8624,7 +8625,7 @@ __c8_t_find_backward_0:
 __c8_t_find_backward_1:
     ds 2
 __c8_t_find_backward_4:
-    ds 1
+    ds 2
 __c8_t_do_find_0:
     ds 1
 __c8_t_do_find_1:

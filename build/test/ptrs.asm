@@ -117,8 +117,7 @@ __c8_L_sum_step_ir_5:
         jp nz, __c8_L_sum_step_ir_6
         jp __c8_L_sum_step_ir_7
 __c8_L_sum_step_ir_6:
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         add a, b
         ld e, a
@@ -157,8 +156,7 @@ __c8_L_sum_cached_ir_9:
         jp nz, __c8_L_sum_cached_ir_10
         jp __c8_L_sum_cached_ir_11
 __c8_L_sum_cached_ir_10:
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         add a, b
         ld e, a
@@ -318,8 +316,7 @@ __c8_L_main_ir_22:
         ld b, 0
         ld c, a
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -347,8 +344,7 @@ __c8_L_main_ir_25:
         jp __c8_L_main_ir_28
 __c8_L_main_ir_26:
         ld hl, (__c8_t_main_0)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -422,8 +418,7 @@ __c8_L_main_ir_33:
         jp __c8_L_main_ir_35
 __c8_L_main_ir_34:
         ld hl, (__c8_t_main_4)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -458,8 +453,7 @@ __c8_L_main_ir_36:
         jp __c8_L_main_ir_38
 __c8_L_main_ir_37:
         ld hl, (__c8_t_main_4)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -489,8 +483,7 @@ __c8_L_main_ir_39:
         jp __c8_L_main_ir_42
 __c8_L_main_ir_40:
         ld hl, (__c8_g_giter)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -523,8 +516,7 @@ __c8_L_main_ir_42:
         jp __c8_L_main_ir_43
 __c8_L_main_ir_43:
         ld hl, (__c8_g_giter)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -613,8 +605,7 @@ __c8_L_main_ir_49:
         jp __c8_L_main_ir_52
 __c8_L_main_ir_50:
         ld hl, (__c8_t_main_4)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -644,8 +635,7 @@ __c8_L_main_ir_53:
         jp __c8_L_main_ir_56
 __c8_L_main_ir_54:
         ld hl, (__c8_l_main_sp_14)
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_9)
         add a, b
         ld (__c8_t_main_9), a
@@ -687,8 +677,7 @@ __c8_L_main_ir_56:
         ld hl, __c8_l_main_pt_15
         ld bc, 1
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_main_3)
         add a, b
         ld hl, (__c8_t_main_0)

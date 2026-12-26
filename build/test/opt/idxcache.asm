@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 44
+        ld bc, 41
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -57,22 +57,27 @@ __c8_L_fill_ir_4:
 ; ---------------------------------------------------------------
 __c8_f_main:
         call __c8_f_fill
-        ld b, 0
+        xor a
+        ld (__c8_t_main_0), a
 __c8_L_main_ir_6:
-        ld a, b
+        ld a, (__c8_t_main_0)
         cp 16
         jr nc, __c8_L_main_ir_9
-        ld d, 0
-        ld e, b
         ld hl, __c8_g_out
+        ld a, (__c8_t_main_0)
+        ld d, 0
+        ld e, a
         add hl, de
-        ld (__c8_t_main_1), hl
+        ld b, h
+        ld c, l
         ld hl, __c8_g_buf
         add hl, de
         ld a, (hl)
-        ld hl, (__c8_t_main_1)
-        ld (hl), a
-        inc b
+        ld (bc), a
+        push hl
+        ld hl, __c8_t_main_0
+        inc (hl)
+        pop hl
         jr __c8_L_main_ir_6
 __c8_L_main_ir_9:
     ld hl, __c8_g_out
@@ -98,8 +103,8 @@ __c8_g_buf:
     ds 16
 __c8_g_out:
     ds 16
-__c8_t_main_1:
-    ds 2
+__c8_t_main_0:
+    ds 1
 __c8_rt_mul_a:
     ds 2
 __c8_rt_cnt:

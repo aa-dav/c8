@@ -172,8 +172,7 @@ __c8_L_sum3_ir_11:
         ld b, 0
         ld c, d
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         add a, b
         ld e, a

@@ -7,7 +7,7 @@ __c8_start:
         ; clear BSS
         ld hl, __c8_bss_start
         ld de, __c8_bss_start + 1
-        ld bc, 568
+        ld bc, 560
         ld (hl), 0
         ldir
         ld (__c8_exit_sp), sp
@@ -534,8 +534,6 @@ __c8_L_draw_border_ir_50:
         ld (__c8_p_put_char_y), a
         ld a, b
         call __c8_f_put_char
-        ld a, 35
-        ld (__c8_p_put_char_c), a
         ld a, 21
         ld (__c8_p_put_char_y), a
         ld a, b
@@ -554,8 +552,6 @@ __c8_L_draw_border_ir_54:
         ld (__c8_p_put_char_y), a
         xor a
         call __c8_f_put_char
-        ld a, 35
-        ld (__c8_p_put_char_c), a
         ld a, b
         ld (__c8_p_put_char_y), a
         ld a, 31
@@ -628,32 +624,36 @@ __c8_f_on_snake:
         push hl
         push de
         push bc
-        ld b, a
+        ld (__c8_t_on_snake_0), a
         ld a, (__c8_p_on_snake_y)
-        ld c, a
+        ld (__c8_t_on_snake_1), a
         xor a
-        ld (__c8_t_on_snake_5), a
+        ld (__c8_t_on_snake_2), a
         ld a, (__c8_g_tail_idx)
-        ld (__c8_t_on_snake_6), a
+        ld (__c8_t_on_snake_3), a
 __c8_L_on_snake_ir_61:
         ld a, (__c8_g_snake_len)
-        ld d, a
-        ld a, (__c8_t_on_snake_5)
-        cp d
+        ld b, a
+        ld a, (__c8_t_on_snake_2)
+        cp b
         jr nc, __c8_L_on_snake_ir_63
-        ld a, (__c8_t_on_snake_6)
+        ld hl, __c8_g_snake_x
+        ld a, (__c8_t_on_snake_3)
         ld d, 0
         ld e, a
-        ld (__c8_t_on_snake_0), de
-        ld hl, __c8_g_snake_x
         add hl, de
-        ld a, (hl)
-        cp b
+        ld b, (hl)
+        ld a, (__c8_t_on_snake_0)
+        ld c, a
+        ld a, b
+        cp c
         jr nz, __c8_L_on_snake_ir_65
-        ld de, (__c8_t_on_snake_0)
         ld hl, __c8_g_snake_y
         add hl, de
-        ld a, (hl)
+        ld b, (hl)
+        ld a, (__c8_t_on_snake_1)
+        ld c, a
+        ld a, b
         cp c
         jr z, __c8_L_on_snake_ir_64
         jr __c8_L_on_snake_ir_65
@@ -670,11 +670,11 @@ __c8_L_on_snake_ir_64:
         pop hl
         ret
 __c8_L_on_snake_ir_65:
-        ld a, (__c8_t_on_snake_6)
+        ld a, (__c8_t_on_snake_3)
         inc a
         and 255
-        ld (__c8_t_on_snake_6), a
-        ld hl, __c8_t_on_snake_5
+        ld (__c8_t_on_snake_3), a
+        ld hl, __c8_t_on_snake_2
         inc (hl)
         jr __c8_L_on_snake_ir_61
 
@@ -768,16 +768,11 @@ __c8_f_init_game:
         ld (__c8_p_put_char_y), a
         ld a, 10
         call __c8_f_put_char
-        ld a, 111
-        ld (__c8_p_put_char_c), a
-        ld a, 12
-        ld (__c8_p_put_char_y), a
         ld a, 11
         call __c8_f_put_char
         ld a, 79
         ld (__c8_p_put_char_c), a
         ld a, 12
-        ld (__c8_p_put_char_y), a
         call __c8_f_put_char
         call __c8_f_draw_score
         pop hl
@@ -1174,10 +1169,12 @@ __c8_p_on_snake_y:
 __c8_t_print_u_0:
     ds 2
 __c8_t_on_snake_0:
-    ds 2
-__c8_t_on_snake_5:
     ds 1
-__c8_t_on_snake_6:
+__c8_t_on_snake_1:
+    ds 1
+__c8_t_on_snake_2:
+    ds 1
+__c8_t_on_snake_3:
     ds 1
 __c8_t_step_0:
     ds 1

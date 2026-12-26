@@ -427,8 +427,6 @@ __c8_f_main:
         ld a, 128
         call __c8_f_sar8
         ld (__c8_g_out+22), a
-        ld a, 8
-        ld (__c8_p_sar8_n), a
         ld a, 127
         call __c8_f_sar8
         ld (__c8_g_out+23), a

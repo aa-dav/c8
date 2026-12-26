@@ -302,8 +302,8 @@ __c8_L_main_ir_57:
         xor a
 __c8_L_main_ir_58:
         call __c8_f_put
-        ld hl, 40000
         ld de, 100
+        ld hl, 40000
         or a
         sbc hl, de
         jr c, __c8_L_main_ir_60
@@ -315,7 +315,6 @@ __c8_L_main_ir_60:
 __c8_L_main_ir_61:
         call __c8_f_put
         ld hl, 40000
-        ld de, 100
         or a
         sbc hl, de
         jr nz, __c8_L_main_ir_63
@@ -335,8 +334,7 @@ __c8_L_main_ir_64:
         add a, a
         add a, a
         call __c8_f_put
-        ld de, 40000
-        ex de, hl
+        ld hl, 40000
         add hl, hl
         ld de, 40000
         add hl, de
@@ -435,10 +433,8 @@ __c8_L_main_shlc_88:
         ld (hl), c
         inc hl
         ld (hl), b
-        ld bc, 2
-        ld h, b
-        ld l, c
-        add hl, bc
+        ld hl, 2
+        add hl, hl
         ld bc, __c8_l_main_words_12
         add hl, bc
         ld bc, 30
@@ -460,11 +456,9 @@ __c8_L_main_shlc_88:
         ld a, e
         call __c8_f_put
         ld a, 2
-        ld d, 0
-        ld e, a
-        ld h, d
+        ld h, 0
         ld l, a
-        add hl, de
+        add hl, hl
         ld de, __c8_l_main_words_12
         add hl, de
         ld e, (hl)
@@ -577,12 +571,12 @@ __c8_L_main_ir_73:
         ld (__c8_l_main_buf_20+2), a
         ld a, 13
         ld (__c8_l_main_buf_20+3), a
+        ld de, __c8_l_main_buf_20+2
         ld a, 255
         ld l, a
         rlca
         sbc a, a
         ld h, a
-        ld de, __c8_l_main_buf_20+2
         add hl, de
         ld a, (hl)
         call __c8_f_put
@@ -591,7 +585,6 @@ __c8_L_main_ir_73:
         rlca
         sbc a, a
         ld h, a
-        ld de, __c8_l_main_buf_20+2
         add hl, de
         ld a, (hl)
         call __c8_f_put
@@ -617,8 +610,7 @@ __c8_L_main_shlc_92:
         djnz __c8_L_main_shl_91
         pop bc
         call __c8_f_put
-        ld de, 3
-        ex de, hl
+        ld hl, 3
         push bc
         inc b
         jr __c8_L_main_shlc_94
@@ -627,34 +619,31 @@ __c8_L_main_shl_93:
 __c8_L_main_shlc_94:
         djnz __c8_L_main_shl_93
         pop bc
-        ld d, h
-        ld e, l
-        ld a, e
+        ld a, l
         call __c8_f_put
-        ld a, d
+        ld a, h
         call __c8_f_put
         ld a, 100
+        ld b, 7
         add a, a
         add a, 100
         add a, a
         add a, 100
-        ld b, a
+        ld c, a
         call __c8_f_put
-        ld c, 7
         push bc
         push de
-        ld a, b
-        ld e, c
+        ld a, c
+        ld e, b
         call __c8_divu8
         pop de
         pop bc
-        ld b, a
+        ld c, a
         call __c8_f_put
-        ld c, 7
         push bc
         push de
-        ld a, b
-        ld e, c
+        ld a, c
+        ld e, b
         call __c8_modu8
         pop de
         pop bc

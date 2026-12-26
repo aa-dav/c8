@@ -189,7 +189,6 @@ __c8_f_main:
         call __c8_f_logicv
         ld (__c8_g_out+4), a
         xor a
-        ld (__c8_p_logicv_b), a
         call __c8_f_logicv
         ld (__c8_g_out+5), a
         xor a
