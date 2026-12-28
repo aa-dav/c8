@@ -91,11 +91,9 @@ __c8_L_main_ir_5:
         cp 8
         jr nc, __c8_L_main_ir_8
         ld hl, __c8_g_data
-        ld a, (__c8_t_main_2)
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (__c8_t_main_2)
         inc a
         ld (hl), a
         ld hl, __c8_t_main_2
@@ -129,7 +127,6 @@ __c8_L_main_ir_9:
         cp 4
         jr nc, __c8_L_main_ir_12
         ld de, __c8_l_main_words_5
-        ld a, (__c8_t_main_2)
         ld h, 0
         ld l, a
         add hl, hl
@@ -169,7 +166,6 @@ __c8_L_main_ir_13:
         cp 3
         jr nc, __c8_L_main_ir_16
         ld de, __c8_g_pts
-        ld a, (__c8_t_main_2)
         ld b, 0
         ld c, a
         ld h, b
@@ -228,11 +224,9 @@ __c8_L_main_ir_17:
         cp 4
         jr nc, __c8_L_main_ir_20
         ld hl, __c8_l_main_local_4
-        ld a, (__c8_t_main_2)
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (__c8_t_main_2)
         add a, 30
         ld (hl), a
         ld hl, __c8_t_main_2

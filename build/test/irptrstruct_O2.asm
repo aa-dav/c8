@@ -77,7 +77,6 @@ __c8_L_main_ir_4:
         cp 4
         jr nc, __c8_L_main_ir_7
         ld de, __c8_g_arr
-        ld a, (__c8_t_main_3)
         ld h, 0
         ld l, a
         add hl, hl

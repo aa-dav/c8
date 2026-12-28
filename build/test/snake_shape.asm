@@ -806,15 +806,13 @@ __c8_L_step_ir_75:
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld hl, __c8_g_snake_y
         ld a, (__c8_g_head_idx)
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (hl)
-        ld c, a
+        ld c, (hl)
         ld a, (__c8_g_dir)
         or a
         jr z, __c8_L_step_ir_91

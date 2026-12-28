@@ -275,7 +275,6 @@ __c8_L_draw_room_pixels_ir_17:
         cp 20
         jr nc, __c8_L_draw_room_pixels_ir_20
         ld de, __c8_g_scr_line_start
-        ld a, (__c8_t_draw_room_pixels_1)
         ld h, 0
         ld l, a
         add hl, hl
@@ -436,8 +435,6 @@ __c8_f_draw_sprite:
         and 3
         ld (__c8_t_draw_sprite_2), a
         pop bc
-        ld h, b
-        ld l, c
         ld a, (hl)
         ld (__c8_t_draw_sprite_3), a
         inc hl
@@ -451,12 +448,10 @@ __c8_f_draw_sprite:
         ld e, a
         push bc
         call __c8_mul16
-        pop bc
         add hl, hl
         ld a, (__c8_t_draw_sprite_2)
         ld d, 0
         ld e, a
-        push bc
         call __c8_mul16
         pop bc
         push hl
@@ -526,13 +521,11 @@ __c8_L_draw_sprite_ir_39:
         cp b
         jr nc, __c8_L_draw_sprite_ir_37
         ld hl, (__c8_t_draw_sprite_7)
-        ld a, (hl)
+        ld b, (hl)
         inc hl
-        ld b, a
-        ld a, (hl)
+        ld c, (hl)
         inc hl
         ld (__c8_t_draw_sprite_7), hl
-        ld c, a
         ld a, d
         cp 1
         jr nc, __c8_L_draw_sprite_ir_43
@@ -1058,8 +1051,7 @@ __c8_L_move_actors_ir_83:
         ld (__c8_t_move_actors_0), hl
         ld hl, (__c8_t_move_actors_6)
         inc hl
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld de, 2
         ld hl, (__c8_t_move_actors_6)
         add hl, de
@@ -1237,7 +1229,6 @@ __c8_L_move_actors_ir_110:
 __c8_L_move_actors_ir_111:
         jr __c8_L_move_actors_ir_108
 __c8_L_move_actors_ir_112:
-        ld a, (__c8_t_move_actors_11)
         inc a
         ld (__c8_t_move_actors_9), a
         jr __c8_L_move_actors_ir_111
@@ -1312,23 +1303,19 @@ __c8_L_move_actors_ir_120:
         jr c, __c8_L_move_actors_ir_124
         jr __c8_L_move_actors_ir_126
 __c8_L_move_actors_ir_121:
-        ld a, (__c8_t_move_actors_11)
         dec a
         ld (__c8_t_move_actors_9), a
 __c8_L_move_actors_ir_122:
         jr __c8_L_move_actors_ir_119
 __c8_L_move_actors_ir_123:
-        ld a, (__c8_t_move_actors_11)
         ld (__c8_t_move_actors_9), a
         jr __c8_L_move_actors_ir_122
 __c8_L_move_actors_ir_124:
-        ld a, (__c8_t_move_actors_11)
         inc a
         ld (__c8_t_move_actors_9), a
 __c8_L_move_actors_ir_125:
         jr __c8_L_move_actors_ir_119
 __c8_L_move_actors_ir_126:
-        ld a, (__c8_t_move_actors_11)
         ld (__c8_t_move_actors_9), a
         jr __c8_L_move_actors_ir_125
 __c8_L_move_actors_ir_127:
@@ -1474,13 +1461,11 @@ __c8_L_redraw_dirty_cells_ir_136:
         ld d, (hl)
         inc hl
         ld (__c8_t_redraw_dirty_cells_14), hl
-        push de
+        ld b, d
         ld hl, __c8_g_cell_slot
-        pop bc
-        ld d, b
-        ld e, c
+        ld c, e
         add hl, de
-        ld (__c8_t_redraw_dirty_cells_21), hl
+        ld (__c8_t_redraw_dirty_cells_20), hl
         push hl
         ld hl, __c8_t_redraw_dirty_cells_16
         inc (hl)
@@ -1650,7 +1635,7 @@ __c8_L_redraw_dirty_cells_ir_139:
         add hl, de
         ld d, h
         ld e, l
-        ld (__c8_t_redraw_dirty_cells_21), de
+        ld (__c8_t_redraw_dirty_cells_20), de
         ld a, (__c8_t_redraw_dirty_cells_9)
         ld (__c8_t_redraw_dirty_cells_17), a
         jr __c8_L_redraw_dirty_cells_ir_141
@@ -1672,7 +1657,6 @@ __c8_L_redraw_dirty_cells_ir_141:
         jr c, __c8_L_redraw_dirty_cells_ir_142
         jr nz, __c8_L_redraw_dirty_cells_ir_143
 __c8_L_redraw_dirty_cells_ir_142:
-        ld a, (__c8_t_redraw_dirty_cells_17)
         add a, a
         add a, a
         add a, a
@@ -1692,8 +1676,6 @@ __c8_L_redraw_dirty_cells_ir_143:
         dec (hl)
         jp __c8_L_redraw_dirty_cells_ir_138
 __c8_L_redraw_dirty_cells_ir_144:
-        ld a, (__c8_t_redraw_dirty_cells_10)
-        ld c, a
         ld a, b
         sub c
         ld (__c8_t_redraw_dirty_cells_23), a
@@ -1747,7 +1729,7 @@ __c8_L_redraw_dirty_cells_ir_149:
         jr c, __c8_L_redraw_dirty_cells_ir_150
         jr nz, __c8_L_redraw_dirty_cells_ir_151
 __c8_L_redraw_dirty_cells_ir_150:
-        ld hl, (__c8_t_redraw_dirty_cells_21)
+        ld hl, (__c8_t_redraw_dirty_cells_20)
         ld a, (hl)
         or a
         jr nz, __c8_L_redraw_dirty_cells_ir_152
@@ -1756,11 +1738,11 @@ __c8_L_redraw_dirty_cells_ir_151:
         ld a, (__c8_t_redraw_dirty_cells_4)
         ld d, 0
         ld e, a
-        ld hl, (__c8_t_redraw_dirty_cells_21)
+        ld hl, (__c8_t_redraw_dirty_cells_20)
         add hl, de
         ld d, h
         ld e, l
-        ld (__c8_t_redraw_dirty_cells_21), de
+        ld (__c8_t_redraw_dirty_cells_20), de
         push hl
         ld hl, __c8_t_redraw_dirty_cells_17
         inc (hl)
@@ -1785,9 +1767,9 @@ __c8_L_redraw_dirty_cells_ir_152:
         ld (__c8_t_redraw_dirty_cells_26), a
         jr __c8_L_redraw_dirty_cells_ir_154
 __c8_L_redraw_dirty_cells_ir_153:
-        ld hl, (__c8_t_redraw_dirty_cells_21)
+        ld hl, (__c8_t_redraw_dirty_cells_20)
         inc hl
-        ld (__c8_t_redraw_dirty_cells_21), hl
+        ld (__c8_t_redraw_dirty_cells_20), hl
         ld de, 2
         ld hl, (__c8_t_redraw_dirty_cells_15)
         add hl, de
@@ -2414,7 +2396,7 @@ __c8_t_redraw_dirty_cells_16:
     ds 1
 __c8_t_redraw_dirty_cells_17:
     ds 1
-__c8_t_redraw_dirty_cells_21:
+__c8_t_redraw_dirty_cells_20:
     ds 2
 __c8_t_redraw_dirty_cells_22:
     ds 1

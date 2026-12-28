@@ -3705,6 +3705,236 @@ bool foldStackTemporaries(std::vector<AsmLine>& lines, size_t begin,
         changed = true;
     }
 
+    // foldStackTemporaries sometimes turns a round-trip pair copy into
+    // "push src ... pop dst" and leaves the explicit copy back to src.  If
+    // src was untouched between push and pop, pop already made both pairs
+    // equal, so that copy-back is a self-copy.  Drop it.
+    for (;;) {
+        bool removed = false;
+        for (size_t i = begin; i < end && !removed; ++i) {
+            if (!lines[i].instruction) continue;
+            Ins p;
+            if (!parseIns(lines[i].text, p) || p.mn != "push" ||
+                p.ops.size() != 1)
+                continue;
+            const std::string& src = p.ops[0];
+            if (src != "bc" && src != "de" && src != "hl") continue;
+            for (size_t j = i + 1; j + 2 < end; ++j) {
+                if (!lines[j].instruction) {
+                    std::string t = trim(lines[j].text);
+                    if (!t.empty() && t[0] != ';') break;
+                    continue;
+                }
+                Ins q;
+                if (!parseIns(lines[j].text, q)) break;
+                if (q.mn == "push" || q.mn == "call" ||
+                    q.mn == "jp" || q.mn == "jr" || q.mn == "ret" ||
+                    q.mn == "rst" || q.mn == "djnz" || q.mn == "ex" ||
+                    q.mn == "exx" || q.mn == "reti" || q.mn == "retn")
+                    break;
+                bool safeBetween = true;
+                for (const std::string& op : q.ops)
+                    if (hasToken(op, "sp")) safeBetween = false;
+                if (!safeBetween || mentionsNamedPair(q, src)) break;
+                // The pop itself closes the interval.
+                if (q.mn == "pop" && q.ops.size() == 1) {
+                    if (q.ops[0] == src || q.ops[0] == "ix") break;
+                    if (!lines[j + 1].instruction ||
+                        !lines[j + 2].instruction)
+                        break;
+                    Ins c, d;
+                    if (!parseIns(lines[j + 1].text, c) ||
+                        !parseIns(lines[j + 2].text, d))
+                        break;
+                    std::string bs, bd;
+                    if (pairCopy(c, d, bs, bd) && bs == q.ops[0] &&
+                        bd == src) {
+                        lines.erase(lines.begin() + (long long)(j + 1),
+                                    lines.begin() + (long long)(j + 3));
+                        end -= 2;
+                        changed = true;
+                        removed = true;
+                    }
+                    break;
+                }
+            }
+            if (removed) break;
+        }
+        if (!removed) break;
+    }
+    // Once the copy-back is gone, a push/pop pair that only copies src to
+    // dst is cheaper as the two direct byte loads when no instruction in
+    // between mentions either pair (and the stack itself is not touched).
+    for (;;) {
+        bool converted = false;
+        for (size_t i = begin; i < end && !converted; ++i) {
+            if (!lines[i].instruction) continue;
+            Ins p;
+            if (!parseIns(lines[i].text, p) || p.mn != "push" ||
+                p.ops.size() != 1)
+                continue;
+            const std::string& src = p.ops[0];
+            if (src != "bc" && src != "de" && src != "hl") continue;
+            for (size_t j = i + 1; j < end; ++j) {
+                if (!lines[j].instruction) {
+                    std::string t = trim(lines[j].text);
+                    if (!t.empty() && t[0] != ';') break;
+                    continue;
+                }
+                Ins q;
+                if (!parseIns(lines[j].text, q)) break;
+                if (q.mn == "push" || q.mn == "call" || q.mn == "jp" ||
+                    q.mn == "jr" || q.mn == "ret" || q.mn == "rst" ||
+                    q.mn == "djnz" || q.mn == "ex" || q.mn == "exx" ||
+                    q.mn == "reti" || q.mn == "retn")
+                    break;
+                if (q.mn == "pop" && q.ops.size() == 1) {
+                    const std::string& dst = q.ops[0];
+                    if (dst == src || dst == "ix") break;
+                    if (dst != "bc" && dst != "de" && dst != "hl")
+                        break;
+                    bool safe = true;
+                    for (size_t k = i + 1; k < j; ++k) {
+                        if (!lines[k].instruction) {
+                            std::string t = trim(lines[k].text);
+                            if (!t.empty() && t[0] != ';') safe = false;
+                            continue;
+                        }
+                        Ins mid;
+                        if (!parseIns(lines[k].text, mid)) {
+                            safe = false;
+                            break;
+                        }
+                        if (mentionsNamedPair(mid, src) ||
+                            mentionsNamedPair(mid, dst)) {
+                            safe = false;
+                            break;
+                        }
+                        for (const std::string& op : mid.ops)
+                            if (hasToken(op, "sp")) safe = false;
+                        if (!safe) break;
+                    }
+                    if (safe) {
+                        std::string shi, slo, dhi, dlo;
+                        pairBytesFor(src, shi, slo);
+                        pairBytesFor(dst, dhi, dlo);
+                        lines[i] = {"        ld " + dhi + ", " + shi, true};
+                        lines[j] = {"        ld " + dlo + ", " + slo, true};
+                        changed = true;
+                        converted = true;
+                    }
+                    break;
+                }
+                if (mentionsNamedPair(q, src))
+                    break;
+            }
+            if (converted) break;
+        }
+        if (!converted) break;
+    }
+    // Merge two straight-line save intervals of the same pair:
+    // push r ... pop r ... push r ... pop r.  The code between the two
+    // intervals must neither touch r nor use the stack, otherwise the first
+    // restore would be observable.  mul16/mul8 call wrappers commonly emit
+    // exactly this pattern around back-to-back runtime calls.
+    for (;;) {
+        bool merged = false;
+        for (size_t i = begin; i < end && !merged; ++i) {
+            if (!lines[i].instruction) continue;
+            Ins p;
+            if (!parseIns(lines[i].text, p) || p.mn != "push" ||
+                p.ops.size() != 1)
+                continue;
+            const std::string& reg = p.ops[0];
+            if (reg != "bc" && reg != "de" && reg != "hl") continue;
+            size_t j = i + 1;
+            bool foundPop = false;
+            for (; j < end; ++j) {
+                if (!lines[j].instruction) {
+                    std::string t = trim(lines[j].text);
+                    if (!t.empty() && t[0] != ';') break;
+                    continue;
+                }
+                Ins q;
+                if (!parseIns(lines[j].text, q)) break;
+                if (q.mn == "pop" && q.ops.size() == 1 &&
+                    q.ops[0] == reg) {
+                    foundPop = true;
+                    break;
+                }
+                if (q.mn == "push" || q.mn == "pop" || q.mn == "jp" ||
+                    q.mn == "jr" || q.mn == "ret" || q.mn == "rst" ||
+                    q.mn == "djnz" || q.mn == "ex" || q.mn == "exx" ||
+                    q.mn == "halt" || q.mn == "reti" || q.mn == "retn")
+                    break;
+                bool badSp = false;
+                for (const std::string& op : q.ops)
+                    if (hasToken(op, "sp")) badSp = true;
+                if (badSp) break;
+            }
+            if (!foundPop) continue;
+            size_t qidx = end;
+            for (size_t k = j + 1; k < end; ++k) {
+                if (!lines[k].instruction) {
+                    std::string t = trim(lines[k].text);
+                    if (!t.empty() && t[0] != ';') break;
+                    continue;
+                }
+                Ins in;
+                if (!parseIns(lines[k].text, in)) break;
+                if (in.mn == "push" && in.ops.size() == 1 &&
+                    in.ops[0] == reg) {
+                    qidx = k;
+                    break;
+                }
+                if (in.mn == "push" || in.mn == "pop" || in.mn == "jp" ||
+                    in.mn == "jr" || in.mn == "ret" || in.mn == "rst" ||
+                    in.mn == "djnz" || in.mn == "ex" || in.mn == "exx" ||
+                    in.mn == "halt" || in.mn == "reti" ||
+                    in.mn == "retn")
+                    break;
+                bool badSp = false;
+                for (const std::string& op : in.ops)
+                    if (hasToken(op, "sp")) badSp = true;
+                if (badSp) break;
+                if (mentionsNamedPair(in, reg)) break;
+            }
+            if (qidx == end) continue;
+            bool hasPop2 = false;
+            for (size_t k = qidx + 1; k < end; ++k) {
+                if (!lines[k].instruction) {
+                    std::string t = trim(lines[k].text);
+                    if (!t.empty() && t[0] != ';') break;
+                    continue;
+                }
+                Ins in;
+                if (!parseIns(lines[k].text, in)) break;
+                if (in.mn == "pop" && in.ops.size() == 1 &&
+                    in.ops[0] == reg) {
+                    hasPop2 = true;
+                    break;
+                }
+                if (in.mn == "push" || in.mn == "pop" || in.mn == "jp" ||
+                    in.mn == "jr" || in.mn == "ret" || in.mn == "rst" ||
+                    in.mn == "djnz" || in.mn == "ex" || in.mn == "exx" ||
+                    in.mn == "halt" || in.mn == "reti" ||
+                    in.mn == "retn")
+                    break;
+                bool badSp = false;
+                for (const std::string& op : in.ops)
+                    if (hasToken(op, "sp")) badSp = true;
+                if (badSp) break;
+            }
+            if (!hasPop2) continue;
+            lines.erase(lines.begin() + (long long)qidx);
+            lines.erase(lines.begin() + (long long)j);
+            end -= 2;
+            changed = true;
+            merged = true;
+        }
+        if (!merged) break;
+    }
+
     return changed;
 }
 

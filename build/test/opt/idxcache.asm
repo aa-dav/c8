@@ -64,7 +64,6 @@ __c8_L_main_ir_6:
         cp 16
         jr nc, __c8_L_main_ir_9
         ld hl, __c8_g_out
-        ld a, (__c8_t_main_0)
         ld d, 0
         ld e, a
         add hl, de
