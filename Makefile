@@ -92,6 +92,7 @@ test: all harness $(TAPCHECK)
 	$(SH) tests/check_sign.sh
 	$(SH) tests/check_compare.sh
 	$(SH) tests/check_args.sh
+	$(SH) tests/check_asm.sh
 	$(SH) tests/check_opt.sh
 	$(SH) tests/check_cse.sh
 	$(SH) tests/check_macros.sh

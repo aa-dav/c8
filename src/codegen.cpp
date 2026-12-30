@@ -1,7 +1,6 @@
 #include "codegen.h"
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <functional>
 
 namespace c8 {
@@ -100,6 +99,11 @@ void sinkSingleUseParamLoads(ir::Function& function,
             const ir::Inst& in = insts[(size_t)i];
             switch (in.op) {
                 case ir::Op::AsmBlock:
+                case ir::Op::In8:
+                case ir::Op::Out8:
+                case ir::Op::Di:
+                case ir::Op::Ei:
+                case ir::Op::Halt:
                 case ir::Op::Store8:
                 case ir::Op::Store8Ptr:
                 case ir::Op::Store16Ptr:
@@ -689,6 +693,18 @@ void CodeGen::emitFunction(TopDecl* td, Declarator* d) {
     label(fn->label);
     size_t fnStart = out_.size();
 
+    if (fn->isNaked) {
+        // Naked asm function: emit only the function label and the literal
+        // asm body.  No prologue, epilogue, callee-save wrapper, register
+        // cache accesses or compiler-generated RET.
+        Stmt* body = td->body;
+        if (body && body->kind == StmtKind::Asm) {
+            for (const std::string& line : body->asmLines)
+                raw(asmSubstitute(line));
+        }
+        return;
+    }
+
     if (tryEmitCountedCopyFunction(td, fn)) {
         ins("ret");
     } else if (tryEmitCountedFillFunction(td, fn)) {
@@ -776,6 +792,7 @@ void CodeGen::emitFunction(TopDecl* td, Declarator* d) {
     int saveMask = 0;
     bool saveA = false;
     bool saveHL = false;
+    bool contractIX = false;
     if (fn->name != "main") {
         Type* ret = fn->sig ? fn->sig->ret : nullptr;
         bool retA = ret && ret->size() == 1;
@@ -860,6 +877,28 @@ void CodeGen::emitFunction(TopDecl* td, Declarator* d) {
         bool bodyHL = false;
         int analyzedSaveMask = 0;
         for (size_t i = fnStart; i < fnEnd; ++i) {
+            if (out_[i].asmContract) {
+                // Explicit contract: trust the declared register set instead
+                // of the conservative text scanner.  The generated operand
+                // moves around the block are analysed normally above/below.
+                uint32_t def = out_[i].asmDef;
+                if (def & (1u << (int)ir::Reg::A)) bodyA = true;
+                if (def & ((1u << (int)ir::Reg::H) |
+                           (1u << (int)ir::Reg::L) |
+                           (1u << (int)ir::Reg::HL)))
+                    bodyHL = true;
+                if (def & ((1u << (int)ir::Reg::B) |
+                           (1u << (int)ir::Reg::C) |
+                           (1u << (int)ir::Reg::BC)))
+                    analyzedSaveMask |= 1;
+                if (def & ((1u << (int)ir::Reg::D) |
+                           (1u << (int)ir::Reg::E) |
+                           (1u << (int)ir::Reg::DE)))
+                    analyzedSaveMask |= 2;
+                if (def & (1u << (int)ir::Reg::IX))
+                    contractIX = true;
+                continue;
+            }
             if (out_[i].instruction) {
                 if (writesA(out_[i].text)) bodyA = true;
                 if (writesHL(out_[i].text)) bodyHL = true;
@@ -893,7 +932,7 @@ void CodeGen::emitFunction(TopDecl* td, Declarator* d) {
     }
     bool saveBC = (saveMask & 1) != 0;
     bool saveDE = (saveMask & 2) != 0;
-    bool saveIX = usesIX_;
+    bool saveIX = usesIX_ || contractIX;
     std::vector<std::string> pushes, pops;
     if (saveA) { pushes.push_back("        push af"); pops.push_back("        pop af"); }
     if (saveHL) { pushes.push_back("        push hl"); pops.push_back("        pop hl"); }
@@ -1155,6 +1194,11 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                 in.op != ir::Op::ReturnParamA &&
                 in.op != ir::Op::ReturnParamHL &&
                 in.op != ir::Op::AsmBlock &&
+                in.op != ir::Op::In8 &&
+                in.op != ir::Op::Out8 &&
+                in.op != ir::Op::Di &&
+                in.op != ir::Op::Ei &&
+                in.op != ir::Op::Halt &&
                 in.op != ir::Op::Store8OperandImm &&
                 in.op != ir::Op::Store16OperandImm &&
                 in.op != ir::Op::SetArgAImm &&
@@ -1364,8 +1408,53 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     }
                     break;
                 }
+                case ir::Op::In8: {
+                    if (in.uses.size() != 1 || in.defs.size() != 1)
+                        return false;
+                    int u = in.uses[0], d = in.defs[0];
+                    if (u < 0 || d < 0 ||
+                        u >= (int)function.vregs.size() ||
+                        d >= (int)function.vregs.size() ||
+                        function.vregs[(size_t)u].width != 2 ||
+                        function.vregs[(size_t)d].width != 1 ||
+                        assignment[(size_t)u] != ir::Reg::BC ||
+                        assignment[(size_t)d] != ir::Reg::A)
+                        return false;
+                    break;
+                }
+                case ir::Op::Out8: {
+                    if (!in.defs.empty() || in.uses.size() != 2)
+                        return false;
+                    int p = in.uses[0], v = in.uses[1];
+                    if (p < 0 || v < 0 ||
+                        p >= (int)function.vregs.size() ||
+                        v >= (int)function.vregs.size() ||
+                        function.vregs[(size_t)p].width != 2 ||
+                        function.vregs[(size_t)v].width != 1 ||
+                        assignment[(size_t)p] != ir::Reg::BC ||
+                        assignment[(size_t)v] != ir::Reg::A)
+                        return false;
+                    break;
+                }
+                case ir::Op::Di:
+                case ir::Op::Ei:
+                case ir::Op::Halt:
+                    if (!in.uses.empty() || !in.defs.empty() ||
+                        !in.forced.empty())
+                        return false;
+                    break;
                 case ir::Op::AsmBlock: {
-                    if (!in.defs.empty() || !in.uses.empty()) return false;
+                    if (in.asmFullClobber &&
+                        (!in.defs.empty() || !in.uses.empty()))
+                        return false;
+                    for (int v : in.defs)
+                        if (v < 0 || v >=
+                                         (int)function.vregs.size())
+                            return false;
+                    for (int v : in.uses)
+                        if (v < 0 || v >=
+                                         (int)function.vregs.size())
+                            return false;
                     break;
                 }
                 case ir::Op::Store8Operand: {
@@ -2437,6 +2526,21 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     if (dst != ir::Reg::HL) storeHLToPair(dst);
                     break;
                 }
+                case ir::Op::In8:
+                    ins("in a, (c)");
+                    break;
+                case ir::Op::Out8:
+                    ins("out (c), a");
+                    break;
+                case ir::Op::Di:
+                    ins("di");
+                    break;
+                case ir::Op::Ei:
+                    ins("ei");
+                    break;
+                case ir::Op::Halt:
+                    ins("halt");
+                    break;
                 case ir::Op::AsmBlock: {
                     std::string text = in.operand;
                     size_t pos = 0;
@@ -2448,7 +2552,15 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                                      : nl - pos);
                         if (!line.empty() && line.back() == '\r')
                             line.pop_back();
-                        raw(line);
+                        if (!in.asmFullClobber && in.asmContract) {
+                            AsmLine al;
+                            al.text = line;
+                            al.asmContract = true;
+                            al.asmDef = in.asmClobbers;
+                            out_.push_back(std::move(al));
+                        } else {
+                            raw(line);
+                        }
                         if (nl == std::string::npos) break;
                         pos = nl + 1;
                     }
@@ -3850,6 +3962,12 @@ bool CodeGen::foldIRExpressions(ir::Function& function) {
                 return true;
             case ir::Op::AsmBlock:
                 return !in.asmPure;
+            case ir::Op::In8:
+            case ir::Op::Out8:
+            case ir::Op::Di:
+            case ir::Op::Ei:
+            case ir::Op::Halt:
+                return true;
             default:
                 return false;
         }
@@ -4829,7 +4947,9 @@ bool CodeGen::foldPointerPostIncrement(ir::Function& function) {
                 if (in.targetBlock >= 0 || in.altBlock >= 0 ||
                     in.op == ir::Op::Jump || in.op == ir::Op::Call ||
                     in.op == ir::Op::CallIndirectBC ||
-                    in.op == ir::Op::AsmBlock)
+                    in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
+                    in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
+                    in.op == ir::Op::Ei || in.op == ir::Op::Halt)
                     break;
                 if (!has(in.uses, ptr) && !has(in.defs, ptr)) continue;
                 // A PostInc statement can leave the dead "old value" copy
@@ -4949,6 +5069,22 @@ static uint32_t physicalRegMask(ir::Reg r) {
     }
 }
 
+static bool asmIrRegName(const std::string& name, ir::Reg& out) {
+    if (name == "A") out = ir::Reg::A;
+    else if (name == "B") out = ir::Reg::B;
+    else if (name == "C") out = ir::Reg::C;
+    else if (name == "D") out = ir::Reg::D;
+    else if (name == "E") out = ir::Reg::E;
+    else if (name == "H") out = ir::Reg::H;
+    else if (name == "L") out = ir::Reg::L;
+    else if (name == "BC") out = ir::Reg::BC;
+    else if (name == "DE") out = ir::Reg::DE;
+    else if (name == "HL") out = ir::Reg::HL;
+    else if (name == "IX") out = ir::Reg::IX;
+    else return false;
+    return true;
+}
+
 // IR-level equivalent of the retained-spill-pair and redundant-temp-reload
 // peepholes.  After instruction selection assigns physical registers we know
 // which pair holds a private temporary; a later reload of the same slot can
@@ -4975,6 +5111,11 @@ static bool foldAssignedTempReloads(ir::Function& function,
             case ir::Op::Call:
             case ir::Op::CallIndirectBC:
             case ir::Op::AsmBlock:
+            case ir::Op::In8:
+            case ir::Op::Out8:
+            case ir::Op::Di:
+            case ir::Op::Ei:
+            case ir::Op::Halt:
             case ir::Op::Jump:
             case ir::Op::CmpBranch8:
             case ir::Op::CmpBranch8Imm:
@@ -5388,7 +5529,9 @@ static bool promoteSpilledPairsInBlocks(
                 }
                 rangeWrites |= writesForRange(in);
                 if (in.op == ir::Op::CallIndirectBC ||
-                    in.op == ir::Op::AsmBlock)
+                    in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
+                    in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
+                    in.op == ir::Op::Ei || in.op == ir::Op::Halt)
                     rangeWrites |= allOrdMask;
                 for (int v : in.uses)
                     if (v >= 0 && v < nv)
@@ -5513,7 +5656,9 @@ static bool promoteSpilledPairsInBlocks(
                     }
                     rangeWrites |= writesForRange(in);
                     if (in.op == ir::Op::CallIndirectBC ||
-                        in.op == ir::Op::AsmBlock)
+                        in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
+                        in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
+                        in.op == ir::Op::Ei || in.op == ir::Op::Halt)
                         rangeWrites |= allOrdMask;
                 }
                 if (!rangeOk) continue;
@@ -6396,7 +6541,9 @@ static bool pruneUnusedCounterSaves(
                     continue;
                 if (in.op == ir::Op::Call ||
                     in.op == ir::Op::CallIndirectBC ||
-                    in.op == ir::Op::AsmBlock) {
+                    in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
+                    in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
+                    in.op == ir::Op::Ei || in.op == ir::Op::Halt) {
                     unsafe = true;
                     break;
                 }
@@ -6923,6 +7070,11 @@ bool CodeGen::foldHotPairClobberSave(ir::Function& function) {
             case ir::Op::Call:
             case ir::Op::CallIndirectBC:
             case ir::Op::AsmBlock:
+            case ir::Op::In8:
+            case ir::Op::Out8:
+            case ir::Op::Di:
+            case ir::Op::Ei:
+            case ir::Op::Halt:
             case ir::Op::Jump:
             case ir::Op::CmpBranch8:
             case ir::Op::CmpBranch8Imm:
@@ -7121,7 +7273,9 @@ bool CodeGen::foldLoadResultMoves(ir::Function& function) {
                     mid.op == ir::Op::Jump ||
                     mid.op == ir::Op::Call ||
                     mid.op == ir::Op::CallIndirectBC ||
-                    mid.op == ir::Op::AsmBlock) {
+                    mid.op == ir::Op::AsmBlock || mid.op == ir::Op::In8 ||
+                    mid.op == ir::Op::Out8 || mid.op == ir::Op::Di ||
+                    mid.op == ir::Op::Ei || mid.op == ir::Op::Halt) {
                     safe = false;
                     break;
                 }
@@ -7273,7 +7427,9 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
                 continue;
             }
             if (in.op == ir::Op::CallIndirectBC ||
-                in.op == ir::Op::AsmBlock) {
+                in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
+                in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
+                in.op == ir::Op::Ei || in.op == ir::Op::Halt) {
                 cur.clear();
                 invalidateDefs(in);
                 continue;
@@ -11390,6 +11546,115 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
             out = result;
             return true;
         }
+        if (callee && callee->isBuiltin) {
+            const std::string& bn = callee->name;
+            auto makeMove = [&](ir::Op op, int dst, int src) {
+                ir::Inst mv;
+                mv.op = op;
+                mv.defs.push_back(dst);
+                mv.uses.push_back(src);
+                emit(std::move(mv));
+            };
+            if (bn == "c8_di" || bn == "c8_ei" || bn == "c8_halt") {
+                if (!e->args.empty() || wantValue) return false;
+                ir::Inst in;
+                in.op = bn == "c8_di" ? ir::Op::Di
+                      : bn == "c8_ei" ? ir::Op::Ei
+                                      : ir::Op::Halt;
+                emit(std::move(in));
+                out = -1;
+                return true;
+            }
+            if (bn == "c8_in8") {
+                if (e->args.size() != 1) return false;
+                int value = -1;
+                if (!lowerExpr(e->args[0], value)) return false;
+                int conv = -1;
+                if (!convertTo(value, valueTypeOf(e->args[0]), 2, conv))
+                    return false;
+                int port = newVReg(2);
+                makeMove(ir::Op::Move16, port, conv);
+                int result = newVReg(1);
+                ir::Inst in;
+                in.op = ir::Op::In8;
+                in.uses.push_back(port);
+                in.defs.push_back(result);
+                in.forced.push_back({port, ir::Reg::BC});
+                in.forced.push_back({result, ir::Reg::A});
+                emit(std::move(in));
+                out = wantValue ? result : -1;
+                return true;
+            }
+            if (bn == "c8_out8") {
+                if (e->args.size() != 2 || wantValue) return false;
+                // Evaluate both arguments left-to-right and snapshot them
+                // before populating the forced BC/A registers.  This keeps
+                // evaluation order and prevents the value argument from
+                // clobbering an already loaded port.
+                int portValue = -1;
+                if (!lowerExpr(e->args[0], portValue)) return false;
+                int portConv = -1;
+                if (!convertTo(portValue, valueTypeOf(e->args[0]), 2,
+                               portConv))
+                    return false;
+                int portSnap = newVReg(2);
+                makeMove(ir::Op::Move16, portSnap, portConv);
+                int byteValue = -1;
+                if (!lowerExpr(e->args[1], byteValue)) return false;
+                int byteConv = -1;
+                if (!convertTo(byteValue, valueTypeOf(e->args[1]), 1,
+                               byteConv))
+                    return false;
+                int byteSnap = newVReg(1);
+                makeMove(ir::Op::Move8, byteSnap, byteConv);
+                int port = newVReg(2);
+                int val = newVReg(1);
+                makeMove(ir::Op::Move16, port, portSnap);
+                makeMove(ir::Op::Move8, val, byteSnap);
+                ir::Inst in;
+                in.op = ir::Op::Out8;
+                in.uses = {port, val};
+                in.forced.push_back({port, ir::Reg::BC});
+                in.forced.push_back({val, ir::Reg::A});
+                emit(std::move(in));
+                out = -1;
+                return true;
+            }
+            if (bn != "c8_memcpy" || e->args.size() != 3) return false;
+            // c8_memcpy(src, dst, size): HL = source, DE = destination,
+            // BC = byte count, then one inline LDIR.  Snapshot each argument
+            // left-to-right before loading the forced registers so a later
+            // argument evaluation cannot clobber an earlier input.
+            int snaps[3] = {-1, -1, -1};
+            for (int i = 0; i < 3; ++i) {
+                int value = -1;
+                if (!lowerExpr(e->args[(size_t)i], value)) return false;
+                int conv = -1;
+                if (!convertTo(value, valueTypeOf(e->args[(size_t)i]), 2,
+                               conv))
+                    return false;
+                int snap = newVReg(2);
+                makeMove(ir::Op::Move16, snap, conv);
+                snaps[i] = snap;
+            }
+            ir::Inst block;
+            block.op = ir::Op::AsmBlock;
+            block.operand = "    ldir";
+            block.asmFullClobber = false;
+            block.asmContract = true;
+            block.asmNoMem = false;
+            const ir::Reg regs[3] = {ir::Reg::HL, ir::Reg::DE, ir::Reg::BC};
+            for (int i = 0; i < 3; ++i) {
+                int tmp = newVReg(2);
+                makeMove(ir::Op::Move16, tmp, snaps[i]);
+                block.uses.push_back(tmp);
+                block.forced.push_back({tmp, regs[i]});
+                block.asmClobbers |= physicalRegMask(regs[i]);
+            }
+            emit(std::move(block));
+            out = -1;
+            return true;
+        }
         if (!callee || !callee->defined || !callee->sig ||
             !callee->sig->ret || callee->label.empty()) {
             return false;
@@ -12328,12 +12593,103 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
                     if (!text.empty()) text += "\n";
                     text += asmSubstitute(line);
                 }
-                if (!text.empty()) {
+                if (!s->asmHadParen) {
+                    // Legacy asm { ... }: opaque, clobbers every register and
+                    // memory.  spillLiveAroundAsm() inserts the saves/loads.
+                    if (text.empty()) return true;
                     ir::Inst in;
                     in.op = ir::Op::AsmBlock;
                     in.operand = text;
                     in.asmPure = s->asmPure;
+                    in.asmFullClobber = true;
                     emit(std::move(in));
+                    return true;
+                }
+                // Explicit contract (including the empty asm() form).  Build
+                // operand temporaries, force them to the requested registers,
+                // and let the allocator honour the clobber set instead of
+                // spilling every live register around the block.
+                ir::Inst in;
+                in.op = ir::Op::AsmBlock;
+                in.operand = text;
+                in.asmPure = s->asmPure;
+                in.asmFullClobber = false;
+                in.asmContract = s->asmExplicit;
+                in.asmNoMem = s->asmNoMem || s->asmPure;
+                std::vector<LValue> lvals(s->asmOperands.size());
+                std::vector<int> opv(s->asmOperands.size(), -1);
+                std::vector<int> values(s->asmOperands.size(), -1);
+                uint32_t regMask = 0;
+                for (const std::string& cr : s->asmClobbers) {
+                    ir::Reg rr = ir::Reg::None;
+                    if (!asmIrRegName(cr, rr)) return false;
+                    regMask |= physicalRegMask(rr);
+                }
+                // Phase 1: evaluate operand expressions and lvalue addresses
+                // strictly left-to-right, snapshotting each input before any
+                // later expression can clobber its register.  Nothing is
+                // forced into an operand register yet; evaluating a later
+                // operand must be allowed to use A/B/... as scratch.
+                for (size_t ai = 0; ai < s->asmOperands.size(); ++ai) {
+                    const AsmOperand& op = s->asmOperands[ai];
+                    ir::Reg reg = ir::Reg::None;
+                    if (!asmIrRegName(op.reg, reg)) return false;
+                    regMask |= physicalRegMask(reg);
+                    int width = op.width;
+                    if (op.kind != AsmOperandKind::In) {
+                        if (!lowerLValue(op.expr, lvals[ai])) return false;
+                    }
+                    if (op.kind == AsmOperandKind::In ||
+                        op.kind == AsmOperandKind::InOut) {
+                        int value = -1;
+                        if (op.kind == AsmOperandKind::In) {
+                            if (!lowerExpr(op.expr, value)) return false;
+                        } else {
+                            value = loadLValue(lvals[ai]);
+                        }
+                        int snap = newVReg(width);
+                        ir::Inst mv;
+                        mv.op = width == 1 ? ir::Op::Move8 : ir::Op::Move16;
+                        mv.defs.push_back(snap);
+                        mv.uses.push_back(value);
+                        emit(std::move(mv));
+                        values[ai] = snap;
+                    }
+                }
+                // Phase 2: now populate the explicitly requested registers in
+                // declaration order.  These moves are the only place where an
+                // operand register is written; phase 1 is free to use it as
+                // scratch.
+                for (size_t ai = 0; ai < s->asmOperands.size(); ++ai) {
+                    const AsmOperand& op = s->asmOperands[ai];
+                    ir::Reg reg = ir::Reg::None;
+                    if (!asmIrRegName(op.reg, reg)) return false;
+                    int width = op.width;
+                    int tmp = newVReg(width);
+                    opv[ai] = tmp;
+                    in.forced.push_back({tmp, reg});
+                    if (op.kind == AsmOperandKind::In ||
+                        op.kind == AsmOperandKind::InOut) {
+                        ir::Inst mv;
+                        mv.op = width == 1 ? ir::Op::Move8 : ir::Op::Move16;
+                        mv.defs.push_back(tmp);
+                        mv.uses.push_back(values[ai]);
+                        emit(std::move(mv));
+                        in.uses.push_back(tmp);
+                    }
+                    if (op.kind == AsmOperandKind::InOut ||
+                        op.kind == AsmOperandKind::Out) {
+                        in.defs.push_back(tmp);
+                    }
+                }
+                in.asmClobbers = regMask;
+                emit(std::move(in));
+                // Outputs are written after the block in the same
+                // left-to-right order in which the operands were declared.
+                for (size_t ai = 0; ai < s->asmOperands.size(); ++ai) {
+                    const AsmOperand& op = s->asmOperands[ai];
+                    if (op.kind == AsmOperandKind::In) continue;
+                    storeLValue(lvals[ai], opv[ai]);
                 }
                 return true;
             }
@@ -12494,7 +12850,12 @@ bool CodeGen::tryEmitWordFunction(TopDecl* td, Symbol* fn) {
 
     function.reserved = (1u << (int)ir::Reg::H) |
                         (1u << (int)ir::Reg::L);
-    if (!opts_.optimize2)
+    bool contractForcesIX = false;
+    for (const ir::Block& bb : function.blocks)
+        for (const ir::Inst& ii : bb.insts)
+            for (const auto& frc : ii.forced)
+                if (frc.second == ir::Reg::IX) contractForcesIX = true;
+    if (!opts_.optimize2 && !contractForcesIX)
         function.reserved |= 1u << (int)ir::Reg::IX;
     if (opts_.optimize)
         sinkSingleUseParamLoads(function, paramVregs);

@@ -2,6 +2,33 @@
 
 namespace c8 {
 
+static std::string asmUpper(std::string s) {
+    for (char& c : s) c = (char)std::toupper((unsigned char)c);
+    return s;
+}
+
+// Base-register bits used only to detect overlapping specifications:
+// A,B,C,D,E,H,L, and a separate IX bit.  BC/DE/HL share the bits of their
+// constituent byte registers.
+static bool asmRegisterBits(const std::string& raw, int& width,
+                            uint32_t& bits) {
+    std::string r = asmUpper(raw);
+    width = 0;
+    bits = 0;
+    if (r == "A") { width = 1; bits = 1u << 0; return true; }
+    if (r == "B") { width = 1; bits = 1u << 1; return true; }
+    if (r == "C") { width = 1; bits = 1u << 2; return true; }
+    if (r == "D") { width = 1; bits = 1u << 3; return true; }
+    if (r == "E") { width = 1; bits = 1u << 4; return true; }
+    if (r == "H") { width = 1; bits = 1u << 5; return true; }
+    if (r == "L") { width = 1; bits = 1u << 6; return true; }
+    if (r == "BC") { width = 2; bits = (1u << 1) | (1u << 2); return true; }
+    if (r == "DE") { width = 2; bits = (1u << 3) | (1u << 4); return true; }
+    if (r == "HL") { width = 2; bits = (1u << 5) | (1u << 6); return true; }
+    if (r == "IX") { width = 2; bits = 1u << 7; return true; }
+    return false;
+}
+
 Parser::Parser(std::vector<Token> tokens, Diagnostics& diag, AstArena& arena)
     : toks_(std::move(tokens)), diag_(diag), arena_(arena) {}
 
@@ -305,21 +332,80 @@ Stmt* Parser::parseAsmStmt() {
     SourceLoc loc = peek().loc;
     expect(Tok::KwAsm, "'asm'");
     bool pure = false;
-    if (match(Tok::LParen)) {
-        // Optional clobber list; currently only the empty "no clobbers"
-        // form is meaningful.  Consume its contents for future extensions.
-        pure = true;
-        bool sawContent = false;
-        int depth = 1;
-        while (!check(Tok::End) && depth > 0) {
-            Token t = advance();
-            if (t.kind == Tok::LParen) ++depth;
-            else if (t.kind == Tok::RParen) --depth;
-            else if (depth == 1) sawContent = true;
+    bool hadParen = false;
+    bool noMem = false;
+    std::vector<AsmOperand> operands;
+    std::vector<std::string> clobbers;
+    std::vector<std::pair<SourceLoc, uint32_t>> regUse;
+    auto noteReg = [&](const SourceLoc& rloc, const std::string& raw,
+                       int& width) -> std::string {
+        uint32_t bits = 0;
+        if (!asmRegisterBits(raw, width, bits)) {
+            diag_.error(rloc, "invalid asm register '" + raw +
+                                 "' (allowed: A,B,C,D,E,H,L,BC,DE,HL,IX)");
+            return "";
         }
-        if (depth > 0) diag_.error(loc, "unterminated asm clobber list");
-        if (sawContent)
-            diag_.error(loc, "asm clobber lists are not supported yet");
+        std::string name = asmUpper(raw);
+        for (const auto& prev : regUse) {
+            if (prev.second & bits) {
+                diag_.error(rloc, "asm register '" + name +
+                                     "' overlaps a register already listed");
+                break;
+            }
+        }
+        regUse.push_back({rloc, bits});
+        return name;
+    };
+    if (match(Tok::LParen)) {
+        hadParen = true;
+        while (!check(Tok::RParen) && !check(Tok::End)) {
+            if (!check(Tok::Ident)) {
+                diag_.error(peek().loc, "expected asm specification item");
+                advance();
+                continue;
+            }
+            Token kwTok = advance();
+            std::string kw = asmUpper(kwTok.text);
+            if (kw == "IN" || kw == "INOUT" || kw == "OUT") {
+                AsmOperand op;
+                op.loc = kwTok.loc;
+                op.kind = kw == "IN" ? AsmOperandKind::In
+                         : kw == "INOUT" ? AsmOperandKind::InOut
+                                         : AsmOperandKind::Out;
+                op.expr = parseExpr();
+                expect(Tok::Colon, "':' before asm operand register");
+                Token rt = expect(Tok::Ident, "asm operand register");
+                int width = 0;
+                op.reg = noteReg(rt.loc, rt.text, width);
+                op.width = width;
+                operands.push_back(op);
+            } else if (kw == "CLOBBER") {
+                while (true) {
+                    Token rt = expect(Tok::Ident, "asm clobber register");
+                    int width = 0;
+                    std::string name = noteReg(rt.loc, rt.text, width);
+                    if (!name.empty()) clobbers.push_back(name);
+                    if (!check(Tok::Comma)) break;
+                    // The comma belongs to the next item if it does not start
+                    // another bare register name.
+                    int dummyWidth = 0;
+                    uint32_t dummyBits = 0;
+                    if (peek(1).kind != Tok::Ident ||
+                        !asmRegisterBits(peek(1).text, dummyWidth, dummyBits))
+                        break;
+                    advance();
+                }
+            } else if (kw == "NOMEM") {
+                noMem = true;
+            } else {
+                diag_.error(kwTok.loc, "unknown asm specification item '" +
+                                           kwTok.text + "'");
+            }
+            if (match(Tok::Comma)) continue;
+            break;
+        }
+        expect(Tok::RParen, "')' after asm specification");
+        pure = operands.empty() && clobbers.empty() && !noMem;
     }
     expect(Tok::LBrace, "'{'");
     std::vector<Token> body;
@@ -339,6 +425,11 @@ Stmt* Parser::parseAsmStmt() {
 
     Stmt* s = arena_.stmt(StmtKind::Asm, loc);
     s->asmPure = pure;
+    s->asmHadParen = hadParen;
+    s->asmNoMem = noMem;
+    s->asmExplicit = hadParen && !pure;
+    s->asmOperands = std::move(operands);
+    s->asmClobbers = std::move(clobbers);
     std::string line;
     int lastLine = -1;
     auto flush = [&]() {
@@ -716,7 +807,14 @@ std::vector<TopDecl*> Parser::parseProgram() {
             td->decls.push_back(first);
             if (first->isFunc) {
                 td->kind = TopKind::Func;
-                if (check(Tok::LBrace)) {
+                if (check(Tok::KwAsm)) {
+                    td->body = parseAsmStmt();
+                    td->isNaked = true;
+                    if (td->body->asmHadParen) {
+                        diag_.error(td->body->loc,
+                                    "asm function body must be asm { ... } without operands");
+                    }
+                } else if (check(Tok::LBrace)) {
                     td->body = parseBlock();
                 } else {
                     expect(Tok::Semicolon, "';' after function declaration");

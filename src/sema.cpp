@@ -471,6 +471,7 @@ void Sema::declareFunction(TopDecl* td, Declarator* d) {
     }
     sym->type = ft;
     sym->sig = ft->fsig;
+    if (td->isNaked) sym->isNaked = true;
     if (td->body) sym->defined = true;
     d->symbol = sym;
     if (d->name == "main") main_ = sym;
@@ -673,7 +674,14 @@ void Sema::analyzeFunction(TopDecl* td, Declarator* d) {
         bool singleRegParam =
             d->params.size() == 1 &&
             (pt->size() == 1 || pt->size() == 2);
-        if (!singleRegParam || ps->isVolatile) {
+        // A naked function always receives its first argument in A/HL, even
+        // when it has more parameters; only the remaining parameters have
+        // static slots.
+        bool nakedFirst = fn->isNaked && i == 0 &&
+                          (pt->size() == 1 || pt->size() == 2);
+        if (nakedFirst)
+            singleRegParam = true;
+        if (!singleRegParam || (ps->isVolatile && !nakedFirst)) {
             Object* obj = newObject(ps->label, pt->size(), true, p.loc);
             ps->object = obj;
             // The caller rewrites every parameter slot before each call, so a
@@ -809,6 +817,63 @@ void Sema::analyzeStmt(Stmt* s) {
                 diag_.error(s->loc, "duplicate label '" + s->name + "'");
             break;
         case StmtKind::Asm: {
+            std::function<bool(Expr*, Expr*)> sameAsmExpr;
+            sameAsmExpr = [&](Expr* a, Expr* b) -> bool {
+                if (a == b) return true;
+                if (!a || !b || a->kind != b->kind || a->op != b->op ||
+                    a->sym != b->sym || a->field != b->field ||
+                    a->ival != b->ival || a->str != b->str)
+                    return false;
+                if (!sameAsmExpr(a->a, b->a) ||
+                    !sameAsmExpr(a->b, b->b) ||
+                    !sameAsmExpr(a->c, b->c) ||
+                    a->args.size() != b->args.size())
+                    return false;
+                for (size_t ai = 0; ai < a->args.size(); ++ai)
+                    if (!sameAsmExpr(a->args[ai], b->args[ai]))
+                        return false;
+                return true;
+            };
+            for (size_t ai = 0; ai < s->asmOperands.size(); ++ai) {
+                AsmOperand& op = s->asmOperands[ai];
+                Type* t = op.expr ? analyzeExpr(op.expr) : nullptr;
+                if (!t && op.expr && op.expr->isUntyped) {
+                    // Integer literals stay untyped until a context asks for
+                    // a width; the operand register supplies that context.
+                    Type* want = types_.intType(op.width == 1 ? 8 : 16,
+                                                false);
+                    t = analyzeAs(op.expr, want, false);
+                }
+                if (!t) continue;
+                if (op.kind != AsmOperandKind::In &&
+                    !op.expr->isLvalue) {
+                    diag_.error(op.loc,
+                                "inout/out asm operand requires an lvalue");
+                }
+                if (op.kind != AsmOperandKind::In &&
+                    op.expr->isConstObj) {
+                    diag_.error(op.loc,
+                                "inout/out asm operand cannot be const");
+                }
+                if (!t->isScalar()) {
+                    diag_.error(op.loc,
+                                "asm operand must have scalar type");
+                } else if ((int)t->size() != op.width) {
+                    diag_.error(
+                        op.loc,
+                        "asm operand width does not match register '" +
+                            op.reg + "'");
+                }
+                for (size_t aj = 0; aj < ai; ++aj) {
+                    if (sameAsmExpr(s->asmOperands[aj].expr, op.expr)) {
+                        diag_.error(
+                            op.loc,
+                            "the same variable cannot appear in two asm "
+                            "operands; use inout");
+                        break;
+                    }
+                }
+            }
             if (currentFunc_ && !s->asmPure) {
                 currentFunc_->hasAsm = true;
                 for (const std::string& line : s->asmLines) {
@@ -840,6 +905,13 @@ void Sema::analyzeStmt(Stmt* s) {
                     if (sym && (sym->kind == SymKind::Local ||
                                 sym->kind == SymKind::Param)) {
                         markAddressTaken(sym);
+                    }
+                    if (s->asmNoMem && sym && sym->kind != SymKind::Func &&
+                        sym->kind != SymKind::EnumConst &&
+                        !sym->label.empty()) {
+                        diag_.error(s->loc,
+                                    "nomem asm block cannot reference memory "
+                                    "object '" + name + "'");
                     }
                     if (sym && sym->kind == SymKind::Func && currentFunc_) {
                         // An asm block may call a function by its label.
@@ -1642,7 +1714,8 @@ Type* Sema::analyzeExpr(Expr* e) {
                                                       : types_.intType(8, false);
                 analyzeAs(e->args[i], want);
             }
-            if (currentFunc_ && fn && fn->kind == SymKind::Func) {
+            if (currentFunc_ && fn && fn->kind == SymKind::Func &&
+                !fn->isBuiltin) {
                 callGraph_[currentFunc_].push_back(fn);
             }
             e->type = sig->ret;
@@ -2064,6 +2137,31 @@ void Sema::checkRecursion() {
 
 bool Sema::run(const std::vector<TopDecl*>& tops) {
     collect(tops);
+    // Compiler intrinsics look like normal function calls in C8, but CodeGen
+    // lowers them to inline IR/platform instructions.  A user definition of
+    // the same name (if present) keeps precedence.
+    auto addBuiltin = [&](const std::string& name, Type* ret,
+                          std::vector<Type*> params) {
+        if (globals_.count(name)) return;
+        Type* fnType = types_.funcType(ret, params);
+        Symbol* bi = newSymbol(name, SymKind::Func, fnType, {});
+        bi->sig = fnType->fsig;
+        bi->isBuiltin = true;
+        globals_[name] = bi;
+    };
+    {
+        Type* voidType = types_.voidType();
+        Type* byteType = types_.intType(8, false);
+        Type* wordType = types_.intType(16, false);
+        Type* voidPtr = types_.ptrTo(voidType);
+        addBuiltin("c8_memcpy", voidType,
+                   {voidPtr, voidPtr, wordType});
+        addBuiltin("c8_di", voidType, {});
+        addBuiltin("c8_ei", voidType, {});
+        addBuiltin("c8_halt", voidType, {});
+        addBuiltin("c8_out8", voidType, {wordType, byteType});
+        addBuiltin("c8_in8", byteType, {wordType});
+    }
     analyzeBodies(tops);
     if (!main_) {
         diag_.error({}, "no 'main' function found");

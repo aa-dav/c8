@@ -351,9 +351,20 @@ Details:
   cached variables to memory before it, reloads them afterward, and
   wraps the function containing it in callee-save `BC`/`DE`.
 - `asm () { ... }` is a "clobbers nothing" hint: the cache and registers
-  remain as they are, and no `push/pop` is needed for this insertion. Currently
-  only an empty list is supported; a non-empty clobber-list
-  is diagnosed as unsupported.
+  remain as they are, and no `push/pop` is needed for this insertion.
+- `asm (in expression : REG, inout variable : REG, out variable : REG,
+  clobber REG, nomem) { ... }` declares an explicit contract. Allowed
+  registers are `A B C D E H L`, `BC DE HL IX`; widths and overlaps are
+  checked, `inout`/`out` require an lvalue, and `nomem` forbids memory
+  references through `{name}`. Operands and addresses are evaluated
+  left-to-right before the block, and stores happen afterward in declaration
+  order. Operand and `clobber` registers count as occupied; other live values
+  survive without a global spill.
+- `u8 twice(u8 x) asm { add a, a; ret }` is a naked asm function: the compiler
+  emits only its label and body, with no prologue/epilogue or callee-save
+  wrapper. The calling convention is normal (first parameter in `A`/`HL`,
+  remaining parameters in `__c8_p_<function>_<name>`, available as `{name}`);
+  preserving registers/stack and returning are the author's responsibility.
 
 ## 7. Functions and Memory
 
@@ -422,6 +433,38 @@ The standard library is `include/zxio.inc`: `clrscr()`, `gotoxy()`,
 Key scan codes are `enum Key` (`KEY_A`…`KEY_B`, values `0..39`);
 `first_key_down()` returns `-1` if nothing is pressed. These are ordinary
 functions written in C8, not compiler built-ins; see the README for details.
+
+### Compiler intrinsics
+
+The following calls need no declaration and are not functions from
+`include/zxio.inc`. If the user defines a function with the same name, that
+definition wins.
+
+| Call | Signature | Generated code |
+|---|---|---|
+| `c8_memcpy(src, dst, size)` | `void (void *src, void *dst, u16 size)` | inline `ldir`: `HL=src`, `DE=dst`, `BC=size` |
+| `c8_in8(port)` | `u8 (u16 port)` | `in a, (c)`; full 16-bit port in `BC`, result in `A` |
+| `c8_out8(port, value)` | `void (u16 port, u8 value)` | `out (c), a`; port in `BC`, value in `A` |
+| `c8_di()` | `void (void)` | `di` |
+| `c8_ei()` | `void (void)` | `ei` |
+| `c8_halt()` | `void (void)` | `halt` |
+
+- `c8_memcpy` loads the three arguments into `HL`, `DE`, `BC` and executes
+  `ldir`. `BC`, `DE`, `HL` and flags are changed; `A` is untouched. Like
+  hardware `LDIR`, with `BC == 0` it copies 65536 bytes; overlapping ranges
+  follow `LDIR` behavior.
+- `c8_in8`/`c8_out8` use the full 16-bit port and are side-effect barriers:
+  the compiler does not move memory accesses or other operations across them.
+  `in a,(c)` changes `A` and flags but not `BC`; `out (c),a` changes neither
+  registers nor flags (temporary register copies used to evaluate arguments
+  are covered by the ABI wrapper).
+- `c8_di`, `c8_ei`, `c8_halt` take no arguments and return no result, and
+  clobber no registers; `c8_halt()` adds no `ret`, and execution continues
+  with the following instruction after wake-up.
+- All intrinsics work at every optimization level, including `-O0`, and never
+  create function calls. Port I/O ordering is preserved: memory-bank writes
+  must stay between the surrounding memory accesses, so these operations are
+  not reordered.
 
 ### Local Variables
 

@@ -1,0 +1,29 @@
+// Platform intrinsics for keyboard/port I/O and CPU control.
+u8 out[8];
+
+u8 io_roundtrip(u16 port, u8 value) {
+    c8_out8(port, value);
+    return c8_in8(port);
+}
+
+void main() {
+    c8_di();
+    c8_ei();
+    u8 got = io_roundtrip(0x12FE, 0x05);
+    out[0] = got;
+    u8 border = 0x03;
+    c8_out8(0x00FE, border);
+    out[1] = border;
+    u16 port = 0x12FE;
+    out[2] = c8_in8(port);
+    out[3] = (u8)port;
+    c8_out8(0x12FE, 0x07);
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 8
+        ldir
+    }
+    c8_halt();
+    for (;;) {}
+}

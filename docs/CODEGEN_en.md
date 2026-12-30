@@ -71,8 +71,9 @@ After returning from `main`, the original value of `DF_SZ` is restored.
 
 `IY` is not used by the compiler and is left unchanged. `IX` is available only in
 `-O2`, and only when the ordinary pairs `BC`/`DE`/`HL` are insufficient; allocation
-without `IX` is always tried first. When it is used, `IX` is saved as a callee-saved
-register; it is not used in plain mode or with `-O`.
+without `IX` is always tried first (an explicit operand or `clobber IX` in an
+`asm` contract enables it at every level). When it is used, `IX` is saved as a
+callee-saved register.
 
 ### Storage for local variables
 
@@ -105,9 +106,93 @@ that are not part of the ABI. `print_s` holds the pointer in `DE` and calls
 An ordinary `asm { ... }` is a full barrier: before it, all cached pairs
 are written to slots and after it they are reloaded (the asm could have changed any
 variable and any register), and the function gets callee-saved `BC`/`DE`.
-The `asm () { ... }` hint disables this barrier: the code is assumed not
-to clobber registers or memory, so the cache, `push/pop`, and reloads are not
-added. A non-empty clobber list is not supported yet.
+The empty `asm () { ... }` hint disables this barrier: the code is assumed not
+to clobber registers or memory.
+
+### Explicit contract `asm (specification) { ... }`
+
+The specification is a comma-separated list of `in expression : REG`,
+`inout variable : REG`, `out variable : REG`, `clobber REG [, REG …]`, and
+`nomem`. Allowed registers are `A B C D E H L` and `BC DE HL IX`; overlapping
+forms (`BC` and `B`, `HL` and `L`), duplicate registers and the same variable
+in two operands are diagnosed. The scalar expression/lvalue width must match
+the register. `nomem` also rejects `{name}` substitutions for variables and
+arrays because those are memory accesses.
+
+IR lowering first evaluates operands strictly left-to-right into unconstrained
+snapshot temporaries (including lvalue addresses for `inout`/`out`), and only
+then moves them left-to-right into forced physical registers. The two phases
+let a later operand evaluation use `A`/`B`/… as scratch without destroying an
+earlier input register. An `in` operand gets a fresh copy, so changing its
+register does not change the C8 variable. For `inout`/`out`, the lvalue address
+is computed before the block and the variable is written after it in operand
+declaration order.
+
+The `AsmBlock` records operand `uses`/`defs`, `forced` registers and
+`asmClobbers` (the union of all operand and `clobber` registers). The allocator
+keeps other live values out of those registers (spilling them when needed), but
+values in unlisted registers survive the block without the whole-register
+spill/reload wrapper. Explicit-contract blocks are excluded from
+`liveVRegsAtAsm`/`spillLiveAroundAsm`, which remain for legacy `asm { ... }`.
+The function wrapper derives its callee-save mask from the contract instead of
+the conservative asm-text scanner: `BC`/`DE`/`IX` are saved when present among
+operands or `clobber`; `A`/`HL` follow the normal return rules (`void` — both,
+8-bit result — `HL`, 16-bit result — `A`). `nomem` sets `asmNoMem`; unlike a
+default memory-clobbering block, memory around it is considered unchanged
+(current IR passes may remain conservative).
+
+### Naked asm functions
+
+`u8 twice(u8 x) asm { ... }` is a function whose body is exactly one plain
+`asm { ... }` statement without parentheses or operands. `Sema` marks it naked
+and gives only the remaining parameters static slots. `CodeGen::emitFunction`
+emits only the function label and the asm lines verbatim: no prologue or
+epilogue, no callee-save wrapper, no compiler-added `ret`, no temporary slots.
+The calling convention is unchanged: first parameter in `A`/`HL`, remaining
+parameters in `__c8_p_<function>_<name>` (available as `{name}`), result in
+`A`/`HL`. Saving registers and managing the stack is entirely the asm author's
+responsibility. Calls from C8 and through function pointers, reachability and
+`-s` work like ordinary functions.
+
+### c8_memcpy intrinsic
+
+`c8_memcpy(src, dst, size)` is declared by the compiler as
+`void c8_memcpy(void *src, void *dst, u16 size)` (unless the user defines a
+function with that name). A call emits no `call`: the three arguments are
+evaluated left-to-right into snapshot temporaries, loaded into
+`HL = src`, `DE = dst`, `BC = size`, and an inline `ldir` is emitted.
+`BC`, `DE`, `HL` and flags are considered modified; `A` is untouched. The
+block remains a memory barrier and works at every optimization level. Overlap
+behavior and `size == 0` follow the hardware `LDIR` (with `BC == 0` it repeats
+65536 times).
+
+### c8_in8, c8_out8 and control intrinsics
+
+The compiler also declares `u8 c8_in8(u16 port)`,
+`void c8_out8(u16 port, u8 value)`, `void c8_di()`, `void c8_ei()` and
+`void c8_halt()` (unless the user defines a function with that name). These
+are not `AsmBlock`s: they have dedicated IR operations `In8`, `Out8`, `Di`,
+`Ei`, `Halt`.
+
+- `c8_in8(port)` evaluates the 16-bit port left-to-right, copies it into `BC`
+  (forced constraint), and receives the result in `A`; the emitter outputs
+  exactly `in a, (c)`. The IR operation declares only `A` (and flags) as
+  modified; `BC` is a read-only input register.
+- `c8_out8(port, value)` evaluates and snapshots both arguments left-to-right,
+  places the port in `BC` and the value in `A`, and outputs exactly
+  `out (c), a`. The Z80 instruction itself changes neither `A`/`BC` nor flags;
+  compiler-generated temporary copies are covered by normal clobber analysis
+  and the function wrapper.
+- `c8_di()`, `c8_ei()`, `c8_halt()` have no arguments/result and no register
+  clobbers; the emitter outputs `di`, `ei`, `halt`. `c8_halt()` emits no
+  `ret`: execution continues with the following instruction after wake-up.
+
+All five operations are side-effect barriers for optimisation passes: memory
+loads/stores and other values are not moved across them, even though
+`in8`/`out8` do not access memory. This preserves port banking and device
+ordering. Register information is precise: `Out8` adds no false clobbers,
+`In8` does not mark `BC` modified, and `Di`/`Ei`/`Halt` do not trigger spills.
+They work at every optimisation level and never create function calls.
 
 ## 3. Register model for expressions
 
@@ -709,7 +794,8 @@ generate code where a legacy fallback was previously required (`copy2`, `ixabi.w
 
 In the general 16-bit backend, only `H` and `L` are reserved; byte
 vregs get `A`/`B`/`C`/`D`/`E`, and 16-bit ones get the pairs `BC`/`DE`/`HL`;
-`IX` is enabled only with `-O2`, and only if these pairs are insufficient.
+`IX` is enabled only with `-O2`, and only if these pairs are insufficient
+(an explicit operand or `clobber IX` in an `asm` contract enables it always).
 Right operands of all 16-bit `Add16`/`Sub16`/`And16`/`Or16`/`Xor16`/`Mul16`/`Div*`/
 `Mod*`/`CmpBranch16`, including constants, are not assigned to `IX`: otherwise, at
 each such use, `DE` would have to be saved, `IX` moved to `DE`, and `DE` restored,
@@ -990,9 +1076,9 @@ An implicit return from a non-void function (a reachable fallthrough without a `
 also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of the block.
 The value in this case is undefined.
 
-On a set of 59 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 36850 bytes, with `-O` (without `IX`) — 24211, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 24072 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+On a set of 62 tests, a build without `-O` (IR without folding, `IX` prohibited)
+takes 38187 bytes, with `-O` (without `IX`) — 25031, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 24877 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/`-O2 -s`; the TAP with
 `-O -s` is 533 bytes, and with `-O2 -s` — 533 bytes.
 

@@ -1,0 +1,141 @@
+// Explicit inline-asm operand contracts and naked asm functions.
+u8 out[64];
+u8 arr[4];
+u8 arr2[2];
+u8 v;
+u8 idx;
+u8 ii;
+u8 jj;
+
+void overlay_cell(u8 *dst, u8 *src, u8 count) {
+    asm (
+        in    src   : HL,
+        in    dst   : DE,
+        in    count : B,
+        clobber A,
+        nomem
+    ) {
+        ld a, b
+        or a
+        jr z, ov_done
+    ov_loop:
+        ld a, (de)
+        or (hl)
+        inc hl
+        xor (hl)
+        inc hl
+        ld (de), a
+        inc de
+        djnz ov_loop
+    ov_done:
+    }
+}
+
+void inc_v() {
+    asm (inout v : A, nomem) {
+        inc a
+    }
+}
+
+u8 in_expr(u8 x) {
+    asm (in x + 1 : B, out arr[1] : A, nomem) {
+        ld a, b
+        add a, a
+    }
+    return 0;
+}
+
+u8 via_ix(u8 *p) {
+    u8 r;
+    asm (in p : IX, out r : A) {
+        ld a, (ix+0)
+    }
+    return r;
+}
+
+u8 keep_live(u8 x) {
+    asm (clobber B, A, nomem) {
+        ld a, 7
+        ld b, 99
+    }
+    return x;
+}
+
+void addr_before() {
+    asm (inout idx : A, inout arr2[idx] : B, nomem) {
+        inc a
+        ld b, 77
+    }
+}
+
+void output_order() {
+    asm (out arr[2 + ii] : A, out arr[2 + jj] : B, nomem) {
+        ld a, 11
+        ld b, 22
+    }
+}
+
+u8 twice(u8 x) asm {
+     add a, a
+     ret
+}
+
+u16 twice16(u16 x) asm {
+     add hl, hl
+     ret
+}
+
+u8 sum3(u8 a, u8 b, u8 c) asm {
+     push bc
+     push hl
+     ld hl, {b}
+     ld b, (hl)
+     ld hl, {c}
+     ld c, (hl)
+     add a, b
+     add a, c
+     pop hl
+     pop bc
+     ret
+}
+
+void main() {
+    u8 a[8];
+    u8 b[8];
+    for (u8 i = 0; i < 8; ++i) { a[i] = i; b[i] = 3; }
+    overlay_cell(a, b, 8);
+    out[0] = a[1];
+    v = 5;
+    inc_v();
+    out[1] = v;
+    out[2] = in_expr(4);
+    out[3] = arr[1];
+    arr[0] = 9; arr[1] = 0;
+    out[4] = via_ix(&arr[0]);
+    out[5] = keep_live(42);
+    out[6] = twice(21);
+    out[7] = (u8)twice16(0x1234);
+    out[8] = sum3(1, 2, 3);
+    u8 (*fp)(u8) = twice;
+    out[9] = fp(7);
+    idx = 0;
+    arr2[0] = 10;
+    arr2[1] = 20;
+    addr_before();
+    out[10] = idx;
+    out[11] = arr2[0];
+    out[12] = arr2[1];
+    ii = 0;
+    jj = 0;
+    arr[2] = 0;
+    output_order();
+    out[13] = arr[2];
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {}
+}

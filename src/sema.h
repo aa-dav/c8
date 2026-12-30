@@ -55,6 +55,8 @@ struct Symbol {
     bool addressTaken = false;
     bool hasAsm = false;
     bool asmHasRet = false;
+    bool isNaked = false;
+    bool isBuiltin = false;
     bool constKnown = false;
     int64_t constVal = 0;
     bool isAddrConst = false;

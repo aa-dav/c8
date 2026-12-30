@@ -136,7 +136,17 @@ enum class Op : uint8_t {
     TruthBranch8,
     CmpBranch16,
     TruthBranch16,
-    SignBranch16    // 16-bit use; branch to target if negative, alt otherwise
+    SignBranch16,   // 16-bit use; branch to target if negative, alt otherwise
+
+    // Platform intrinsics with precise register contracts.  In8/Out8 expect
+    // the port in BC and the byte operand/result in A (enforced by lowering's
+    // forced constraints); the emitters emit the corresponding Z80 mnemonic
+    // directly.
+    In8,            // defs[0] (byte) = IN A,(BC); uses[0] is the port pair
+    Out8,           // OUT (BC),A; uses[0] = port pair, uses[1] = byte value
+    Di,
+    Ei,
+    Halt
 };
 
 struct VReg {
@@ -165,6 +175,13 @@ struct Inst {
     // The right operand is still materialized in a register pair.
     bool cmpConst = false;
     bool asmPure = false;
+    // Legacy "asm { ... }" has asmFullClobber=true and clobbers every
+    // register.  Explicit asm(spec) blocks list their occupied registers in
+    // asmClobbers and do not trigger the whole-register spill wrapper.
+    bool asmFullClobber = true;
+    bool asmContract = false;
+    bool asmNoMem = false;
+    uint32_t asmClobbers = 0;
     // Call/CallIndirectBC: the callee returns 16 bits in HL and therefore
     // does not preserve HL for the caller.
     bool clobbersHL = false;

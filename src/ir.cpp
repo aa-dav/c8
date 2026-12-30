@@ -164,7 +164,11 @@ uint32_t instClobberMask(const Inst& in) {
             if (in.clobbersHL) clobberHL();
             break;
         case Op::AsmBlock:
-            if (!in.asmPure) clobberHL();
+            if (in.asmFullClobber) {
+                if (!in.asmPure) clobberHL();
+            } else {
+                mask |= in.asmClobbers;
+            }
             break;
         default:
             break;
@@ -237,7 +241,14 @@ uint32_t instClobberMask(const Inst& in) {
             if (in.clobbersA) clobberA();
             break;
         case Op::AsmBlock:
-            if (!in.asmPure) clobberA();
+            if (in.asmFullClobber) {
+                if (!in.asmPure) clobberA();
+            } else {
+                mask |= in.asmClobbers;
+            }
+            break;
+        case Op::In8:
+            clobberA();
             break;
         default:
             break;
@@ -426,7 +437,7 @@ bool liveVRegsAtAsm(const Function& function,
             function.blocks[(size_t)b].insts;
         for (int i = (int)insts.size() - 1; i >= 0; --i) {
             const Inst& in = insts[(size_t)i];
-            if (in.op == Op::AsmBlock && !in.asmPure) {
+            if (in.op == Op::AsmBlock && in.asmFullClobber && !in.asmPure) {
                 AsmPoint point;
                 point.block = b;
                 point.inst = i;

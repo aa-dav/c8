@@ -113,6 +113,16 @@ struct Expr {
     int stringId = -1;
 };
 
+enum class AsmOperandKind { In, InOut, Out };
+
+struct AsmOperand {
+    AsmOperandKind kind = AsmOperandKind::In;
+    Expr* expr = nullptr;
+    std::string reg;       // canonical upper-case register name
+    int width = 0;         // 1 or 2 bytes
+    SourceLoc loc;
+};
+
 enum class StmtKind {
     Empty,
     Expr,
@@ -151,6 +161,11 @@ struct Stmt {
     std::string name;       // goto/label
     std::vector<std::string> asmLines;
     bool asmPure = false;   // asm () { ... }: no registers/memory clobbered
+    bool asmHadParen = false;
+    bool asmNoMem = false;
+    bool asmExplicit = false; // an explicit operand/clobber/nomem spec was given
+    std::vector<AsmOperand> asmOperands;
+    std::vector<std::string> asmClobbers;
 };
 
 enum class TopKind { Var, Func, Struct, Enum, Typedef };
@@ -161,6 +176,7 @@ struct TopDecl {
     TypeSpec* spec = nullptr;
     std::vector<Declarator*> decls;
     Stmt* body = nullptr;
+    bool isNaked = false;
 };
 
 class AstArena {

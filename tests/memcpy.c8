@@ -1,0 +1,35 @@
+// c8_memcpy(src, dst, size) is a built-in that expands to inline LDIR.
+u8 out[64];
+u8 src[12];
+u8 dst[32];
+
+void main() {
+    for (u8 i = 0; i < 12; ++i) src[i] = (u8)(10 + i);
+    for (u8 i = 0; i < 32; ++i) dst[i] = 0;
+    c8_memcpy(src, dst, 8);
+    for (u8 i = 0; i < 8; ++i) out[i] = dst[i];
+    c8_memcpy(&src[2], &dst[10], 3);
+    out[8] = dst[10];
+    out[9] = dst[12];
+    dst[0] = 99;
+    c8_memcpy(src + 1, dst, 1);
+    out[10] = dst[0];
+    u16 n = 4;
+    c8_memcpy(src + 4, dst + 16, n);
+    for (u8 i = 0; i < 4; ++i) out[11 + i] = dst[16 + i];
+    u8 *p = src;
+    u8 *q = dst + 24;
+    u16 n2 = 3;
+    c8_memcpy(p, q, n2);
+    out[15] = q[0];
+    out[16] = n2;
+    out[17] = p[0];
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {}
+}

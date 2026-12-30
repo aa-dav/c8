@@ -20,6 +20,11 @@ struct AsmLine {
     uint32_t callUse = 0;
     uint32_t callDef = 0;
     bool callKnown = false;
+    // Raw instruction emitted from an explicit asm(spec) block.  Its
+    // register effect comes from the contract, so the wrapper must not feed
+    // the opaque text to the heuristic instruction scanner.
+    bool asmContract = false;
+    uint32_t asmDef = 0;
 };
 
 struct OptimizeStats {

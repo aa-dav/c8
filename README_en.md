@@ -465,7 +465,15 @@ The IR backend supports:
   pointer arithmetic and compound assignments for elements of arbitrary
   size, dynamic addressing `&p[i]`/`&p->field`;
 - inline `asm`: a regular `asm { ... }` is a barrier — values live across it
-  are saved and restored, while `asm ()` is a “touches nothing” hint;
+  are saved and restored, `asm ()` is a “touches nothing” hint, and
+  `asm (in/inout/out/clobber/nomem)` gives an explicit register/memory
+  contract; `u8 f(u8 x) asm { ... }` is a naked asm function without a
+  prologue/epilogue;
+  `c8_memcpy(src, dst, size)` is a built-in that expands to inline `LDIR`
+  (`HL=src`, `DE=dst`, `BC=size`) without a function call;
+  `c8_in8(port)`/`c8_out8(port, value)` are inline `in a,(c)`/`out (c),a`
+  with a full 16-bit port; `c8_di()`, `c8_ei()`, `c8_halt()` are direct
+  interrupt-control/stop instructions;
 - `main`, including `asm` blocks and `for (;;)`.
 
 The allocator reuses the registers of dying operands, and under high pressure
@@ -473,7 +481,8 @@ spills to BSS slots; for functions with roughly more than 28 vregs it switches
 to greedy coloring after limited backtracking. In the general backend only
 `H` and `L` are reserved; byte vregs get `A`/`B`/`C`/`D`/`E`, and 16-bit ones get
 the pairs `BC`/`DE`/`HL`; `IX` is available only in `-O2`, and only if
-those pairs are not enough. Right operands of all 16-bit `Add16`/`Sub16`/`And16`/
+those pairs are not enough (an explicit `in/inout/out/clobber` of `IX` in an
+`asm` contract enables it at every level). Right operands of all 16-bit `Add16`/`Sub16`/`And16`/
 `Or16`/`Xor16`/`Mul16`/`Div*`/`Mod*`/`CmpBranch16`, including constants, are not
 assigned to `IX`: otherwise every such use would have to save `DE`, move `IX` to
 `DE`, and restore `DE`, whereas loading a constant into an ordinary pair is
@@ -709,9 +718,9 @@ loops, `break`, restoring a counter used after the loop, and 256/512/1024
 high-byte additions.
 
 Builds without `-O` now also go through IR, but without the `-O` passes
-(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 59 tests
-it occupies 36850 bytes, with `-O` (without `IX`) 24211 bytes, with `-O2` (`IX` only
-when `BC`/`DE`/`HL` are not enough) 24072 bytes. `examples/hello.c8` weighs 1110
+(CSE, IR folds, and the aggressive peephole) and without `IX`: on the set of 62 tests
+it occupies 38187 bytes, with `-O` (without `IX`) 25031 bytes, with `-O2` (`IX` only
+when `BC`/`DE`/`HL` are not enough) 24877 bytes. `examples/hello.c8` weighs 1110
 bytes without `-O`, 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/
 `-O2 -s`; the TAP with `-O -s` is 533 bytes, with `-O2 -s` 533 bytes.
 The allocator uses `A`, `B`, `C`, `D`, `E` and the pairs `BC`/`DE`/`HL`, taking
