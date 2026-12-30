@@ -184,16 +184,14 @@ __c8_f_main:
         ld a, d
         call __c8_f_put
         ld de, 32769
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
+        ex de, hl
         add hl, hl
         ld a, l
         call __c8_f_put
         ld a, h
         call __c8_f_put
         ld de, 32769
-        ld (__c8_t_main_0), de
-        ld hl, (__c8_t_main_0)
+        ex de, hl
         srl h
         rr l
         srl h

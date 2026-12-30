@@ -148,7 +148,8 @@ __c8_f_copy16_fused:
         ld hl, (__c8_g_dst16+4)
         ld a, h
         ld (__c8_g_out+17), a
-        ld hl, (__c8_t_copy16_fused_0)
+        ld h, b
+        ld l, c
         ld e, (hl)
         inc hl
         ld d, (hl)

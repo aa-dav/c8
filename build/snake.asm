@@ -561,8 +561,7 @@ __c8_L_on_snake_ir_51:
         ld b, 0
         ld c, e
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_on_snake_0)
         ld c, a
         ld a, b
@@ -595,8 +594,7 @@ __c8_L_on_snake_ir_55:
         ld b, 0
         ld c, e
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_on_snake_1)
         ld c, a
         ld a, b

@@ -2640,7 +2640,23 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                         ins("ld " + ir::regName(dst) + ", a");
                     break;
                 }
-                case ir::Op::Mul8:
+                case ir::Op::Mul8: {
+                    ir::Reg left = assignment[(size_t)in.uses[0]];
+                    ir::Reg right = assignment[(size_t)in.uses[1]];
+                    ir::Reg dst = assignment[(size_t)in.defs[0]];
+                    // The helper clobbers D/E (the multiplier) but no longer
+                    // touches BC; only the DE pair needs saving.
+                    ins("push de");
+                    if (left != ir::Reg::A)
+                        ins("ld a, " + ir::regName(left));
+                    if (right != ir::Reg::E)
+                        ins("ld e, " + ir::regName(right));
+                    ins("call __c8_mul8");
+                    ins("pop de");
+                    if (dst != ir::Reg::A)
+                        ins("ld " + ir::regName(dst) + ", a");
+                    break;
+                }
                 case ir::Op::DivU8:
                 case ir::Op::DivS8:
                 case ir::Op::ModU8:
@@ -2648,7 +2664,7 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     ir::Reg left = assignment[(size_t)in.uses[0]];
                     ir::Reg right = assignment[(size_t)in.uses[1]];
                     ir::Reg dst = assignment[(size_t)in.defs[0]];
-                    const char* helper = "__c8_mul8";
+                    const char* helper = "__c8_divu8";
                     if (in.op == ir::Op::DivU8) helper = "__c8_divu8";
                     else if (in.op == ir::Op::DivS8) helper = "__c8_divs8";
                     else if (in.op == ir::Op::ModU8) helper = "__c8_modu8";
@@ -5612,13 +5628,34 @@ static bool foldAssignedEdgeReloads(
                 return false;
         return true;
     };
-    auto applyOne = [&](const ir::Inst& in, std::vector<SlotVal>& st,
+    auto applyOne = [&](ir::Inst& in, std::vector<SlotVal>& st,
                         bool checkRemoval, int bi, int ii,
-                        std::vector<std::pair<int, int>>* aliases) {
+                        std::vector<std::pair<int, int>>* aliases,
+                        bool* converted) {
         std::string slot;
         bool isLoad8 = in.op == ir::Op::Init8Operand;
         bool isLoad16 = in.op == ir::Op::Init16Operand;
         bool isLoad = isLoad8 || isLoad16;
+        bool isStore8 = in.op == ir::Op::Store8Operand ||
+                        in.op == ir::Op::Store8OperandImm;
+        bool isStore16 = in.op == ir::Op::Store16Operand ||
+                         in.op == ir::Op::Store16OperandImm;
+        bool isStore = false;
+        std::string storeSlot;
+        int storeSrc = -1;
+        int storeSrcReg = -1;
+        if ((isStore8 || isStore16) &&
+            privateTempOperand(in.operand, storeSlot)) {
+            isStore = true;
+            if ((in.op == ir::Op::Store8Operand ||
+                 in.op == ir::Op::Store16Operand) &&
+                in.uses.size() == 1 && in.uses[0] >= 0 &&
+                in.uses[0] < nv) {
+                storeSrc = in.uses[0];
+                int sr = (int)assignment[(size_t)storeSrc];
+                if (sr >= 0 && sr < NR) storeSrcReg = sr;
+            }
+        }
         int def = -1;
         int dstReg = -1;
         SlotVal prior;
@@ -5642,6 +5679,35 @@ static bool foldAssignedEdgeReloads(
             if (aliases) aliases->push_back({def, prior.owner});
             return true;
         }
+        // The slot value may be available in another register pair after a
+        // call (for example a callee-preserved BC/DE pair).  Reloading the
+        // same memory slot into A/HL can then become a register move.  Do not
+        // alias uses across different registers: the allocator may reuse the
+        // source register after this point.  A Move into the original
+        // destination keeps the existing live range intact.
+        if (checkRemoval && isLoad && dstReg >= 0 && defCount[(size_t)def] == 1 &&
+            !forcedRef[(size_t)def]) {
+            int altReg = -1;
+            SlotVal alt;
+            for (int r = 0; r < NR; ++r) {
+                if (r == dstReg) continue;
+                if (st[(size_t)r].slot == slot &&
+                    st[(size_t)r].owner >= 0 &&
+                    st[(size_t)r].owner < nv &&
+                    (int)assignment[(size_t)st[(size_t)r].owner] == r) {
+                    altReg = r;
+                    alt = st[(size_t)r];
+                    break;
+                }
+            }
+            if (altReg >= 0) {
+                in.op = isLoad8 ? ir::Op::Move8 : ir::Op::Move16;
+                in.uses = {alt.owner};
+                in.operand.clear();
+                in.imm = 0;
+                if (converted) *converted = true;
+            }
+        }
         SlotVal srcVal;
         bool isMove = false;
         int moveDst = -1;
@@ -5659,6 +5725,16 @@ static bool foldAssignedEdgeReloads(
         }
         uint32_t w = writesOf(in);
         kill(st, w);
+        if (isStore) {
+            // Storing to a private temp changes its memory value.  Every
+            // register that mirrored the old slot value is now stale; the
+            // source register itself becomes the mirror of the new value.
+            for (int r = 0; r < NR; ++r)
+                if (st[(size_t)r].slot == storeSlot)
+                    st[(size_t)r] = SlotVal{};
+            if (storeSrcReg >= 0)
+                st[(size_t)storeSrcReg] = SlotVal{storeSlot, storeSrc};
+        }
         if (isLoad && dstReg >= 0)
             st[(size_t)dstReg] = SlotVal{slot, def};
         else if (isMove && moveDst >= 0 && moveDst < NR &&
@@ -5678,30 +5754,45 @@ static bool foldAssignedEdgeReloads(
         (size_t)nb, std::vector<SlotVal>((size_t)NR));
     std::vector<std::vector<SlotVal>> out(
         (size_t)nb, std::vector<SlotVal>((size_t)NR));
+    // Available-value analysis is a greatest fixed point.  Treat the output
+    // of an unvisited predecessor as unknown instead of as "nothing
+    // available": otherwise a loop backedge, visited before its header, kills
+    // the state entering the header and no loop-carried register value can
+    // ever be discovered.  Once all predecessors are known, the normal meet
+    // may only drop entries, so this still converges monotonically.
+    std::vector<char> outKnown((size_t)nb, 0);
     bool adjust = true;
     while (adjust) {
         adjust = false;
         for (int bi = 0; bi < nb; ++bi) {
             std::vector<SlotVal> cur((size_t)NR);
-            if (!preds[(size_t)bi].empty()) {
-                cur = out[(size_t)preds[(size_t)bi][0]];
-                for (size_t k = 1; k < preds[(size_t)bi].size(); ++k) {
-                    const auto& other =
-                        out[(size_t)preds[(size_t)bi][k]];
+            bool anyKnown = preds[(size_t)bi].empty();
+            bool first = true;
+            for (int p : preds[(size_t)bi]) {
+                if (!outKnown[(size_t)p]) continue;
+                const auto& other = out[(size_t)p];
+                if (first) {
+                    cur = other;
+                    first = false;
+                } else {
                     for (size_t r = 0; r < (size_t)NR; ++r)
                         if (cur[r].slot != other[r].slot ||
                             cur[r].owner != other[r].owner)
                             cur[r] = SlotVal{};
                 }
+                anyKnown = true;
             }
+            if (!anyKnown) continue;
             std::vector<SlotVal> next = cur;
-            for (const ir::Inst& inInst :
+            for (ir::Inst& inInst :
                  function.blocks[(size_t)bi].insts)
-                applyOne(inInst, next, false, bi, 0, nullptr);
-            if (!sameState(cur, in[(size_t)bi]) ||
+                applyOne(inInst, next, false, bi, 0, nullptr, nullptr);
+            if (!outKnown[(size_t)bi] ||
+                !sameState(cur, in[(size_t)bi]) ||
                 !sameState(next, out[(size_t)bi])) {
                 in[(size_t)bi] = std::move(cur);
                 out[(size_t)bi] = std::move(next);
+                outKnown[(size_t)bi] = 1;
                 adjust = true;
             }
         }
@@ -5713,10 +5804,13 @@ static bool foldAssignedEdgeReloads(
         std::vector<SlotVal> st = in[(size_t)bi];
         std::vector<char> erase(list.size(), 0);
         for (size_t ii = 0; ii < list.size(); ++ii) {
-            if (applyOne(list[ii], st, true, bi, (int)ii, &aliases)) {
+            bool converted = false;
+            if (applyOne(list[ii], st, true, bi, (int)ii, &aliases,
+                         &converted)) {
                 erase[ii] = 1;
                 changed = true;
             }
+            if (converted) changed = true;
         }
         if (!changed) continue;
         std::vector<ir::Inst> outList;
@@ -5743,6 +5837,502 @@ static bool foldAssignedEdgeReloads(
                 for (int& v : inInst.uses) v = resolve(v);
     }
     return changed;
+}
+
+// Promote a spilled 16-bit value that is loaded at the top of a self-loop
+// and stored at its end into a loop-carried register.  The load moves to the
+// unique preheader and the store to every loop exit; inside the loop the
+// value stays live through the backedge.  This is the IR counterpart of a
+// loop-carried stack/register slot and removes all per-iteration temp traffic
+// for the slot.
+static bool promoteLoopCarriedSlots(
+    ir::Function& function, const std::vector<ir::Reg>& assignment) {
+    const int nv = (int)function.vregs.size();
+    if ((int)assignment.size() != nv || nv == 0) return false;
+    bool changed = false;
+    for (int step = 0; step < 16; ++step) {
+        const int nb = (int)function.blocks.size();
+        std::vector<std::vector<char>> liveIn, liveOut;
+        computeVRegLiveness(function, liveIn, liveOut);
+        std::vector<std::vector<int>> preds((size_t)nb);
+        for (int bi = 0; bi < nb; ++bi)
+            for (int sx : function.blocks[(size_t)bi].succ)
+                if (sx >= 0 && sx < nb) preds[(size_t)sx].push_back(bi);
+        auto isTerm = [](const ir::Inst& in) {
+            return in.targetBlock >= 0 || in.altBlock >= 0 ||
+                   in.op == ir::Op::Jump || in.op == ir::Op::Djnz ||
+                   in.op == ir::Op::Return8 ||
+                   in.op == ir::Op::Return8Imm ||
+                   in.op == ir::Op::ReturnVoid ||
+                   in.op == ir::Op::ReturnParamA ||
+                   in.op == ir::Op::ReturnParamHL ||
+                   in.op == ir::Op::Return16 ||
+                   in.op == ir::Op::Return16Imm;
+        };
+        auto overlap = [&](ir::Reg a, ir::Reg b) {
+            return (physicalRegMask(a) & physicalRegMask(b)) != 0;
+        };
+        bool promoted = false;
+        for (int hi = 0; hi < nb && !promoted; ++hi) {
+            ir::Block& header = function.blocks[(size_t)hi];
+            // Reachability from the header identifies its natural-loop
+            // backedges.  Structured for/while loops have one backedge;
+            // self-loops are just the special case T == H.
+            std::vector<char> reach((size_t)nb, 0);
+            std::vector<int> work{hi};
+            while (!work.empty()) {
+                int b = work.back();
+                work.pop_back();
+                if (b < 0 || b >= nb || reach[(size_t)b]) continue;
+                reach[(size_t)b] = 1;
+                for (int sx : function.blocks[(size_t)b].succ)
+                    if (sx >= 0 && sx < nb && !reach[(size_t)sx])
+                        work.push_back(sx);
+            }
+            std::vector<int> latches;
+            for (int p : preds[(size_t)hi])
+                if (p == hi || (p >= 0 && p < nb && reach[(size_t)p]))
+                    latches.push_back(p);
+            if (latches.empty()) continue;
+            for (int latch : latches) {
+                std::vector<char> inLoop((size_t)nb, 0);
+                std::vector<int> rev{latches[0] == latch ? latch : latch};
+                inLoop[(size_t)hi] = 1;
+                while (!rev.empty()) {
+                    int b = rev.back();
+                    rev.pop_back();
+                    if (b < 0 || b >= nb || inLoop[(size_t)b]) continue;
+                    inLoop[(size_t)b] = 1;
+                    for (int p : preds[(size_t)b])
+                        if (p >= 0 && p < nb && !inLoop[(size_t)p])
+                            rev.push_back(p);
+                }
+                inLoop[(size_t)hi] = 1;
+                std::vector<int> loopNodes;
+                for (int b = 0; b < nb; ++b)
+                    if (inLoop[(size_t)b]) loopNodes.push_back(b);
+                // Unique preheader.
+                std::vector<int> outsidePreds;
+                for (int p : preds[(size_t)hi])
+                    if (!inLoop[(size_t)p]) outsidePreds.push_back(p);
+                if (outsidePreds.size() != 1) continue;
+                const int pi = outsidePreds[0];
+                // No other entry into the loop.
+                bool entriesOk = true;
+                for (int b : loopNodes) {
+                    if (b == hi) continue;
+                    for (int p : preds[(size_t)b])
+                        if (p < 0 || p >= nb || !inLoop[(size_t)p])
+                            entriesOk = false;
+                }
+                if (!entriesOk) continue;
+                std::vector<int> exitBlocks;
+                for (int b : loopNodes)
+                    for (int sx : function.blocks[(size_t)b].succ)
+                        if (sx >= 0 && sx < nb && !inLoop[(size_t)sx] &&
+                            std::find(exitBlocks.begin(), exitBlocks.end(),
+                                      sx) == exitBlocks.end())
+                            exitBlocks.push_back(sx);
+                if (exitBlocks.empty()) continue;
+                bool exitsOk = true;
+                for (int e : exitBlocks) {
+                    for (int p : preds[(size_t)e])
+                        if (p < 0 || p >= nb || !inLoop[(size_t)p])
+                            exitsOk = false;
+                }
+                if (!exitsOk) continue;
+                struct LoopSlot {
+                    int load = -1;
+                    int store = -1;
+                    int def = -1;
+                    bool blocked = false;
+                };
+                std::unordered_map<std::string, LoopSlot> slots;
+                for (int ii = 0; ii < (int)header.insts.size(); ++ii) {
+                    const ir::Inst& in = header.insts[(size_t)ii];
+                    std::string slot;
+                    if (in.op == ir::Op::Init16Operand &&
+                        in.defs.size() == 1 && in.uses.empty() &&
+                        privateTempOperand(in.operand, slot)) {
+                        auto& ls = slots[slot];
+                        if (ls.load >= 0) ls.blocked = true;
+                        if (!ls.blocked) {
+                            ls.load = ii;
+                            ls.def = in.defs[0];
+                        }
+                        continue;
+                    }
+                    if (in.op == ir::Op::Store16Operand &&
+                        in.uses.size() == 1 && in.defs.empty() &&
+                        privateTempOperand(in.operand, slot)) {
+                        auto& ls = slots[slot];
+                        if (ls.store >= 0) ls.blocked = true;
+                        if (!ls.blocked) ls.store = ii;
+                        continue;
+                    }
+                    if (privateTempOperand(in.operand, slot))
+                        slots[slot].blocked = true;
+                    if (privateTempOperand(in.operand2, slot))
+                        slots[slot].blocked = true;
+                }
+                for (auto& kv : slots) {
+                    LoopSlot& ls = kv.second;
+                    const std::string& slot = kv.first;
+                    if (ls.blocked || ls.load < 0 || ls.store < 0 ||
+                        ls.def < 0 || ls.def >= nv ||
+                        ls.store <= ls.load)
+                        continue;
+                    const ir::Inst& load = header.insts[(size_t)ls.load];
+                    const ir::Inst& store = header.insts[(size_t)ls.store];
+                    if (store.uses[0] != ls.def) continue;
+                    ir::Reg R = assignment[(size_t)ls.def];
+                    if (R != ir::Reg::BC && R != ir::Reg::DE &&
+                        R != ir::Reg::HL && R != ir::Reg::IX &&
+                        R != ir::Reg::IY)
+                        continue;
+                    bool conflict = false;
+                    // The promoted register must be free throughout every
+                    // block of the loop and at both loop boundaries.
+                    for (int b : loopNodes) {
+                        for (int v = 0; v < nv && !conflict; ++v) {
+                            if (v == ls.def) continue;
+                            if (overlap(assignment[(size_t)v], R) &&
+                                (liveIn[(size_t)b][(size_t)v] ||
+                                 liveOut[(size_t)b][(size_t)v]))
+                                conflict = true;
+                        }
+                        for (const ir::Inst& in :
+                             function.blocks[(size_t)b].insts) {
+                            if (ir::clobberMask(in) & physicalRegMask(R))
+                                conflict = true;
+                            for (int v : in.uses)
+                                if (v != ls.def && v >= 0 && v < nv &&
+                                    overlap(assignment[(size_t)v], R))
+                                    conflict = true;
+                            for (int v : in.defs) {
+                                if (v == ls.def) continue;
+                                if (v >= 0 && v < nv &&
+                                    overlap(assignment[(size_t)v], R))
+                                    conflict = true;
+                            }
+                            std::string other;
+                            if (privateTempOperand(in.operand, other) &&
+                                other == slot && &in != &load && &in != &store)
+                                conflict = true;
+                            if (privateTempOperand(in.operand2, other) &&
+                                other == slot)
+                                conflict = true;
+                            if (b != hi &&
+                                std::find(in.defs.begin(), in.defs.end(),
+                                          ls.def) != in.defs.end())
+                                conflict = true;
+                            if (conflict) break;
+                        }
+                        if (conflict) break;
+                    }
+                    if (conflict) continue;
+                    for (int v = 0; v < nv && !conflict; ++v) {
+                        if (v == ls.def) continue;
+                        if (overlap(assignment[(size_t)v], R) &&
+                            liveOut[(size_t)pi][(size_t)v])
+                            conflict = true;
+                    }
+                    for (int e : exitBlocks) {
+                        for (int v = 0; v < nv && !conflict; ++v)
+                            if (v != ls.def &&
+                                overlap(assignment[(size_t)v], R) &&
+                                liveIn[(size_t)e][(size_t)v])
+                                conflict = true;
+                    }
+                    // No new definition of the carried vreg after the in-loop
+                    // store in the header (otherwise the exit store would see
+                    // a later value than the original store).
+                    for (int ii = ls.store + 1;
+                         ii < (int)header.insts.size() && !conflict; ++ii)
+                        if (std::find(header.insts[(size_t)ii].defs.begin(),
+                                      header.insts[(size_t)ii].defs.end(),
+                                      ls.def) !=
+                            header.insts[(size_t)ii].defs.end())
+                            conflict = true;
+                    if (conflict) continue;
+                    ir::Block& pre = function.blocks[(size_t)pi];
+                    int prePos = (int)pre.insts.size();
+                    while (prePos > 0 &&
+                           isTerm(pre.insts[(size_t)prePos - 1]))
+                        --prePos;
+                    ir::Inst init = load;
+                    init.uses.clear();
+                    init.defs = {ls.def};
+                    pre.insts.insert(pre.insts.begin() + (long long)prePos,
+                                     std::move(init));
+                    for (int e : exitBlocks) {
+                        ir::Inst st = store;
+                        st.uses = {ls.def};
+                        st.defs.clear();
+                        function.blocks[(size_t)e].insts.insert(
+                            function.blocks[(size_t)e].insts.begin(),
+                            std::move(st));
+                    }
+                    std::vector<ir::Inst> out;
+                    out.reserve(header.insts.size());
+                    for (int ii = 0; ii < (int)header.insts.size(); ++ii) {
+                        if (ii == ls.load || ii == ls.store) continue;
+                        out.push_back(std::move(header.insts[(size_t)ii]));
+                    }
+                    header.insts = std::move(out);
+                    changed = true;
+                    promoted = true;
+                    break;
+                }
+                if (promoted) break;
+            }
+        }
+        if (!promoted) break;
+    }
+    return changed;
+}
+
+// Recognize the clipped row-multiply pattern in a structured byte loop:
+//
+//   sy = max(row*8 - top, 0);       offset = sy * stride;
+//
+// When row increments by one and stride/top are loop-invariant, maintain the
+// low byte of sy*stride as a recurrence instead.  The preheader computes
+//   prod = -(top & 7) * stride
+// and every iteration adds stride*8.  On paths where row*8 < top, sy is
+// still written as zero, but prod keeps its negative correction until the
+// first row that crosses top.  This is an IR-level scalar-evolution fold, not
+// a post-emission peephole, and it removes the Mul8 helper call from the row
+// loop entirely.
+static bool foldLoopMulInduction(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    const int nb = (int)function.blocks.size();
+    if (nv == 0 || nb == 0) return false;
+    std::unordered_map<int, std::vector<std::pair<int, int>>> defs;
+    for (int b = 0; b < nb; ++b) {
+        const auto& list = function.blocks[(size_t)b].insts;
+        for (int i = 0; i < (int)list.size(); ++i)
+            for (int d : list[(size_t)i].defs)
+                if (d >= 0 && d < nv) defs[d].push_back({b, i});
+    }
+    auto defsOf = [&](int v) -> const std::vector<std::pair<int, int>>& {
+        static const std::vector<std::pair<int, int>> empty;
+        auto it = defs.find(v);
+        return it == defs.end() ? empty : it->second;
+    };
+    auto countUses = [&](int v) {
+        int n = 0;
+        for (const ir::Block& bb : function.blocks)
+            for (const ir::Inst& in : bb.insts)
+                for (int u : in.uses)
+                    if (u == v) ++n;
+        return n;
+    };
+    auto isTerm = [](const ir::Inst& in) {
+        return in.targetBlock >= 0 || in.altBlock >= 0 ||
+               in.op == ir::Op::Jump || in.op == ir::Op::Djnz ||
+               in.op == ir::Op::Return8 || in.op == ir::Op::Return8Imm ||
+               in.op == ir::Op::ReturnVoid ||
+               in.op == ir::Op::ReturnParamA ||
+               in.op == ir::Op::ReturnParamHL ||
+               in.op == ir::Op::Return16 || in.op == ir::Op::Return16Imm;
+    };
+    auto addVReg = [&]() {
+        ir::VReg v;
+        v.width = 1;
+        function.vregs.push_back(v);
+        return (int)function.vregs.size() - 1;
+    };
+    for (int loadBlock = 0; loadBlock < nb; ++loadBlock) {
+        auto& loadList = function.blocks[(size_t)loadBlock].insts;
+        for (int mi = 0; mi < (int)loadList.size(); ++mi) {
+            if (loadList[(size_t)mi].op != ir::Op::Mul8 ||
+                loadList[(size_t)mi].uses.size() != 2 ||
+                loadList[(size_t)mi].defs.size() != 1)
+                continue;
+            const int mulDef = loadList[(size_t)mi].defs[0];
+            const int mulUse0 = loadList[(size_t)mi].uses[0];
+            const int mulUse1 = loadList[(size_t)mi].uses[1];
+            for (int side = 0; side < 2; ++side) {
+                int sy = side == 0 ? mulUse0 : mulUse1;
+                int stride = side == 0 ? mulUse1 : mulUse0;
+                if (sy == stride) continue;
+                const auto& sdefs = defsOf(sy);
+                if (sdefs.size() != 2) continue;
+                int subB = -1, subI = -1, syMoveB = -1, syMoveI = -1;
+                int y0 = -1, top = -1;
+                int zeroDefs = 0, subDefs = 0;
+                bool ok = true;
+                for (auto [db, di] : sdefs) {
+                    const ir::Inst& in =
+                        function.blocks[(size_t)db].insts[(size_t)di];
+                    bool defsSy = false;
+                    for (int d : in.defs) if (d == sy) defsSy = true;
+                    if (!defsSy) { ok = false; continue; }
+                    if (in.op == ir::Op::Init8Const && in.imm == 0) {
+                        zeroDefs++;
+                    } else if (in.op == ir::Op::Move8 &&
+                               in.uses.size() == 1 &&
+                               in.defs.size() == 1 &&
+                               in.uses[0] >= 0 && in.uses[0] < nv) {
+                        int src = in.uses[0];
+                        const auto& srcDefs = defsOf(src);
+                        if (srcDefs.size() != 1 || countUses(src) != 1) {
+                            ok = false;
+                            continue;
+                        }
+                        const ir::Inst& srcIn =
+                            function.blocks[(size_t)srcDefs[0].first]
+                                .insts[(size_t)srcDefs[0].second];
+                        if (srcIn.op == ir::Op::Sub8 &&
+                            srcIn.uses.size() == 2) {
+                            subDefs++;
+                            subB = srcDefs[0].first;
+                            subI = srcDefs[0].second;
+                            syMoveB = db;
+                            syMoveI = di;
+                            y0 = srcIn.uses[0];
+                            top = srcIn.uses[1];
+                        } else {
+                            ok = false;
+                        }
+                    } else if (in.op == ir::Op::Sub8 &&
+                               in.uses.size() == 2) {
+                        subDefs++;
+                        subB = db;
+                        subI = di;
+                        syMoveB = db;
+                        syMoveI = di;
+                        y0 = in.uses[0];
+                        top = in.uses[1];
+                    } else {
+                        ok = false;
+                    }
+                }
+                if (!ok || zeroDefs != 1 || subDefs != 1 ||
+                    subB < 0 || syMoveB < 0 || y0 < 0 || top < 0)
+                    continue;
+                const auto& topDefs = defsOf(top);
+                const auto& strideDefs = defsOf(stride);
+                if (topDefs.size() != 1 || strideDefs.size() != 1)
+                    continue;
+                int preB = topDefs[0].first;
+                if (strideDefs[0].first != preB) continue;
+                // Resolve y0 through its Move8 back to the shift of row.
+                const auto& y0Defs = defsOf(y0);
+                if (y0Defs.size() != 1) continue;
+                int y0B = y0Defs[0].first, y0I = y0Defs[0].second;
+                const ir::Inst& y0In =
+                    function.blocks[(size_t)y0B].insts[(size_t)y0I];
+                int shlB = -1, shlI = -1;
+                if (y0In.op == ir::Op::Shl8 && y0In.imm == 3 &&
+                    y0In.uses.size() == 1 && y0In.defs.size() == 1 &&
+                    y0In.defs[0] == y0) {
+                    shlB = y0B;
+                    shlI = y0I;
+                } else if (y0In.op == ir::Op::Move8 &&
+                           y0In.uses.size() == 1 &&
+                           y0In.defs.size() == 1 &&
+                           y0In.defs[0] == y0 &&
+                           y0In.uses[0] >= 0 && y0In.uses[0] < nv) {
+                    int ys = y0In.uses[0];
+                    const auto& ysDefs = defsOf(ys);
+                    if (ysDefs.size() != 1 || countUses(ys) != 1)
+                        continue;
+                    shlB = ysDefs[0].first;
+                    shlI = ysDefs[0].second;
+                } else {
+                    continue;
+                }
+                const ir::Inst& sh =
+                    function.blocks[(size_t)shlB].insts[(size_t)shlI];
+                if (sh.op != ir::Op::Shl8 || sh.imm != 3 ||
+                    sh.uses.size() != 1 || sh.defs.size() != 1)
+                    continue;
+                int row = sh.uses[0];
+                const auto& rowDefs = defsOf(row);
+                if (rowDefs.size() != 2) continue;
+                int incRowB = -1, incRowI = -1, initialRowB = -1;
+                bool rowOk = true;
+                for (auto [db, di] : rowDefs) {
+                    const ir::Inst& in =
+                        function.blocks[(size_t)db].insts[(size_t)di];
+                    bool defsRow = false;
+                    for (int d : in.defs) if (d == row) defsRow = true;
+                    if (!defsRow) { rowOk = false; continue; }
+                    if (in.op == ir::Op::Inc8 && in.uses.size() == 1 &&
+                        in.uses[0] == row) {
+                        incRowB = db;
+                        incRowI = di;
+                    } else if (initialRowB < 0) {
+                        initialRowB = db;
+                    } else {
+                        rowOk = false;
+                    }
+                }
+                if (!rowOk || incRowB < 0 || incRowB == preB ||
+                    initialRowB != preB)
+                    continue;
+                // Preheader defines top, stride and the initial row once per
+                // actor view: compute prod = -(top & 7) * stride there.
+                int mask = addVReg(), zero = addVReg(), neg = addVReg();
+                int stride8 = addVReg(), initProd = addVReg(), prod = addVReg();
+                ir::Block& pre = function.blocks[(size_t)preB];
+                int prePos = (int)pre.insts.size();
+                while (prePos > 0 &&
+                       isTerm(pre.insts[(size_t)prePos - 1]))
+                    --prePos;
+                auto make1 = [&](ir::Op op, std::vector<int> uses,
+                                  std::vector<int> defs, int64_t imm) {
+                    ir::Inst in;
+                    in.op = op;
+                    in.uses = std::move(uses);
+                    in.defs = std::move(defs);
+                    in.imm = imm;
+                    return in;
+                };
+                std::vector<ir::Inst> initSeq;
+                initSeq.push_back(make1(ir::Op::And8Imm, {top}, {mask}, 7));
+                initSeq.push_back(make1(ir::Op::Init8Const, {}, {zero}, 0));
+                initSeq.push_back(make1(ir::Op::Sub8, {zero, mask}, {neg}, 0));
+                initSeq.push_back(make1(ir::Op::Shl8, {stride}, {stride8}, 3));
+                initSeq.push_back(make1(ir::Op::Mul8, {neg, stride}, {initProd}, 0));
+                initSeq.push_back(make1(ir::Op::Move8, {initProd}, {prod}, 0));
+                pre.insts.insert(
+                    pre.insts.begin() + (long long)prePos,
+                    std::make_move_iterator(initSeq.begin()),
+                    std::make_move_iterator(initSeq.end()));
+                // The subtraction is only used by the Move8 to sy.  Erase it
+                // and turn that Move8 into sy = prod.  The y0 shift/comparison
+                // stays because y0 is also the branch condition.
+                auto& moveInst =
+                    function.blocks[(size_t)syMoveB].insts[(size_t)syMoveI];
+                moveInst.op = ir::Op::Move8;
+                moveInst.uses = {prod};
+                moveInst.defs = {sy};
+                moveInst.imm = 0;
+                if (subB != syMoveB || subI != syMoveI) {
+                    function.blocks[(size_t)subB].insts.erase(
+                        function.blocks[(size_t)subB].insts.begin() +
+                        (long long)subI);
+                    if (subB == loadBlock && subI < mi) --mi;
+                    if (subB == incRowB && subI < incRowI) --incRowI;
+                }
+                ir::Inst& mulInst = function.blocks[(size_t)loadBlock]
+                                        .insts[(size_t)mi];
+                mulInst.op = ir::Op::Move8;
+                mulInst.uses = {sy};
+                mulInst.defs = {mulDef};
+                mulInst.imm = 0;
+                function.blocks[(size_t)incRowB].insts.insert(
+                    function.blocks[(size_t)incRowB].insts.begin() +
+                        (long long)incRowI,
+                    make1(ir::Op::Add8, {prod, stride8}, {prod}, 0));
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 // The loop-counter PUSH/POP transform is speculative: it only pays off when
@@ -6597,27 +7187,48 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
             }
         }
     }
+    const uint64_t CONST_TAG = 1ULL << 63;
+    const uint64_t VREG_TAG = 1ULL << 62;
     auto storeValue = [&](const ir::Inst& in, int width,
-                          int64_t& value) {
+                          uint64_t& value) {
         if (in.op == ir::Op::Store8OperandImm ||
             in.op == ir::Op::Store16OperandImm) {
-            value = in.imm;
+            value = CONST_TAG |
+                    ((uint64_t)in.imm & 0xFFFFFFFFULL);
             return true;
         }
         if (in.uses.size() != 1) return false;
         int v = in.uses[0];
-        if (v < 0 || v >= nv || defCount[(size_t)v] != 1 ||
-            constWidth[(size_t)v] != width)
-            return false;
-        value = constValue[(size_t)v];
-        if (width == 1) value &= 0xFF;
+        if (v < 0 || v >= nv) return false;
+        if (defCount[(size_t)v] == 1 &&
+            constWidth[(size_t)v] == width) {
+            int64_t c = constValue[(size_t)v];
+            if (width == 1) c &= 0xFF;
+            value = CONST_TAG | ((uint64_t)c & 0xFFFFFFFFULL);
+        } else {
+            // Non-constant value: track the vreg identity.  Its definition
+            // invalidates all slots that held its old value.
+            value = VREG_TAG | (uint64_t)(unsigned)v;
+        }
         return true;
     };
-    using State = std::unordered_map<std::string, int64_t>;
+    using State = std::unordered_map<std::string, uint64_t>;
     auto transfer = [&](int bi, const State& start, State* outState,
                         std::vector<char>* erase) {
         State cur = start;
         auto& list = function.blocks[(size_t)bi].insts;
+        auto invalidateDefs = [&](const ir::Inst& in) {
+            for (int d : in.defs) {
+                if (d < 0 || d >= nv) continue;
+                for (auto it = cur.begin(); it != cur.end();) {
+                    if ((it->second & VREG_TAG) != 0 &&
+                        (int)(it->second & 0x3FFFFFFFULL) == d)
+                        it = cur.erase(it);
+                    else
+                        ++it;
+                }
+            }
+        };
         for (size_t i = 0; i < list.size(); ++i) {
             const ir::Inst& in = list[i];
             std::string slot;
@@ -6628,7 +7239,7 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
             if ((isStore8 || isStore16) &&
                 paramSlot(in.operand, slot)) {
                 int width = isStore16 ? 2 : 1;
-                int64_t value = 0;
+                uint64_t value = 0;
                 if (storeValue(in, width, value)) {
                     if (erase) {
                         auto it = cur.find(slot);
@@ -6639,6 +7250,7 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
                 } else {
                     cur.erase(slot);
                 }
+                invalidateDefs(in);
                 continue;
             }
             if (in.op == ir::Op::Call) {
@@ -6657,11 +7269,13 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
                             ++it;
                     }
                 }
+                invalidateDefs(in);
                 continue;
             }
             if (in.op == ir::Op::CallIndirectBC ||
                 in.op == ir::Op::AsmBlock) {
                 cur.clear();
+                invalidateDefs(in);
                 continue;
             }
             // Any non-load use of a parameter slot in operand position
@@ -6672,6 +7286,7 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
                 cur.erase(slot);
             if (paramSlot(in.operand2, slot))
                 cur.erase(slot);
+            invalidateDefs(in);
         }
         if (outState) *outState = std::move(cur);
     };
@@ -7016,6 +7631,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
                 return false;
             }
         }
+        foldLoopMulInduction(function);
     }
     if (!spillLiveAroundAsm(function)) {
         temps_.resize(tempsBefore);
@@ -7052,6 +7668,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             // pass already ran in this round; run it once more after the
             // final recolouring.
             foldDeadTempStores(fn);
+            promoteLoopCarriedSlots(fn, assign);
             foldAssignedEdgeReloads(fn, assign);
             foldDeadTempStores(fn);
         };
@@ -12268,14 +12885,17 @@ void CodeGen::emitRuntimeAll() {
     label("__c8_mul8");
     ins("ld d, a");
     ins("xor a");
-    ins("ld b, 8");
-    label("__c8_mul8_loop");
-    ins("add a, a");
-    ins("sla e");
-    ins("jr nc, __c8_mul8_skip");
-    ins("add a, d");
-    label("__c8_mul8_skip");
-    ins("djnz __c8_mul8_loop");
+    // Fixed eight-step multiplier: no B counter, no loop branch.  The
+    // helper only clobbers A/D/E, so callers do not need to save BC.
+    for (int i = 0; i < 8; ++i) {
+        ins("add a, a");
+        ins("sla e");
+        const std::string skip =
+            "__c8_m8_skip_" + std::to_string(i);
+        ins("jr nc, " + skip);
+        ins("add a, d");
+        label(skip);
+    }
     ins("ret");
 
     // 16 x 16 -> low 16 bits.
@@ -12289,14 +12909,29 @@ void CodeGen::emitRuntimeAll() {
         ins("ld a, d");
         ins("or a");
         ins("ld hl, 0");
-        ins("ld b, 16");
-        ins("jr nz, __c8_mul16_loop");
-        // The loop consumes the multiplier from its high byte downward.  A
-        // zero high byte normally costs eight empty iterations, so move the
-        // low byte into D and skip them.
+        ins("jr nz, __c8_mul16_full");
+        // Byte multiplier: move its low byte into D and run eight unrolled
+        // steps without a loop counter.  The general path below keeps the
+        // full 16-iteration loop.
         ins("ld d, e");
         ins("ld e, 0");
-        ins("ld b, 8");
+        for (int i = 0; i < 8; ++i) {
+            ins("add hl, hl");
+            ins("ex de, hl");
+            ins("add hl, hl");
+            ins("ex de, hl");
+            const std::string skip =
+                "__c8_m16_skip_" + std::to_string(i);
+            ins("jr nc, " + skip);
+            ins("push de");
+            ins("ld de, (__c8_rt_mul_a)");
+            ins("add hl, de");
+            ins("pop de");
+            label(skip);
+        }
+        ins("ret");
+        label("__c8_mul16_full");
+        ins("ld b, 16");
     } else {
         ins("ld hl, 0");
         ins("ld b, 16");

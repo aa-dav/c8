@@ -552,8 +552,6 @@ __c8_L_draw_border_ir_54:
         ld (__c8_p_put_char_y), a
         xor a
         call __c8_f_put_char
-        ld a, b
-        ld (__c8_p_put_char_y), a
         ld a, 31
         call __c8_f_put_char
         inc b

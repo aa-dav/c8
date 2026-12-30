@@ -291,97 +291,79 @@ __c8_f_mulmodes8:
 __c8_L_mulmodes8_ir_11:
         ld b, a
         ld e, 1
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld c, a
         ld e, 2
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 3
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 5
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 7
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 9
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 15
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 64
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld d, a
         ld a, c
         add a, d
         ld c, a
         ld e, 96
-        push bc
         push de
         ld a, b
         call __c8_mul8
         pop de
-        pop bc
         ld b, a
         ld a, c
         add a, b
@@ -575,14 +557,46 @@ __c8_L_main_ir_19:
 __c8_mul8:
         ld d, a
         xor a
-        ld b, 8
-__c8_mul8_loop:
         add a, a
         sla e
-        jr nc, __c8_mul8_skip
+        jr nc, __c8_m8_skip_0
         add a, d
-__c8_mul8_skip:
-        djnz __c8_mul8_loop
+__c8_m8_skip_0:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_1
+        add a, d
+__c8_m8_skip_1:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_2
+        add a, d
+__c8_m8_skip_2:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_3
+        add a, d
+__c8_m8_skip_3:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_4
+        add a, d
+__c8_m8_skip_4:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_5
+        add a, d
+__c8_m8_skip_5:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_6
+        add a, d
+__c8_m8_skip_6:
+        add a, a
+        sla e
+        jr nc, __c8_m8_skip_7
+        add a, d
+__c8_m8_skip_7:
         ret
 __c8_mul16:
         ld (__c8_rt_mul_a), hl

@@ -143,7 +143,6 @@ __c8_L_main_ir_9:
         jr __c8_L_main_ir_9
 __c8_L_main_ir_12:
         ld a, 2
-        ld (__c8_t_main_2), a
         ld (__c8_p_at16_idx), a
         ld hl, __c8_l_main_words_5
         call __c8_f_at16
@@ -193,7 +192,6 @@ __c8_L_main_ir_13:
         jr __c8_L_main_ir_13
 __c8_L_main_ir_16:
         ld a, 2
-        ld (__c8_t_main_2), a
         ld (__c8_p_pat_idx), a
         ld hl, __c8_g_pts
         call __c8_f_pat
@@ -234,7 +232,6 @@ __c8_L_main_ir_17:
         jr __c8_L_main_ir_17
 __c8_L_main_ir_20:
         ld a, 2
-        ld (__c8_t_main_2), a
         ld (__c8_p_at_idx), a
         ld hl, __c8_l_main_local_4
         call __c8_f_at
@@ -242,7 +239,6 @@ __c8_L_main_ir_20:
         ld a, (de)
         ld (__c8_g_out+9), a
         ld a, 1
-        ld (__c8_t_main_2), a
         ld d, 0
         ld e, a
         ld hl, __c8_g_data

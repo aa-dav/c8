@@ -341,8 +341,6 @@ __c8_L_draw_border_ir_39:
         ld (__c8_p_put_char_y), a
         ld a, b
         call __c8_f_put_char
-        ld a, 35
-        ld (__c8_p_put_char_c), a
         ld a, 21
         ld (__c8_p_put_char_y), a
         ld a, b
@@ -361,10 +359,6 @@ __c8_L_draw_border_ir_43:
         ld (__c8_p_put_char_y), a
         xor a
         call __c8_f_put_char
-        ld a, 35
-        ld (__c8_p_put_char_c), a
-        ld a, b
-        ld (__c8_p_put_char_y), a
         ld a, 31
         call __c8_f_put_char
         inc b
@@ -453,8 +447,7 @@ __c8_L_on_snake_ir_50:
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_on_snake_0)
         ld c, a
         ld a, b
@@ -462,8 +455,7 @@ __c8_L_on_snake_ir_50:
         jr nz, __c8_L_on_snake_ir_54
         ld hl, __c8_g_snake_y
         add hl, de
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_on_snake_1)
         ld c, a
         ld a, b
@@ -581,16 +573,11 @@ __c8_f_init_game:
         ld (__c8_p_put_char_y), a
         ld a, 10
         call __c8_f_put_char
-        ld a, 111
-        ld (__c8_p_put_char_c), a
-        ld a, 12
-        ld (__c8_p_put_char_y), a
         ld a, 11
         call __c8_f_put_char
         ld a, 79
         ld (__c8_p_put_char_c), a
         ld a, 12
-        ld (__c8_p_put_char_y), a
         call __c8_f_put_char
         call __c8_f_draw_score
         pop hl
@@ -624,15 +611,13 @@ __c8_L_step_ir_64:
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld hl, __c8_g_snake_y
         ld a, (__c8_g_head_idx)
         ld d, 0
         ld e, a
         add hl, de
-        ld a, (hl)
-        ld c, a
+        ld c, (hl)
         ld a, (__c8_g_dir)
         or a
         jr z, __c8_L_step_ir_80

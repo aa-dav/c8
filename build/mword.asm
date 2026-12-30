@@ -1868,8 +1868,7 @@ __c8_L_draw_text_row_ir_183:
         ld hl, __c8_g_line_len
         ld de, (__c8_t_draw_text_row_2)
         add hl, de
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_draw_text_row_6)
         cp b
         jp c, __c8_L_draw_text_row_ir_186
@@ -2733,16 +2732,14 @@ __c8_L_reflow_from_ir_272:
         ld hl, __c8_g_line_len
         ld de, (__c8_t_reflow_from_4)
         add hl, de
-        ld a, (hl)
-        ld c, a
+        ld c, (hl)
         ld a, b
         sub c
         ld (__c8_t_reflow_from_3), a
         ld hl, __c8_g_line_len
         ld de, (__c8_t_reflow_from_1)
         add hl, de
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_reflow_from_3)
         cp b
         jp c, __c8_L_reflow_from_ir_278
@@ -2872,8 +2869,7 @@ __c8_L_reflow_from_ir_285:
         ld hl, __c8_g_line_len
         ld bc, (__c8_t_reflow_from_1)
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_reflow_from_3)
         ld c, a
         ld a, b
@@ -2931,8 +2927,7 @@ __c8_L_reflow_from_ir_288:
         ld hl, __c8_g_line_len
         ld bc, (__c8_t_reflow_from_4)
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_reflow_from_3)
         ld c, a
         ld a, b
@@ -2946,8 +2941,7 @@ __c8_L_reflow_from_ir_288:
         ld hl, __c8_g_line_len
         ld bc, (__c8_t_reflow_from_1)
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, (__c8_t_reflow_from_3)
         ld c, a
         ld a, b
@@ -5829,8 +5823,7 @@ __c8_L_tape_load_ir_569:
         ld hl, __c8_g_tape_header
         ld bc, 11
         add hl, bc
-        ld a, (hl)
-        ld d, a
+        ld d, (hl)
         ld hl, __c8_g_tape_header
         ld bc, 12
         add hl, bc
@@ -5858,8 +5851,7 @@ __c8_L_tape_load_ir_569:
         ld hl, __c8_g_tape_header
         ld bc, 13
         add hl, bc
-        ld a, (hl)
-        ld d, a
+        ld d, (hl)
         ld hl, __c8_g_tape_header
         ld bc, 14
         add hl, bc
@@ -6386,14 +6378,12 @@ __c8_L_search_same_as_last_ir_647:
         ld b, 0
         ld c, d
         add hl, bc
-        ld a, (hl)
-        ld e, a
+        ld e, (hl)
         ld hl, __c8_g_last_search_buf
         ld b, 0
         ld c, d
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         cp b
         jp nz, __c8_L_search_same_as_last_ir_650
@@ -6568,8 +6558,7 @@ __c8_L_find_forward_ir_669:
         ld b, 0
         ld c, d
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         cp b
         jp nz, __c8_L_find_forward_ir_671
@@ -6724,8 +6713,7 @@ __c8_L_find_backward_ir_689:
         ld b, 0
         ld c, d
         add hl, bc
-        ld a, (hl)
-        ld b, a
+        ld b, (hl)
         ld a, e
         cp b
         jp nz, __c8_L_find_backward_ir_691

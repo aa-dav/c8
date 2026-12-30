@@ -811,6 +811,33 @@ With `-O`, simple optimizations run before coloring (they are disabled without `
   the move is allowed across calls too: private parameter slots are not changed by
   called functions (recursion/reentrancy is outside the supported
   model); inline asm and indirect stores remain barriers.
+- after register allocation, `promoteLoopCarriedSlots` lifts a loop-carried
+  temp pair out of a natural loop: the load moves to the preheader, the store
+  to every exit, and the value stays in a register pair across the backedge.
+  For example, the eight-byte copy loop in `redraw_dirty_cells` no longer
+  reloads and stores `__c8_t_redraw_dirty_cells_15` on every iteration;
+- `foldCallArgStores` tracks not only constants but also the identity of
+  non-constant vregs: a repeated store of the same value to `__c8_p_*` is
+  removed until that vreg is defined again. In `move_actors` this removes
+  repeated height/width stores before `box_blocked` and `mark_box`;
+- `foldLoopMulInduction` recognizes the structured byte-loop pattern
+  `sy = max(row*8 - top, 0); offset = sy * stride` with `row += 1` and
+  invariant top/stride. It replaces the multiply with a loop-carried `prod`:
+  the preheader computes `prod = -(top & 7) * stride`, and every row adds
+  `stride << 3`; on the first row still below top, `sy` remains 0. Thus the
+  expensive `Mul8` in `redraw_dirty_cells` runs once per actor view in the
+  preheader instead of once per row;
+- the `__c8_mul8` runtime helper is unrolled into eight steps and no longer
+  clobbers `BC` (the caller saves only `DE`); the byte-multiplier fast path
+  of `__c8_mul16` is unrolled too, with the general 16-step loop retained.
+- `foldAssignedEdgeReloads` now computes available values as a greatest fixed
+  point: the output of a not-yet-visited predecessor is unknown rather than
+  empty, so state can flow around a loop backedge. Storing to a temp slot drops
+  stale mirrors and records the source register as a mirror of the new value.
+  If a slot is available in another register (for example a `BC`/`DE` pair
+  preserved across a call), a load into `A`/`HL` becomes a register
+  `Move8`/`Move16` without extending the source register live range into later
+  uses.
 
 Additionally, with `-O`, labels, block layout, and the assembly
 peephole are active:
@@ -964,8 +991,8 @@ also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of 
 The value in this case is undefined.
 
 On a set of 59 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 36586 bytes, with `-O` (without `IX`) — 23964, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 23812 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+takes 36850 bytes, with `-O` (without `IX`) — 24211, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 24072 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/`-O2 -s`; the TAP with
 `-O -s` is 533 bytes, and with `-O2 -s` — 533 bytes.
 
