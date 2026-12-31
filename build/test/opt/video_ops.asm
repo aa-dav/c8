@@ -153,15 +153,14 @@ __c8_f_fill_attr:
         ld b, a
         ld a, (__c8_p_fill_attr_attr)
         ld c, a
-__c8_L_fill_attr_ir_15:
         ld a, b
         or a
         jr z, __c8_L_fill_attr_ir_17
+__c8_L_fill_attr_ir_16:
         ld a, c
         ld (hl), a
         inc hl
-        dec b
-        jr __c8_L_fill_attr_ir_15
+        djnz __c8_L_fill_attr_ir_16
 __c8_L_fill_attr_ir_17:
         pop bc
         pop hl
@@ -177,16 +176,14 @@ __c8_f_checksum:
         ld a, (__c8_p_checksum_count)
         ld b, a
         ld c, 0
-__c8_L_checksum_ir_19:
-        ld a, b
         or a
         jr z, __c8_L_checksum_ir_21
+__c8_L_checksum_ir_20:
         ld a, (hl)
         inc hl
         add a, c
         ld c, a
-        dec b
-        jr __c8_L_checksum_ir_19
+        djnz __c8_L_checksum_ir_20
 __c8_L_checksum_ir_21:
         ld a, c
         pop bc

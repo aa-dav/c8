@@ -1,0 +1,33 @@
+// The overlay loop should become memory-ALU ops with d/step/k in registers.
+u8 out[64];
+u8 src[64];
+u8 dst[64];
+
+void overlay(u8 *p, u8 *d, u8 k, u8 step) {
+    while (k != 0) {
+        u8 mask = *p;
+        p++;
+        u8 data = *p;
+        *d = (u8)((*d | mask) ^ data);
+        p += step;
+        d++;
+        k--;
+    }
+}
+
+void main() {
+    for (u8 i = 0; i < 64; ++i) {
+        src[i] = (u8)(i * 7 + 3);
+        dst[i] = (u8)(i + 1);
+    }
+    overlay(src, dst, 7, 3);
+    for (u8 i = 0; i < 12; ++i) out[i] = dst[i];
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 64
+        ldir
+        halt
+    }
+    for (;;) {}
+}

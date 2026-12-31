@@ -146,7 +146,18 @@ enum class Op : uint8_t {
     Out8,           // OUT (BC),A; uses[0] = port pair, uses[1] = byte value
     Di,
     Ei,
-    Halt
+    Halt,
+
+    // Fused overlay-loop forms.  The pointer/value registers are constrained
+    // by the lowerer (A/HL and A/HL/C) so these emit the shortest Z80 memory
+    // ALU forms and leave B/C free for a loop counter and a step byte.
+    And8PtrPostInc,
+    Or8PtrPostInc,  // uses[0]=acc, uses[1]=HL; defs[0]=acc', defs[1]=HL+1
+    Xor8PtrPostInc,
+    And8Ptr,
+    Or8Ptr,
+    Xor8Ptr,        // uses[0]=acc, uses[1]=HL; defs[0]=acc ^ *HL
+    AddPairByReg8     // uses[0]=HL, uses[1]=C; defs[0]=HL + C (clobbers A)
 };
 
 struct VReg {

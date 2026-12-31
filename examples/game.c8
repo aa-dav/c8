@@ -13,9 +13,10 @@
 // Actors fly diagonally at 45 degrees, bounce off the playfield walls and
 // reflect from impassable room tiles.  A tile is hit when its geometric
 // center (column * 8 + 4, row * 8 + 4) lies inside the actor's rectangle.
-// Every frame only the character cells touched by an actor's old or new
+// Every update only the character cells touched by an actor's old or new
 // position are rebuilt: each cell is composed in a small buffer from its
 // background tile and all current actors, then copied to the screen once.
+// Logic/dirty-marking and dirty-cell redraw run on alternating display frames.
 
 #include "resources.inc"
 #include "zxio.inc"
@@ -24,6 +25,11 @@
 #define VISIBLE_ROWS (2 * ROOM_HEIGHT)         // 20 character rows (160 px)
 #define PLAYFIELD_W (VISIBLE_COLS * 8)         // 256 pixels
 #define PLAYFIELD_H (VISIBLE_ROWS * 8)         // 160 pixels
+
+// Actor displacement per move_actors() update.  The main loop splits logic
+// and dirty-cell redraw across alternating frames, so a 2-pixel logic step
+// keeps the actors moving at a lively pace.
+#define ACTOR_STEP 2
 
 // Unpacked tile indices of the current room: 2*ROOM_HEIGHT character rows
 // of 2*ROOM_WIDTH tiles.
@@ -39,16 +45,19 @@ u8 room_props[2 * ROOM_WIDTH * 2 * ROOM_HEIGHT];
 // Dirty character cells for the current frame.  move_actors() collects every
 // cell touched by an actor's old or new position in dirty_list[] (cell
 // offsets row * 32 + col, in discovery order) and uses cell_slot[] as a
-// dedupe map: 0 = clean, 0xFF = queued, 1..128 = slot + 1 during composition.
+// dedupe map: 0 = clean, 0xFF = queued, 1..DIRTY_BUF_CELLS = slot + 1 during
+// composition.
 // dirty_buf[] holds the final 8x8 image of every dirty cell; slot_screen[]
 // stores the screen bitmap address of each slot.  dirty_list[] doubles as
 // the slot-to-cell map used to clear cell_slot[] after the frame.
-// A 16x16 actor touches at most 3x3 cells at its old and at its new position,
-// so 18 cells per actor; the largest room has 7 actors (126 cells), therefore
-// 128 slots cover even the worst case with all rectangles disjoint.  All cells
-// are composed first and copied to the screen only afterwards, in a single
-// tight pass.
-#define DIRTY_BUF_CELLS 128
+// A 16x16 actor moving two pixels touches at most 3x4 cells in the union of
+// its old and new positions; larger sprites touch more.  Even the largest
+// room (10 actors) needs at most 120 cells, so 240 slots leave headroom, and
+// mark_box() still handles a full buffer safely.  Values 1..DIRTY_BUF_CELLS
+// fit in cell_slot[] (slot + 1) without colliding with the 0xFF queue marker.
+// All cells are composed first and copied to the screen only afterwards, in a
+// single tight pass.
+#define DIRTY_BUF_CELLS 240
 u16 dirty_list[DIRTY_BUF_CELLS];
 u8 dirty_count;
 u8 dirty_buf[DIRTY_BUF_CELLS * TILE_BYTES];
@@ -64,16 +73,27 @@ u8 *slot_screen[DIRTY_BUF_CELLS];
 // where shift_index = (x >> 1) & 3 for displayed x with bit 0 cleared.
 
 // Per-actor motion state, parallel to the global rooms_actors array.  dx/dy
-// are pixel steps per frame and are always +1 or -1 (45-degree flight).
+// are direction signs (+1 or -1) for 45-degree flight; the actual pixel step
+// is ACTOR_STEP in the chosen direction.
 typedef struct {
     ZXActor *actor;
     i8 dx;
     i8 dy;
+    // Pixel rectangle of positions that cover exactly the same tile centers
+    // as the actor's current known-free position.  Width and height are fixed
+    // per actor, so every candidate (x, top) inside [xlo..xhi] x [ylo..yhi]
+    // is guaranteed free without calling box_blocked().
+    u8 xlo;
+    u8 xhi;
+    u8 ylo;
+    u8 yhi;
+    u8 valid;       // non-zero when the cached rectangle is known-free
+    u8 pad;
 } ActorMotion;
 
 ActorMotion actor_motion[ROOM_ACTORS_COUNT];
 
-// Per-frame description of one actor sprite for dirty-cell composition.
+// Per-update description of one actor sprite for dirty-cell composition.
 // data points to the start of the pre-shifted copy for the actor's displayed
 // x (x with bit 0 cleared).  c0..c1 and r0..r1 are the character cells touched
 // by the displayed sprite (c0 is also the starting screen byte column x >> 3).
@@ -467,10 +487,11 @@ void draw_actors(u8 room_idx) {
 //   initial diagonal velocities.
 //
 // Notes:
-//   Every velocity component is +1 or -1, so all actors move at 45 degrees.
-//   The signs alternate by actor index so different actors do not all fly
-//   in the same direction.  Actor positions themselves stay in the exported
-//   rooms_actors[] array and are updated by move_actors().
+//   Every direction component is +1 or -1, so all actors move at 45 degrees
+//   in ACTOR_STEP-pixel jumps.  The signs alternate by actor index so
+//   different actors do not all fly in the same direction.  Actor positions
+//   themselves stay in the exported rooms_actors[] array and are updated by
+//   move_actors().
 void init_actors() {
     ActorMotion *m;
     u8 i;
@@ -488,6 +509,12 @@ void init_actors() {
         } else {
             m->dy = -1;
         }
+        m->xlo = 0;
+        m->xhi = 0;
+        m->ylo = 0;
+        m->yhi = 0;
+        m->valid = 0;
+        m->pad = 0;
         m++;
     }
 }
@@ -495,7 +522,7 @@ void init_actors() {
 // mark_box
 // --------
 // Queues every character cell touched by a sprite rectangle into the
-// per-frame dirty list.
+// per-update dirty list.
 //
 // Arguments:
 //   x      - left pixel column (bit 0 is ignored: drawing uses even X).
@@ -511,6 +538,11 @@ void init_actors() {
 //   dedupe map, so a cell already queued by another actor or by the previous
 //   position is skipped.  dirty_list[] is written through a moving u16
 //   pointer.  The 16 x 16 sprites touch at most 3 x 3 cells.
+//   If dirty_count reaches DIRTY_BUF_CELLS, remaining cells are left clean:
+//   they are not marked 0xFF and not appended to dirty_list[], so pass 2
+//   never sees a 0xFF marker without a matching slot entry and nothing is
+//   written past dirty_list[]/dirty_buf[].  Such cells keep their old screen
+//   contents until the next full draw_room().
 void mark_box(u8 x, u8 top, u8 width, u8 height) {
     u8 disp_x;
     u8 c0;
@@ -544,8 +576,8 @@ void mark_box(u8 x, u8 top, u8 width, u8 height) {
         n = cols;
         while (n != 0) {
             if (*slotp == 0) {
-                *slotp = 0xFF;
                 if (dc < DIRTY_BUF_CELLS) {
+                    *slotp = 0xFF;
                     *listp = idx;
                     listp++;
                     dc++;
@@ -622,39 +654,44 @@ u8 box_blocked(u8 x, u8 top, u8 width, u8 height) {
 
 // move_actors
 // -----------
-// Moves all actors of the room by one pixel diagonally, bounces them off the
-// playfield walls and impassable room tiles, marks old and new sprite cells
-// dirty and rebuilds the per-frame actor view table.  Implemented in C8 with
-// pointer traversal.
+// Moves all actors of the room by ACTOR_STEP (two) pixels diagonally, bounces
+// them off the playfield walls and impassable room tiles, marks old and new
+// sprite cells dirty and rebuilds the actor view table for the following
+// redraw_dirty_cells() phase.  Implemented in C8 with pointer traversal.
 //
 // Arguments:
 //   room_idx - zero-based room index, 0..ROOMS_COUNT-1.
 // Returns:
-//   Nothing.  Side effect: updates rooms_actors[] positions/velocities,
+//   Nothing.  Side effect: updates rooms_actors[] positions/directions,
 //   queues dirty cells in dirty_list[] and fills actor_views[], sets
 //   actor_views_count.
 //
 // Notes:
 //   dirty_count is reset to zero and every dirty cell is queued once through
 //   cell_slot[] (0 -> 0xFF) in dirty_list[].  For each actor the old sprite
-//   rectangle is queued, x/top are stepped by dx/dy (+1 or -1), wall and
-//   obstacle hits negate the affected velocity component, the new rectangle
-//   is queued, and the actor view is filled with a pointer into
+//   rectangle is queued, x/top are stepped by ACTOR_STEP along dx/dy,
+//   wall/obstacle hits negate the affected direction, the new rectangle is
+//   queued, and the actor view is filled with a pointer into
 //   sprites[class].data for the displayed x (x with bit 0 cleared;
 //   pre-shifted copy index (x >> 1) & 3).
 //   The horizontal and vertical steps are resolved independently so an
 //   actor can slide along an obstacle.  A candidate position is rejected
 //   when box_blocked() finds an impassable tile center inside the sprite
-//   rectangle; the velocity component is negated and the opposite step is
+//   rectangle; the direction component is negated and the opposite step is
 //   tried (if both sides are blocked the actor stays on that axis).
 //   room_props[] is filled by unpack_room_tiles() during the current room's
 //   full redraw.
+//   Collision caching: ActorMotion remembers the pixel rectangle of positions
+//   whose tile-center bounds equal those of the current known-free position.
+//   A candidate inside that rectangle is necessarily free and skips
+//   box_blocked() with a few inline comparisons; since actors move in
+//   ACTOR_STEP jumps, the rectangle only has to be recomputed when an actor
+//   crosses a tile-center boundary.
 //   ZXSprite.cells counts the pre-shifted spill cell, so the logical sprite
 //   width is (cells - 1) * 8 and the pre-shifted row stride is cells * 2.
 //   The actor, motion and view arrays are all walked through moving pointers;
-//   actor_motion[] is parallel to rooms_actors[], so its byte offset is half
-//   the byte offset between the actor and rooms_actors (ZXActor is 8 bytes,
-//   ActorMotion is 4 bytes).
+//   actor_motion[] is parallel to rooms_actors[] (8 bytes per element), so
+//   the actor index is the byte offset into rooms_actors[] divided by 8.
 void move_actors(u8 room_idx) {
     ZXRoom *room;
     ZXActor *actor;
@@ -678,6 +715,13 @@ void move_actors(u8 room_idx) {
     u8 shift_index;
     u16 offset;
     u16 aoff;
+    u8 c0;
+    u8 r0;
+    u8 xlo;
+    u8 xhi;
+    u8 ylo;
+    u8 yhi;
+    u8 v;
 
     room = &rooms[room_idx];
     remaining = room->actors;
@@ -687,7 +731,7 @@ void move_actors(u8 room_idx) {
     actor = room->first;
     view = &actor_views[0];
     aoff = (u16)actor - (u16)(&rooms_actors[0]);
-    m = (ActorMotion*)((u16)(&actor_motion[0]) + (aoff >> 1));
+    m = &actor_motion[0] + (aoff >> 3);
 
     while (remaining != 0) {
         s = &sprites[actor->cls];
@@ -702,85 +746,156 @@ void move_actors(u8 room_idx) {
         x = actor->x;
         y = actor->y;
         top = (u8)(y - height + 1);
+        v = m->valid;
+        xlo = m->xlo;
+        xhi = m->xhi;
+        ylo = m->ylo;
+        yhi = m->yhi;
 
         mark_box(x, top, width, height);
 
         // Horizontal step: playfield wall first, then impassable tiles.
+        // A 2-pixel step can be on either side of a wall, so compare the
+        // whole candidate position instead of testing for an exact boundary.
         if (m->dx == 1) {
-            if (x == max_x) {
-                newx = max_x - 1;
+            if (x + ACTOR_STEP > max_x) {
                 m->dx = -1;
+                if (x >= ACTOR_STEP) {
+                    newx = x - ACTOR_STEP;
+                } else {
+                    newx = 0;
+                }
             } else {
-                newx = x + 1;
+                newx = x + ACTOR_STEP;
             }
         } else {
-            if (x == 0) {
-                newx = 1;
+            if (x < ACTOR_STEP) {
+                newx = x + ACTOR_STEP;
                 m->dx = 1;
             } else {
-                newx = x - 1;
+                newx = x - ACTOR_STEP;
             }
         }
-        if (box_blocked(newx, top, width, height)) {
-            if (m->dx == 1) {
-                m->dx = -1;
-                if (x > 0) {
-                    newx = x - 1;
-                } else {
-                    newx = x;
-                }
-            } else {
-                m->dx = 1;
-                if (x < max_x) {
-                    newx = x + 1;
-                } else {
-                    newx = x;
-                }
-            }
+        if (v == 0 || newx < xlo || newx > xhi || top < ylo || top > yhi) {
             if (box_blocked(newx, top, width, height)) {
-                newx = x;
+                if (m->dx == 1) {
+                    m->dx = -1;
+                    if (x >= ACTOR_STEP) {
+                        newx = x - ACTOR_STEP;
+                    } else {
+                        newx = x;
+                    }
+                } else {
+                    m->dx = 1;
+                    if (x + ACTOR_STEP <= max_x) {
+                        newx = x + ACTOR_STEP;
+                    } else {
+                        newx = x;
+                    }
+                }
+                if (v == 0 || newx < xlo || newx > xhi || top < ylo || top > yhi) {
+                    if (box_blocked(newx, top, width, height)) {
+                        newx = x;
+                    }
+                }
             }
         }
 
         // Vertical step: playfield wall first, then impassable tiles.
         if (m->dy == 1) {
-            if (top == max_top) {
-                newtop = max_top - 1;
+            if (top + ACTOR_STEP > max_top) {
                 m->dy = -1;
+                if (top >= ACTOR_STEP) {
+                    newtop = top - ACTOR_STEP;
+                } else {
+                    newtop = 0;
+                }
             } else {
-                newtop = top + 1;
+                newtop = top + ACTOR_STEP;
             }
         } else {
-            if (top == 0) {
-                newtop = 1;
+            if (top < ACTOR_STEP) {
+                newtop = top + ACTOR_STEP;
                 m->dy = 1;
             } else {
-                newtop = top - 1;
+                newtop = top - ACTOR_STEP;
             }
         }
-        if (box_blocked(newx, newtop, width, height)) {
-            if (m->dy == 1) {
-                m->dy = -1;
-                if (top > 0) {
-                    newtop = top - 1;
-                } else {
-                    newtop = top;
-                }
-            } else {
-                m->dy = 1;
-                if (top < max_top) {
-                    newtop = top + 1;
-                } else {
-                    newtop = top;
-                }
-            }
+        if (v == 0 || newx < xlo || newx > xhi || newtop < ylo || newtop > yhi) {
             if (box_blocked(newx, newtop, width, height)) {
-                newtop = top;
+                if (m->dy == 1) {
+                    m->dy = -1;
+                    if (top >= ACTOR_STEP) {
+                        newtop = top - ACTOR_STEP;
+                    } else {
+                        newtop = top;
+                    }
+                } else {
+                    m->dy = 1;
+                    if (top + ACTOR_STEP <= max_top) {
+                        newtop = top + ACTOR_STEP;
+                    } else {
+                        newtop = top;
+                    }
+                }
+                if (v == 0 || newx < xlo || newx > xhi || newtop < ylo || newtop > yhi) {
+                    if (box_blocked(newx, newtop, width, height)) {
+                        newtop = top;
+                    }
+                }
             }
         }
 
         actor->x = newx;
         actor->y = (u8)(newtop + height - 1);
+
+        // Refresh the cached known-free pixel rectangle when the actor left
+        // the previous one (or moved for the first time).  A moved actor was
+        // necessarily validated by box_blocked() or stayed inside the cache;
+        // a stationary actor is known free only if it was valid before.
+        if (v == 0) {
+            if (newx != x || newtop != top) {
+                c0 = (u8)((newx + 3) >> 3);
+                if (c0 == 0) {
+                    xlo = 0;
+                } else {
+                    xlo = (u8)((c0 << 3) - 3);
+                }
+                xhi = (u8)((c0 << 3) + 4);
+                r0 = (u8)((newtop + 3) >> 3);
+                if (r0 == 0) {
+                    ylo = 0;
+                } else {
+                    ylo = (u8)((r0 << 3) - 3);
+                }
+                yhi = (u8)((r0 << 3) + 4);
+                v = 1;
+                m->xlo = xlo;
+                m->xhi = xhi;
+                m->ylo = ylo;
+                m->yhi = yhi;
+                m->valid = v;
+            }
+        } else if (newx < xlo || newx > xhi || newtop < ylo || newtop > yhi) {
+            c0 = (u8)((newx + 3) >> 3);
+            if (c0 == 0) {
+                xlo = 0;
+            } else {
+                xlo = (u8)((c0 << 3) - 3);
+            }
+            xhi = (u8)((c0 << 3) + 4);
+            r0 = (u8)((newtop + 3) >> 3);
+            if (r0 == 0) {
+                ylo = 0;
+            } else {
+                ylo = (u8)((r0 << 3) - 3);
+            }
+            yhi = (u8)((r0 << 3) + 4);
+            m->xlo = xlo;
+            m->xhi = xhi;
+            m->ylo = ylo;
+            m->yhi = yhi;
+        }
 
         mark_box(newx, newtop, width, height);
 
@@ -1049,14 +1164,17 @@ void draw_room(u8 room_idx) {
 //   with init_actors() and draws room 0 synchronously after a frame wait.
 //   Sprites come already pre-shifted (0, 2, 4, 6 px) from resources.inc, so
 //   no startup pre-shift cache is built.
-//   Each loop iteration waits for the next display frame (wait_frame() uses
-//   EI/HALT), moves the actors and redraws only the dirty character cells
-//   immediately after the interrupt, then polls SPACE.  When SPACE is
-//   pressed, it waits for release so one press advances exactly one room,
-//   wraps the room index and performs a full draw_room() redraw.  The
-//   keyboard and frame routines come from zxio.inc and rely on the 48K ROM.
-//   Border colour is set only once; room attributes are handled by
-//   draw_room() and are unchanged by the per-frame dirty-cell updates.
+//   Each update is split across two alternating display frames:
+//     phase 1: wait_frame(); move_actors(room);      - logic + dirty marking
+//     phase 2: wait_frame(); redraw_dirty_cells();   - compose + screen write
+//   Both phases wait for their own frame interrupt, so the heavy redraw does
+//   not delay the logic phase, while actors advance ACTOR_STEP pixels per
+//   logic update.  SPACE is polled after the redraw phase; when pressed, the
+//   loop waits for release so one press advances exactly one room, wraps the
+//   room index and performs a full draw_room() redraw.  The keyboard and
+//   frame routines come from zxio.inc and rely on the 48K ROM.  Border colour
+//   is set only once; room attributes are handled by draw_room() and are
+//   unchanged by the dirty-cell updates.
 void main() {
     u8 room;
 
@@ -1073,8 +1191,12 @@ void main() {
     draw_room(room);
 
     for (;;) {
+        // Phase 1: movement, collision response and dirty-cell queueing.
         wait_frame();
         move_actors(room);
+
+        // Phase 2: compose dirty cells and write them to the screen.
+        wait_frame();
         redraw_dirty_cells();
 
         if (is_key_down(KEY_SPACE)) {

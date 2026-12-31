@@ -104,6 +104,13 @@ void sinkSingleUseParamLoads(ir::Function& function,
                 case ir::Op::Di:
                 case ir::Op::Ei:
                 case ir::Op::Halt:
+                case ir::Op::And8PtrPostInc:
+                case ir::Op::Or8PtrPostInc:
+                case ir::Op::Xor8PtrPostInc:
+                case ir::Op::And8Ptr:
+                case ir::Op::Or8Ptr:
+                case ir::Op::Xor8Ptr:
+                case ir::Op::AddPairByReg8:
                 case ir::Op::Store8:
                 case ir::Op::Store8Ptr:
                 case ir::Op::Store16Ptr:
@@ -1408,6 +1415,64 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     }
                     break;
                 }
+                case ir::Op::And8PtrPostInc:
+                case ir::Op::Or8PtrPostInc:
+                case ir::Op::Xor8PtrPostInc: {
+                    if (in.uses.size() != 2 || in.defs.size() != 2)
+                        return false;
+                    int acc = in.uses[0], ptr = in.uses[1];
+                    if (acc != in.defs[0] || ptr != in.defs[1] ||
+                        acc < 0 || ptr < 0 ||
+                        acc >= (int)function.vregs.size() ||
+                        ptr >= (int)function.vregs.size() ||
+                        function.vregs[(size_t)acc].width != 1 ||
+                        function.vregs[(size_t)ptr].width != 2 ||
+                        assignment[(size_t)acc] != ir::Reg::A ||
+                        assignment[(size_t)ptr] != ir::Reg::HL)
+                        return false;
+                    break;
+                }
+                case ir::Op::And8Ptr:
+                case ir::Op::Or8Ptr:
+                case ir::Op::Xor8Ptr: {
+                    if (in.uses.size() != 2 || in.defs.size() != 1)
+                        return false;
+                    int acc = in.uses[0], ptr = in.uses[1];
+                    if (acc != in.defs[0] || acc < 0 || ptr < 0 ||
+                        acc >= (int)function.vregs.size() ||
+                        ptr >= (int)function.vregs.size() ||
+                        function.vregs[(size_t)acc].width != 1 ||
+                        function.vregs[(size_t)ptr].width != 2 ||
+                        assignment[(size_t)acc] != ir::Reg::A ||
+                        assignment[(size_t)ptr] != ir::Reg::HL)
+                        return false;
+                    break;
+                }
+                case ir::Op::AddPairByReg8: {
+                    if (in.uses.size() != 2 || in.defs.size() != 1)
+                        return false;
+                    int ptr = in.uses[0], delta = in.uses[1];
+                    if (ptr != in.defs[0] || ptr < 0 || delta < 0 ||
+                        ptr >= (int)function.vregs.size() ||
+                        delta >= (int)function.vregs.size() ||
+                        function.vregs[(size_t)ptr].width != 2 ||
+                        function.vregs[(size_t)delta].width != 1)
+                        return false;
+                    ir::Reg pr = assignment[(size_t)ptr];
+                    ir::Reg dr = assignment[(size_t)delta];
+                    if (pr != ir::Reg::BC && pr != ir::Reg::DE &&
+                        pr != ir::Reg::HL)
+                        return false;
+                    if (dr != ir::Reg::B && dr != ir::Reg::C &&
+                        dr != ir::Reg::D && dr != ir::Reg::E)
+                        return false;
+                    if ((pr == ir::Reg::BC &&
+                         (dr == ir::Reg::B || dr == ir::Reg::C)) ||
+                        (pr == ir::Reg::DE &&
+                         (dr == ir::Reg::D || dr == ir::Reg::E)))
+                        return false;
+                    break;
+                }
                 case ir::Op::In8: {
                     if (in.uses.size() != 1 || in.defs.size() != 1)
                         return false;
@@ -2524,6 +2589,39 @@ bool CodeGen::emitIRFunction(const ir::Function& function,
                     ins("pop de");
                     ins("pop bc");
                     if (dst != ir::Reg::HL) storeHLToPair(dst);
+                    break;
+                }
+                case ir::Op::And8PtrPostInc:
+                case ir::Op::Or8PtrPostInc:
+                case ir::Op::Xor8PtrPostInc: {
+                    const char* mn = in.op == ir::Op::And8PtrPostInc ? "and"
+                                   : in.op == ir::Op::Xor8PtrPostInc ? "xor"
+                                                                    : "or";
+                    ins(std::string(mn) + " (hl)");
+                    ins("inc hl");
+                    break;
+                }
+                case ir::Op::And8Ptr:
+                case ir::Op::Or8Ptr:
+                case ir::Op::Xor8Ptr: {
+                    const char* mn = in.op == ir::Op::And8Ptr ? "and"
+                                   : in.op == ir::Op::Xor8Ptr ? "xor"
+                                                              : "or";
+                    ins(std::string(mn) + " (hl)");
+                    break;
+                }
+                case ir::Op::AddPairByReg8: {
+                    ir::Reg pr = assignment[(size_t)in.uses[0]];
+                    ir::Reg dr = assignment[(size_t)in.uses[1]];
+                    std::string hi = "h", lo = "l";
+                    if (pr == ir::Reg::BC) { hi = "b"; lo = "c"; }
+                    else if (pr == ir::Reg::DE) { hi = "d"; lo = "e"; }
+                    ins("ld a, " + lo);
+                    ins("add a, " + ir::regName(dr));
+                    ins("ld " + lo + ", a");
+                    ins("ld a, " + hi);
+                    ins("adc a, 0");
+                    ins("ld " + hi + ", a");
                     break;
                 }
                 case ir::Op::In8:
@@ -3967,6 +4065,13 @@ bool CodeGen::foldIRExpressions(ir::Function& function) {
             case ir::Op::Di:
             case ir::Op::Ei:
             case ir::Op::Halt:
+            case ir::Op::And8PtrPostInc:
+            case ir::Op::Or8PtrPostInc:
+            case ir::Op::Xor8PtrPostInc:
+            case ir::Op::And8Ptr:
+            case ir::Op::Or8Ptr:
+            case ir::Op::Xor8Ptr:
+            case ir::Op::AddPairByReg8:
                 return true;
             default:
                 return false;
@@ -4949,7 +5054,7 @@ bool CodeGen::foldPointerPostIncrement(ir::Function& function) {
                     in.op == ir::Op::CallIndirectBC ||
                     in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
                     in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
-                    in.op == ir::Op::Ei || in.op == ir::Op::Halt)
+                    in.op == ir::Op::Ei || in.op == ir::Op::Halt || in.op == ir::Op::And8PtrPostInc || in.op == ir::Op::Or8PtrPostInc || in.op == ir::Op::Xor8PtrPostInc || in.op == ir::Op::And8Ptr || in.op == ir::Op::Or8Ptr || in.op == ir::Op::Xor8Ptr || in.op == ir::Op::AddPairByReg8)
                     break;
                 if (!has(in.uses, ptr) && !has(in.defs, ptr)) continue;
                 // A PostInc statement can leave the dead "old value" copy
@@ -5085,6 +5190,22 @@ static bool asmIrRegName(const std::string& name, ir::Reg& out) {
     return true;
 }
 
+// True when two allocated registers share a physical storage unit.  The
+// physicalRegMask bit for B and C both contains the BC-pair bit to keep pair
+// values from overlapping byte values, but B and C are distinct byte
+// registers and may be live simultaneously.
+static bool allocatedRegsOverlap(ir::Reg a, ir::Reg b) {
+    if (a == ir::Reg::None || b == ir::Reg::None) return false;
+    if (a == b) return true;
+    auto byteReg = [](ir::Reg r) {
+        return r == ir::Reg::A || r == ir::Reg::B || r == ir::Reg::C ||
+               r == ir::Reg::D || r == ir::Reg::E || r == ir::Reg::H ||
+               r == ir::Reg::L;
+    };
+    if (byteReg(a) && byteReg(b)) return false;
+    return (physicalRegMask(a) & physicalRegMask(b)) != 0;
+}
+
 // IR-level equivalent of the retained-spill-pair and redundant-temp-reload
 // peepholes.  After instruction selection assigns physical registers we know
 // which pair holds a private temporary; a later reload of the same slot can
@@ -5116,6 +5237,13 @@ static bool foldAssignedTempReloads(ir::Function& function,
             case ir::Op::Di:
             case ir::Op::Ei:
             case ir::Op::Halt:
+            case ir::Op::And8PtrPostInc:
+            case ir::Op::Or8PtrPostInc:
+            case ir::Op::Xor8PtrPostInc:
+            case ir::Op::And8Ptr:
+            case ir::Op::Or8Ptr:
+            case ir::Op::Xor8Ptr:
+            case ir::Op::AddPairByReg8:
             case ir::Op::Jump:
             case ir::Op::CmpBranch8:
             case ir::Op::CmpBranch8Imm:
@@ -5531,7 +5659,7 @@ static bool promoteSpilledPairsInBlocks(
                 if (in.op == ir::Op::CallIndirectBC ||
                     in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
                     in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
-                    in.op == ir::Op::Ei || in.op == ir::Op::Halt)
+                    in.op == ir::Op::Ei || in.op == ir::Op::Halt || in.op == ir::Op::And8PtrPostInc || in.op == ir::Op::Or8PtrPostInc || in.op == ir::Op::Xor8PtrPostInc || in.op == ir::Op::And8Ptr || in.op == ir::Op::Or8Ptr || in.op == ir::Op::Xor8Ptr || in.op == ir::Op::AddPairByReg8)
                     rangeWrites |= allOrdMask;
                 for (int v : in.uses)
                     if (v >= 0 && v < nv)
@@ -5658,7 +5786,7 @@ static bool promoteSpilledPairsInBlocks(
                     if (in.op == ir::Op::CallIndirectBC ||
                         in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
                         in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
-                        in.op == ir::Op::Ei || in.op == ir::Op::Halt)
+                        in.op == ir::Op::Ei || in.op == ir::Op::Halt || in.op == ir::Op::And8PtrPostInc || in.op == ir::Op::Or8PtrPostInc || in.op == ir::Op::Xor8PtrPostInc || in.op == ir::Op::And8Ptr || in.op == ir::Op::Or8Ptr || in.op == ir::Op::Xor8Ptr || in.op == ir::Op::AddPairByReg8)
                         rangeWrites |= allOrdMask;
                 }
                 if (!rangeOk) continue;
@@ -6015,7 +6143,7 @@ static bool promoteLoopCarriedSlots(
                    in.op == ir::Op::Return16Imm;
         };
         auto overlap = [&](ir::Reg a, ir::Reg b) {
-            return (physicalRegMask(a) & physicalRegMask(b)) != 0;
+            return allocatedRegsOverlap(a, b);
         };
         bool promoted = false;
         for (int hi = 0; hi < nb && !promoted; ++hi) {
@@ -6480,6 +6608,138 @@ static bool foldLoopMulInduction(ir::Function& function) {
     return false;
 }
 
+// Hoist a private-slot load that is loop-invariant into the register that was
+// assigned to its result.  This is the register-allocation-side counterpart
+// of LICM: after spills are introduced, a value used in a compact loop may
+// exist only as `ld r,(slot)` inside the body.  If the slot is not written in
+// the loop and the register is free across the loop, move that load to the
+// preheader instead of reloading the same memory on every iteration.
+static bool hoistLoopInvariantSlotLoads(
+    ir::Function& function, const std::vector<ir::Reg>& assignment) {
+    const int nv = (int)function.vregs.size();
+    const int nb = (int)function.blocks.size();
+    if ((int)assignment.size() != nv || nv == 0) return false;
+    auto overlap = [&](ir::Reg a, ir::Reg b) {
+        return allocatedRegsOverlap(a, b);
+    };
+    auto isTerm = [](const ir::Inst& in) {
+        return in.targetBlock >= 0 || in.altBlock >= 0 ||
+               in.op == ir::Op::Jump || in.op == ir::Op::Djnz ||
+               in.op == ir::Op::Return8 || in.op == ir::Op::Return8Imm ||
+               in.op == ir::Op::ReturnVoid ||
+               in.op == ir::Op::ReturnParamA ||
+               in.op == ir::Op::ReturnParamHL ||
+               in.op == ir::Op::Return16 || in.op == ir::Op::Return16Imm;
+    };
+    for (int step = 0; step < 16; ++step) {
+        std::vector<std::vector<char>> liveIn, liveOut;
+        computeVRegLiveness(function, liveIn, liveOut);
+        std::vector<std::vector<int>> preds((size_t)nb);
+        for (int b = 0; b < nb; ++b)
+            for (int sx : function.blocks[(size_t)b].succ)
+                if (sx >= 0 && sx < nb) preds[(size_t)sx].push_back(b);
+        bool changed = false;
+        for (int bi = 0; bi < nb && !changed; ++bi) {
+            ir::Block& block = function.blocks[(size_t)bi];
+            bool self = false;
+            for (int sx : block.succ)
+                if (sx == bi) self = true;
+            if (!self) continue;
+            std::vector<int> outside;
+            for (int p : preds[(size_t)bi])
+                if (p != bi) outside.push_back(p);
+            if (outside.size() != 1) continue;
+            const int pi = outside[0];
+            ir::Block& pre = function.blocks[(size_t)pi];
+            bool hasBarrier = false;
+            for (const ir::Inst& in : block.insts)
+                if (in.op == ir::Op::AsmBlock ||
+                    in.op == ir::Op::CallIndirectBC)
+                    hasBarrier = true;
+            if (hasBarrier) continue;
+            // Collect private-slot loads/stores in the loop body.
+            std::unordered_map<std::string, int> loadCount;
+            std::unordered_map<std::string, int> storeCount;
+            for (const ir::Inst& in : block.insts) {
+                std::string slot;
+                if ((in.op == ir::Op::Init8Operand ||
+                     in.op == ir::Op::Init16Operand) &&
+                    in.uses.empty() && in.defs.size() == 1 &&
+                    privateTempOperand(in.operand, slot)) {
+                    loadCount[slot]++;
+                } else if (privateTempOperand(in.operand, slot) &&
+                           (in.op == ir::Op::Store8Operand ||
+                            in.op == ir::Op::Store16Operand ||
+                            in.op == ir::Op::Store8OperandImm ||
+                            in.op == ir::Op::Store16OperandImm)) {
+                    storeCount[slot]++;
+                } else if (privateTempOperand(in.operand, slot) &&
+                           in.op != ir::Op::Init8Operand &&
+                           in.op != ir::Op::Init16Operand) {
+                    // Unknown use of the private slot.
+                    storeCount[slot]++;
+                }
+            }
+            for (size_t ii = 0; ii < block.insts.size() && !changed; ++ii) {
+                const ir::Inst& load = block.insts[ii];
+                std::string slot;
+                if ((load.op != ir::Op::Init8Operand &&
+                     load.op != ir::Op::Init16Operand) ||
+                    !load.uses.empty() || load.defs.size() != 1 ||
+                    !privateTempOperand(load.operand, slot))
+                    continue;
+                if (loadCount[slot] != 1 || storeCount.count(slot)) continue;
+                int v = load.defs[0];
+                if (v < 0 || v >= nv) continue;
+                int width = load.op == ir::Op::Init8Operand ? 1 : 2;
+                if (function.vregs[(size_t)v].width != width) continue;
+                ir::Reg R = assignment[(size_t)v];
+                if (R == ir::Reg::None) continue;
+                bool conflict = false;
+                for (int v2 = 0; v2 < nv && !conflict; ++v2) {
+                    if (v2 == v) continue;
+                    if (!overlap(assignment[(size_t)v2], R)) continue;
+                    if (liveIn[(size_t)bi][(size_t)v2] ||
+                        liveOut[(size_t)bi][(size_t)v2] ||
+                        liveOut[(size_t)pi][(size_t)v2])
+                        conflict = true;
+                    for (const ir::Inst& in : block.insts) {
+                        for (int u : in.uses)
+                            if (u == v2) conflict = true;
+                        for (int d : in.defs)
+                            if (d == v2) conflict = true;
+                    }
+                }
+                if (conflict) continue;
+                for (const ir::Inst& in : block.insts)
+                    if (ir::clobberMask(in) & physicalRegMask(R)) {
+                        bool definesV = false;
+                        for (int d : in.defs)
+                            if (d == v) definesV = true;
+                        // The original load itself defines v; ignore its
+                        // own A-clobber.  Other clobbers of R are conflicts.
+                        if (!definesV) conflict = true;
+                    }
+                if (ir::clobberMask(pre.insts.back()) &
+                    physicalRegMask(R))
+                    conflict = true;
+                if (conflict) continue;
+                int prePos = (int)pre.insts.size();
+                while (prePos > 0 &&
+                       isTerm(pre.insts[(size_t)prePos - 1]))
+                    --prePos;
+                ir::Inst moved = std::move(block.insts[ii]);
+                block.insts.erase(block.insts.begin() + (long long)ii);
+                pre.insts.insert(pre.insts.begin() + (long long)prePos,
+                                 std::move(moved));
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    return false;
+}
+
 // The loop-counter PUSH/POP transform is speculative: it only pays off when
 // the allocator actually uses B or C for some non-counter value inside the
 // loop.  After colouring we know that answer.  If the body uses neither byte
@@ -6543,7 +6803,7 @@ static bool pruneUnusedCounterSaves(
                     in.op == ir::Op::CallIndirectBC ||
                     in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
                     in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
-                    in.op == ir::Op::Ei || in.op == ir::Op::Halt) {
+                    in.op == ir::Op::Ei || in.op == ir::Op::Halt || in.op == ir::Op::And8PtrPostInc || in.op == ir::Op::Or8PtrPostInc || in.op == ir::Op::Xor8PtrPostInc || in.op == ir::Op::And8Ptr || in.op == ir::Op::Or8Ptr || in.op == ir::Op::Xor8Ptr || in.op == ir::Op::AddPairByReg8) {
                     unsafe = true;
                     break;
                 }
@@ -7075,6 +7335,13 @@ bool CodeGen::foldHotPairClobberSave(ir::Function& function) {
             case ir::Op::Di:
             case ir::Op::Ei:
             case ir::Op::Halt:
+            case ir::Op::And8PtrPostInc:
+            case ir::Op::Or8PtrPostInc:
+            case ir::Op::Xor8PtrPostInc:
+            case ir::Op::And8Ptr:
+            case ir::Op::Or8Ptr:
+            case ir::Op::Xor8Ptr:
+            case ir::Op::AddPairByReg8:
             case ir::Op::Jump:
             case ir::Op::CmpBranch8:
             case ir::Op::CmpBranch8Imm:
@@ -7275,7 +7542,7 @@ bool CodeGen::foldLoadResultMoves(ir::Function& function) {
                     mid.op == ir::Op::CallIndirectBC ||
                     mid.op == ir::Op::AsmBlock || mid.op == ir::Op::In8 ||
                     mid.op == ir::Op::Out8 || mid.op == ir::Op::Di ||
-                    mid.op == ir::Op::Ei || mid.op == ir::Op::Halt) {
+                    mid.op == ir::Op::Ei || mid.op == ir::Op::Halt || mid.op == ir::Op::And8PtrPostInc || mid.op == ir::Op::Or8PtrPostInc || mid.op == ir::Op::Xor8PtrPostInc || mid.op == ir::Op::And8Ptr || mid.op == ir::Op::Or8Ptr || mid.op == ir::Op::Xor8Ptr || mid.op == ir::Op::AddPairByReg8) {
                     safe = false;
                     break;
                 }
@@ -7429,7 +7696,7 @@ bool CodeGen::foldCallArgStores(ir::Function& function) {
             if (in.op == ir::Op::CallIndirectBC ||
                 in.op == ir::Op::AsmBlock || in.op == ir::Op::In8 ||
                 in.op == ir::Op::Out8 || in.op == ir::Op::Di ||
-                in.op == ir::Op::Ei || in.op == ir::Op::Halt) {
+                in.op == ir::Op::Ei || in.op == ir::Op::Halt || in.op == ir::Op::And8PtrPostInc || in.op == ir::Op::Or8PtrPostInc || in.op == ir::Op::Xor8PtrPostInc || in.op == ir::Op::And8Ptr || in.op == ir::Op::Or8Ptr || in.op == ir::Op::Xor8Ptr || in.op == ir::Op::AddPairByReg8) {
                 cur.clear();
                 invalidateDefs(in);
                 continue;
@@ -7701,6 +7968,300 @@ static int z80CycleEstimate(const std::string& raw) {
     return 8;
 }
 
+// Turn a single-block while loop whose body ends with `k--;` into a guarded
+// DJNZ loop.  This is the normal Z80 lowering for a bottom-tested decrement
+// loop and does not depend on what the body computes.  The header remains as
+// the one-time k != 0 guard; the body becomes a self-loop with DJNZ and falls
+// through to the original exit block.
+static bool foldDecrementLoopsToDjnz(ir::Function& function) {
+    const int nb = (int)function.blocks.size();
+    const int nv = (int)function.vregs.size();
+    std::vector<std::vector<char>> liveIn, liveOut;
+    computeVRegLiveness(function, liveIn, liveOut);
+    for (int hi = 0; hi < nb; ++hi) {
+        ir::Block& head = function.blocks[(size_t)hi];
+        if (head.insts.empty()) continue;
+        const ir::Inst& br = head.insts.back();
+        if (br.op != ir::Op::TruthBranch8 || br.uses.size() != 1)
+            continue;
+        int k = br.uses[0];
+        int bi = br.targetBlock, ei = br.altBlock;
+        if (bi < 0 || ei < 0 || bi >= nb || ei >= nb || bi == hi ||
+            ei != bi + 1)
+            continue;
+        if (head.succ.size() != 2 || head.succ[0] != bi ||
+            head.succ[1] != ei)
+            continue;
+        int preds = 0;
+        for (int b = 0; b < nb; ++b)
+            for (int sx : function.blocks[(size_t)b].succ)
+                if (sx == bi) ++preds;
+        if (preds != 1) continue;
+        ir::Block& body = function.blocks[(size_t)bi];
+        if (body.insts.size() < 3 || body.succ.size() != 1 ||
+            body.succ[0] != hi)
+            continue;
+        // DJNZ pins the counter to B for the whole body.  Do not turn a large
+        // loop into a DJNZ loop only to lose B as an allocatable register
+        // across dozens of instructions; the compact form pays off for small
+        // hot bodies.
+        if (body.insts.size() > 32) continue;
+        const ir::Inst& last = body.insts.back();
+        const ir::Inst& prev = body.insts[body.insts.size() - 2];
+        if (last.op != ir::Op::Jump || last.targetBlock != hi)
+            continue;
+        if (prev.op != ir::Op::Dec8 || prev.uses.size() != 1 ||
+            prev.defs.size() != 1 || prev.uses[0] != k ||
+            prev.defs[0] != k)
+            continue;
+        if (k < 0 || k >= nv || function.vregs[(size_t)k].width != 1)
+            continue;
+        bool conflict = false;
+        // k must not be defined anywhere else in the loop, and no live value
+        // may already be pinned to B or to a pair overlapping BC.
+        for (int bb : {hi, bi}) {
+            for (const ir::Inst& in : function.blocks[(size_t)bb].insts) {
+                for (int d : in.defs)
+                    if (d == k && &in != &prev) conflict = true;
+                if (ir::clobberMask(in) &
+                    physicalRegMask(ir::Reg::B)) {
+                    bool definesK = false;
+                    for (int d : in.defs)
+                        if (d == k) definesK = true;
+                    if (!definesK) conflict = true;
+                }
+            }
+        }
+        for (int v = 0; v < nv && !conflict; ++v) {
+            if (v == k) continue;
+            bool touched = false;
+            for (int bb : {hi, bi}) {
+                if (liveIn[(size_t)bb][(size_t)v] ||
+                    liveOut[(size_t)bb][(size_t)v])
+                    touched = true;
+                for (const ir::Inst& in :
+                     function.blocks[(size_t)bb].insts) {
+                    for (int u : in.uses)
+                        if (u == v) touched = true;
+                    for (int d : in.defs)
+                        if (d == v) touched = true;
+                }
+            }
+            if (!touched) continue;
+            for (const ir::Block& b : function.blocks)
+                for (const ir::Inst& in : b.insts)
+                    for (const auto& f : in.forced)
+                        if (f.first == v &&
+                            (physicalRegMask(f.second) &
+                             physicalRegMask(ir::Reg::B)) != 0)
+                            conflict = true;
+        }
+        if (conflict) continue;
+        for (const ir::Block& b : function.blocks)
+            for (const ir::Inst& in : b.insts)
+                for (const auto& f : in.forced)
+                    if (f.first == k && f.second != ir::Reg::B)
+                        conflict = true;
+        if (conflict) continue;
+        body.insts.pop_back(); // Jump hi
+        body.insts.pop_back(); // Dec8 k
+        ir::Inst dj;
+        dj.op = ir::Op::Djnz;
+        dj.uses = {k};
+        dj.targetBlock = bi;
+        dj.forced = {{k, ir::Reg::B}};
+        body.insts.push_back(std::move(dj));
+        body.succ = {bi, ei};
+        return true;
+    }
+    return false;
+}
+
+// Fuse a byte load + bitwise memory-ALU expression:
+//
+//   mask = *p++; data = *p; old = *d;
+//   *d = (old op1 mask) op2 data; d++;
+//
+// into the Z80 memory forms `old op1 (hl); inc hl; old op2 (hl)`.
+// This is expression/instruction selection at IR level: the mask/data values
+// disappear, and only A/HL remain live.  The pass is not loop-specific and
+// applies to any adjacent expression of this shape in any basic block.
+static bool foldByteMemoryAlus(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    std::vector<int> useCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks)
+        for (const ir::Inst& in : b.insts)
+            for (int u : in.uses)
+                if (u >= 0 && u < nv) useCount[(size_t)u]++;
+    auto bitOp = [](ir::Op op) {
+        return op == ir::Op::And8 || op == ir::Op::Or8 ||
+               op == ir::Op::Xor8;
+    };
+    auto ptrOp = [](ir::Op op, bool postInc) {
+        if (postInc) {
+            if (op == ir::Op::And8) return ir::Op::And8PtrPostInc;
+            if (op == ir::Op::Xor8) return ir::Op::Xor8PtrPostInc;
+            return ir::Op::Or8PtrPostInc;
+        }
+        if (op == ir::Op::And8) return ir::Op::And8Ptr;
+        if (op == ir::Op::Xor8) return ir::Op::Xor8Ptr;
+        return ir::Op::Or8Ptr;
+    };
+    for (ir::Block& block : function.blocks) {
+        auto& L = block.insts;
+        for (size_t i = 0; i + 5 < L.size(); ++i) {
+            const ir::Inst& ldMask = L[i];
+            const ir::Inst& ldData = L[i + 1];
+            const ir::Inst& ldOld = L[i + 2];
+            const ir::Inst& op1 = L[i + 3];
+            const ir::Inst& op2 = L[i + 4];
+            const ir::Inst& st = L[i + 5];
+            if (ldMask.op != ir::Op::Load8PtrPostInc ||
+                ldMask.uses.size() != 1 || ldMask.defs.size() != 2 ||
+                ldMask.defs[1] != ldMask.uses[0] || ldMask.imm != 1)
+                continue;
+            int p = ldMask.uses[0];
+            int mask = ldMask.defs[0];
+            if (ldData.op != ir::Op::Load8Ptr || ldData.uses.size() != 1 ||
+                ldData.uses[0] != p || ldData.defs.size() != 1)
+                continue;
+            int data = ldData.defs[0];
+            if (ldOld.op != ir::Op::Load8Ptr || ldOld.uses.size() != 1 ||
+                ldOld.defs.size() != 1)
+                continue;
+            int d = ldOld.uses[0];
+            int old = ldOld.defs[0];
+            if (!bitOp(op1.op) || op1.uses.size() != 2 ||
+                op1.defs.size() != 1)
+                continue;
+            int tmp = op1.defs[0];
+            if (!((op1.uses[0] == old && op1.uses[1] == mask) ||
+                  (op1.uses[0] == mask && op1.uses[1] == old)))
+                continue;
+            if (!bitOp(op2.op) || op2.uses.size() != 2 ||
+                op2.defs.size() != 1)
+                continue;
+            if (!((op2.uses[0] == tmp && op2.uses[1] == data) ||
+                  (op2.uses[0] == data && op2.uses[1] == tmp)))
+                continue;
+            int result = op2.defs[0];
+            if (st.op != ir::Op::Store8PtrPostInc ||
+                st.uses.size() != 2 || st.defs.size() != 1 ||
+                st.uses[0] != d || st.uses[1] != result ||
+                st.defs[0] != d || st.imm != 1)
+                continue;
+            if (p < 0 || d < 0 || old < 0 || mask < 0 || data < 0 ||
+                tmp < 0 || result < 0 ||
+                p >= nv || d >= nv || old >= nv || mask >= nv ||
+                data >= nv || tmp >= nv || result >= nv)
+                continue;
+            if (function.vregs[(size_t)p].width != 2 ||
+                function.vregs[(size_t)d].width != 2 ||
+                function.vregs[(size_t)old].width != 1 ||
+                function.vregs[(size_t)mask].width != 1 ||
+                function.vregs[(size_t)data].width != 1 ||
+                function.vregs[(size_t)tmp].width != 1 ||
+                function.vregs[(size_t)result].width != 1)
+                continue;
+            if (useCount[(size_t)mask] != 1 ||
+                useCount[(size_t)data] != 1 ||
+                useCount[(size_t)old] != 1 ||
+                useCount[(size_t)tmp] != 1 ||
+                useCount[(size_t)result] != 1)
+                continue;
+            auto forceOk = [&](int v, ir::Reg want) {
+                for (const ir::Block& b : function.blocks)
+                    for (const ir::Inst& in : b.insts)
+                        for (const auto& f : in.forced)
+                            if (f.first == v && f.second != want)
+                                return false;
+                return true;
+            };
+            if (!forceOk(old, ir::Reg::A) ||
+                !forceOk(p, ir::Reg::HL))
+                continue;
+            std::vector<ir::Inst> repl;
+            repl.reserve(4);
+            repl.push_back(std::move(L[i + 2]));
+            ir::Inst m1;
+            m1.op = ptrOp(op1.op, true);
+            m1.uses = {old, p};
+            m1.defs = {old, p};
+            m1.forced = {{old, ir::Reg::A}, {p, ir::Reg::HL}};
+            repl.push_back(std::move(m1));
+            ir::Inst m2;
+            m2.op = ptrOp(op2.op, false);
+            m2.uses = {old, p};
+            m2.defs = {old};
+            m2.forced = {{old, ir::Reg::A}, {p, ir::Reg::HL}};
+            repl.push_back(std::move(m2));
+            ir::Inst store = std::move(L[i + 5]);
+            store.uses[1] = old;
+            repl.push_back(std::move(store));
+            L.erase(L.begin() + (long long)i,
+                    L.begin() + (long long)i + 6);
+            L.insert(L.begin() + (long long)i,
+                     std::make_move_iterator(repl.begin()),
+                     std::make_move_iterator(repl.end()));
+            return true;
+        }
+    }
+    return false;
+}
+
+// Zero-extending a byte only to add it to a pointer is a common address
+// calculation.  The Z80 can add the byte directly through A (a six-instruction
+// HL update) instead of allocating a 16-bit pair for the temporary extend.
+static bool foldByteAddToPointer(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    std::vector<int> useCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks)
+        for (const ir::Inst& in : b.insts)
+            for (int u : in.uses)
+                if (u >= 0 && u < nv) useCount[(size_t)u]++;
+    for (ir::Block& block : function.blocks) {
+        auto& L = block.insts;
+        for (size_t i = 0; i + 2 < L.size(); ++i) {
+            const ir::Inst& zext = L[i];
+            const ir::Inst& add = L[i + 1];
+            const ir::Inst& mv = L[i + 2];
+            if (zext.op != ir::Op::ZeroExtend8 || zext.uses.size() != 1 ||
+                zext.defs.size() != 1)
+                continue;
+            int step = zext.uses[0];
+            int step16 = zext.defs[0];
+            if (add.op != ir::Op::Add16 || add.uses.size() != 2 ||
+                add.defs.size() != 1)
+                continue;
+            int p = -1;
+            if (add.uses[0] == step16) p = add.uses[1];
+            else if (add.uses[1] == step16) p = add.uses[0];
+            if (p < 0) continue;
+            int p2 = add.defs[0];
+            if (mv.op != ir::Op::Move16 || mv.uses.size() != 1 ||
+                mv.defs.size() != 1 || mv.uses[0] != p2 ||
+                mv.defs[0] != p)
+                continue;
+            if (p < 0 || step < 0 || p >= nv || step >= nv ||
+                step16 >= nv || p2 >= nv ||
+                function.vregs[(size_t)p].width != 2 ||
+                function.vregs[(size_t)step].width != 1 ||
+                useCount[(size_t)step16] != 1 ||
+                useCount[(size_t)p2] != 1)
+                continue;
+            ir::Inst addByte;
+            addByte.op = ir::Op::AddPairByReg8;
+            addByte.uses = {p, step};
+            addByte.defs = {p};
+            L.erase(L.begin() + (long long)i,
+                    L.begin() + (long long)i + 3);
+            L.insert(L.begin() + (long long)i, std::move(addByte));
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CodeGen::allocateIRWithSpills(ir::Function& function,
                                    std::vector<ir::Reg>& assignment) {
     size_t tempsBefore = temps_.size();
@@ -7788,6 +8349,9 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             }
         }
         foldLoopMulInduction(function);
+        while (foldByteMemoryAlus(function)) {}
+        while (foldByteAddToPointer(function)) {}
+        while (foldDecrementLoopsToDjnz(function)) {}
     }
     if (!spillLiveAroundAsm(function)) {
         temps_.resize(tempsBefore);
@@ -7825,6 +8389,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
             // final recolouring.
             foldDeadTempStores(fn);
             promoteLoopCarriedSlots(fn, assign);
+            hoistLoopInvariantSlotLoads(fn, assign);
             foldAssignedEdgeReloads(fn, assign);
             foldDeadTempStores(fn);
         };

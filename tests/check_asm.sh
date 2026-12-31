@@ -121,6 +121,17 @@ else
     fi
 fi
 
+ovl_asm="$TEST_DIR/asm_overlay_shape.asm"
+if ! "$C8C" -O -s -R 8000 tests/overlay.c8 -o "$ovl_asm" >/dev/null 2>&1; then
+    check 0 "overlay-loop fixture did not compile"
+else
+    check "$([ "$(grep -c 'or (hl)' "$ovl_asm")" -ge 1 ] &&
+             [ "$(grep -c 'xor (hl)' "$ovl_asm")" -ge 1 ] &&
+             [ "$(grep -c 'djnz __c8_L_overlay_ir_' "$ovl_asm")" -ge 1 ] &&
+             echo 1 || echo 0)" \
+        "overlay loop was not specialized to memory ALU ops + DJNZ"
+fi
+
 mem_asm="$TEST_DIR/asm_memcpy_shape.asm"
 if ! "$C8C" -O -R 8000 tests/memcpy.c8 -o "$mem_asm" >/dev/null 2>&1; then
     check 0 "c8_memcpy shape fixture did not compile"
@@ -134,6 +145,7 @@ fi
 rm -f "$TEST_DIR"/asm_bad_* "$TEST_DIR/asm_naked_shape."*
 rm -f "$mem_asm"
 rm -f "$io_asm" "${io_asm%.asm}.bin" "${io_asm%.asm}.tap"
+rm -f "$ovl_asm"
 
 if [ "$fail" -ne 0 ]; then
     exit 1

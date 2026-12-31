@@ -127,18 +127,23 @@ __c8_f_mix3:
 ; ---------------------------------------------------------------
 __c8_f_mixloop:
         push af
-        push de
+        push bc
+        ld b, a
         ld hl, 0
 __c8_L_mixloop_ir_8:
+        ld a, b
         cp 1
         jr c, __c8_L_mixloop_ir_10
-        ld d, 0
-        ld e, a
-        add hl, de
-        dec a
+        ld a, l
+        add a, b
+        ld l, a
+        ld a, h
+        adc a, 0
+        ld h, a
+        dec b
         jr __c8_L_mixloop_ir_8
 __c8_L_mixloop_ir_10:
-        pop de
+        pop bc
         pop af
         ret
 

@@ -913,6 +913,31 @@ With `-O`, simple optimizations run before coloring (they are disabled without `
   `stride << 3`; on the first row still below top, `sy` remains 0. Thus the
   expensive `Mul8` in `redraw_dirty_cells` runs once per actor view in the
   preheader instead of once per row;
+- `foldByteMemoryAlus` is a general IR fusion: the chain
+  `mask=*p++; data=*p; old=*d; (old op1 mask) op2 data; *d++=...` with
+  `op1/op2` in `And8`/`Or8`/`Xor8` becomes `And/Or/Xor8PtrPostInc` and
+  `And/Or/Xor8Ptr` IR operations (`and/or/xor (hl)`). The mask/data values
+  disappear, freeing `B`/`C`; the pass is not loop-specific and applies to
+  any basic block containing that sequence.
+- `foldByteAddToPointer` folds `ZeroExtend8(step) + Add16(p,ext)` into
+  `AddPairByReg8`. It works for any `BC`/`DE`/`HL` pair and any `B/C/D/E`
+  byte delta, using `A` as the staging byte; no separate 16-bit pair is
+  needed for the byte extension.
+- `foldDecrementLoopsToDjnz` is a generic rotation of a single-block
+  `while (k != 0) { ...; k--; }` loop into a one-time entry guard plus a
+  `Djnz` self-loop. It does not inspect the loop body's pattern; it only has
+  a general body-size limit (32 IR instructions) and checks that pinning the
+  counter to `B` does not conflict with a used `B`/`BC` value.
+- `hoistLoopInvariantSlotLoads` is post-allocation LICM for a self-loop: a
+  load from a private temp slot that is not written in the loop moves to the
+  preheader when the result register is free across the loop. This removes
+  the last per-iteration `step` load from `__c8_t_*` in the hot loop.
+
+Together these general passes give `HL=p`, `DE=d`, `B=k` via `Djnz`,
+`C=step` (loaded once before the loop) and `A` as accumulator in
+`redraw_dirty_cells`: the lower loop takes roughly 80 T-states per byte
+instead of about 201. No function is specialized to that loop or its body;
+each pass has its own reusable applicability condition.
 - the `__c8_mul8` runtime helper is unrolled into eight steps and no longer
   clobbers `BC` (the caller saves only `DE`); the byte-multiplier fast path
   of `__c8_mul16` is unrolled too, with the general 16-step loop retained.
@@ -1076,9 +1101,9 @@ An implicit return from a non-void function (a reachable fallthrough without a `
 also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of the block.
 The value in this case is undefined.
 
-On a set of 62 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 38187 bytes, with `-O` (without `IX`) — 25031, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 24877 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+On a set of 63 tests, a build without `-O` (IR without folding, `IX` prohibited)
+takes 38489 bytes, with `-O` (without `IX`) — 25222, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 25042 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/`-O2 -s`; the TAP with
 `-O -s` is 533 bytes, and with `-O2 -s` — 533 bytes.
 

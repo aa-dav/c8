@@ -32,16 +32,14 @@ __c8_f_sum_arr:
         ld a, (__c8_p_sum_arr_n)
         ld b, a
         ld c, 0
-__c8_L_sum_arr_ir_1:
-        ld a, b
         or a
         jr z, __c8_L_sum_arr_ir_3
+__c8_L_sum_arr_ir_2:
         ld a, (hl)
         inc hl
         add a, c
         ld c, a
-        dec b
-        jr __c8_L_sum_arr_ir_1
+        djnz __c8_L_sum_arr_ir_2
 __c8_L_sum_arr_ir_3:
         ld a, c
         pop bc

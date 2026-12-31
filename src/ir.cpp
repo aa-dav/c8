@@ -250,6 +250,18 @@ uint32_t instClobberMask(const Inst& in) {
         case Op::In8:
             clobberA();
             break;
+        case Op::And8PtrPostInc:
+        case Op::Or8PtrPostInc:
+        case Op::Xor8PtrPostInc:
+            clobberA();
+            clobberHL();
+            break;
+        case Op::And8Ptr:
+        case Op::Or8Ptr:
+        case Op::Xor8Ptr:
+        case Op::AddPairByReg8:
+            clobberA();
+            break;
         default:
             break;
     }
@@ -324,6 +336,17 @@ void addOperandForbiddenRegs(const Inst& in,
             break;
         case Op::TruthBranch16:
             if (!in.uses.empty()) forbidIX(in.uses[0]);
+            break;
+        case Op::AddPairByReg8:
+            if (in.uses.size() >= 2) {
+                forbidIX(in.uses[0]);
+                int byte = in.uses[1];
+                if (byte >= 0 && byte < (int)forbidden.size())
+                    forbidden[(size_t)byte] |=
+                        (1u << (int)Reg::A) |
+                        (1u << (int)Reg::H) |
+                        (1u << (int)Reg::L);
+            }
             break;
         default:
             break;
