@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<title>Z80 — таблица опкодов</title>
+<style>
+  body { font-family: sans-serif; margin: 20px; background: #f5f5f5; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 16px; margin-top: 30px; }
+  table { border-collapse: collapse; font-family: monospace; font-size: 12px; margin-bottom: 20px; background: #fff; }
+  td, th { border: 1px solid #999; padding: 2px 6px; text-align: center; }
+  th { background: #eee; }
+  td { min-width: 28px; cursor: help; }
+  caption { font-weight: bold; padding: 4px; text-align: left; }
+
+  /* недокументированные (рабочие) */
+  td.undoc { background: #ffd6e7; }
+  /* клетки префиксов в основной таблице */
+  td.prefix { background: #c8f7c5; }
+  /* отсутствующие — пусто, без курсора */
+  td.empty { cursor: default; }
+
+  .tooltip {
+    position: absolute; z-index: 1000;
+    background: #222; color: #fff;
+    padding: 6px 10px; border-radius: 4px;
+    font-family: sans-serif; font-size: 12px; line-height: 1.4;
+    white-space: pre-line; pointer-events: none;
+    max-width: 360px; box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+    display: none;
+  }
+  .tooltip.visible { display: block; }
+</style>
+</head>
+<body>
+<h1>Z80 — таблица опкодов</h1>
+
+<h2>Основные инструкции</h2>
+<table><caption>Основные инструкции (первые байты)</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="main"></tbody></table>
+
+<h2>Инструкции CB</h2>
+<table><caption>Инструкции с префиксом CB</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="cb"></tbody></table>
+
+<h2>Инструкции ED</h2>
+<table><caption>Инструкции с префиксом ED</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="ed"></tbody></table>
+
+<h2>Инструкции DD (IX)</h2>
+<table><caption>Инструкции с префиксом DD (IX)</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="dd"></tbody></table>
+
+<h2>Инструкции FD (IY)</h2>
+<table><caption>Инструкции с префиксом FD (IY)</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="fd"></tbody></table>
+
+<h2>Инструкции DDCB (IX)</h2>
+<table><caption>Инструкции с префиксом DDCB (IX+d)</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="ddcb"></tbody></table>
+
+<h2>Инструкции FDCB (IY)</h2>
+<table><caption>Инструкции с префиксом FDCB (IY+d)</caption>
+<thead><tr><th></th><th>0</th><th>1</th><th>2</th><th>3</th><th>4</th><th>5</th><th>6</th><th>7</th></tr></thead>
+<tbody id="fdcb"></tbody></table>
+
+<div id="tooltip" class="tooltip"></div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Вспомогательные функции
+// ---------------------------------------------------------------------------
+const flagRU = {
+  u: 'не изменяется', r: 'сбрасывается', s: 'устанавливается',
+  d: 'определяется',  o: 'обнаруживает переполнение',
+  p: 'обнаруживает чётность', e: 'особый случай'
+};
+
+const r8names = ['B','C','D','E','H','L','(HL)','A'];
+
+// пустой опкод
+const EMPTY = null;
+
+// ---------------------------------------------------------------------------
+// Основные инструкции
+// ---------------------------------------------------------------------------
+function mkMain() {
+  const a = [];
+  // 0x00–0x3F
+  a.push(["NOP","Ничего не делает.","00",1,4,"u","u","u","u","u","u"]);
+  a.push(["LD BC,nn","Загружает nn в BC.","01 NN NN",3,10,"u","u","u","u","u","u"]);
+  a.push(["LD (BC),A","Сохраняет A по адресу, указанному в BC.","02",1,7,"u","u","u","u","u","u"]);
+  a.push(["INC BC","Увеличивает BC на 1.","03",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC B","Увеличивает B на 1.","04",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC B","Уменьшает B на 1.","05",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD B,n","Загружает n в B.","06 NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["RLCA","Циклический сдвиг A влево. Бит 7 копируется в C и в бит 0.","07",1,4,"d","r","u","r","u","u"]);
+  a.push(["EX AF,AF'","Меняет местами 16-битные AF и AF'.","08",1,4,"u","u","u","u","u","u"]);
+  a.push(["ADD HL,BC","Прибавляет BC к HL.","09",1,11,"d","r","u","d","u","u"]);
+  a.push(["LD A,(BC)","Загружает значение по адресу BC в A.","0A",1,7,"u","u","u","u","u","u"]);
+  a.push(["DEC BC","Уменьшает BC на 1.","0B",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC C","Увеличивает C на 1.","0C",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC C","Уменьшает C на 1.","0D",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD C,n","Загружает n в C.","0E NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["RRCA","Циклический сдвиг A вправо. Бит 0 копируется в C и в бит 7.","0F",1,4,"d","r","u","r","u","u"]);
+  a.push(["DJNZ e","Уменьшает B; если не ноль — прибавляет знаковое e к PC.","10 e",2,13,"u","u","u","u","u","u"]);
+  a.push(["LD DE,nn","Загружает nn в DE.","11 NN NN",3,10,"u","u","u","u","u","u"]);
+  a.push(["LD (DE),A","Сохраняет A по адресу, указанному в DE.","12",1,7,"u","u","u","u","u","u"]);
+  a.push(["INC DE","Увеличивает DE на 1.","13",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC D","Увеличивает D на 1.","14",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC D","Уменьшает D на 1.","15",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD D,n","Загружает n в D.","16 NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["RLA","Сдвиг A влево через C. Бит 7→C, старый C→бит 0.","17",1,4,"d","r","u","r","u","u"]);
+  a.push(["JR e","Прибавляет знаковое e к PC.","18 e",2,12,"u","u","u","u","u","u"]);
+  a.push(["ADD HL,DE","Прибавляет DE к HL.","19",1,11,"d","r","u","d","u","u"]);
+  a.push(["LD A,(DE)","Загружает значение по адресу DE в A.","1A",1,7,"u","u","u","u","u","u"]);
+  a.push(["DEC DE","Уменьшает DE на 1.","1B",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC E","Увеличивает E на 1.","1C",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC E","Уменьшает E на 1.","1D",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD E,n","Загружает n в E.","1E NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["RRA","Сдвиг A вправо через C. Бит 0→C, старый C→бит 7.","1F",1,4,"d","r","u","r","u","u"]);
+  a.push(["JR NZ,e","Если Z=0 — прибавляет e к PC.","20 e",2,12,"u","u","u","u","u","u"]);
+  a.push(["LD HL,nn","Загружает nn в HL.","21 NN NN",3,10,"u","u","u","u","u","u"]);
+  a.push(["LD (nn),HL","Сохраняет HL по адресу nn.","22 NN NN",3,16,"u","u","u","u","u","u"]);
+  a.push(["INC HL","Увеличивает HL на 1.","23",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC H","Увеличивает H на 1.","24",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC H","Уменьшает H на 1.","25",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD H,n","Загружает n в H.","26 NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["DAA","Корректирует A для BCD-сложения/вычитания.","27",1,4,"e","u","p","e","d","d"]);
+  a.push(["JR Z,e","Если Z=1 — прибавляет e к PC.","28 e",2,12,"u","u","u","u","u","u"]);
+  a.push(["ADD HL,HL","Прибавляет HL к HL.","29",1,11,"d","r","u","d","u","u"]);
+  a.push(["LD HL,(nn)","Загружает значение по адресу nn в HL.","2A NN NN",3,16,"u","u","u","u","u","u"]);
+  a.push(["DEC HL","Уменьшает HL на 1.","2B",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC L","Увеличивает L на 1.","2C",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC L","Уменьшает L на 1.","2D",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD L,n","Загружает n в L.","2E NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["CPL","Инвертирует A (дополнение до единицы).","2F",1,4,"u","s","u","s","u","u"]);
+  a.push(["JR NC,e","Если C=0 — прибавляет e к PC.","30 e",2,12,"u","u","u","u","u","u"]);
+  a.push(["LD SP,nn","Загружает nn в SP.","31 NN NN",3,10,"u","u","u","u","u","u"]);
+  a.push(["LD (nn),A","Сохраняет A по адресу nn.","32 NN NN",3,13,"u","u","u","u","u","u"]);
+  a.push(["INC SP","Увеличивает SP на 1.","33",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC (HL)","Увеличивает (HL) на 1.","34",1,11,"u","r","o","d","d","d"]);
+  a.push(["DEC (HL)","Уменьшает (HL) на 1.","35",1,11,"u","s","o","d","d","d"]);
+  a.push(["LD (HL),n","Загружает n в (HL).","36 NN",2,10,"u","u","u","u","u","u"]);
+  a.push(["SCF","Устанавливает флаг C.","37",1,4,"s","r","u","r","u","u"]);
+  a.push(["JR C,e","Если C=1 — прибавляет e к PC.","38 e",2,12,"u","u","u","u","u","u"]);
+  a.push(["ADD HL,SP","Прибавляет SP к HL.","39",1,11,"d","r","u","d","u","u"]);
+  a.push(["LD A,(nn)","Загружает значение по адресу nn в A.","3A NN NN",3,13,"u","u","u","u","u","u"]);
+  a.push(["DEC SP","Уменьшает SP на 1.","3B",1,6,"u","u","u","u","u","u"]);
+  a.push(["INC A","Увеличивает A на 1.","3C",1,4,"u","r","o","d","d","d"]);
+  a.push(["DEC A","Уменьшает A на 1.","3D",1,4,"u","s","o","d","d","d"]);
+  a.push(["LD A,n","Загружает n в A.","3E NN",2,7,"u","u","u","u","u","u"]);
+  a.push(["CCF","Инвертирует флаг C.","3F",1,4,"e","r","u","e","u","u"]);
+
+  // 0x40–0x7F LD r,r
+  for (let i = 0; i < 8; i++)
+    for (let j = 0; j < 8; j++) {
+      const dst = r8names[i], src = r8names[j];
+      const cyc = (src === '(HL)' || dst === '(HL)') ? 7 : 4;
+      a.push([`LD ${dst},${src}`,`Загружает ${src} в ${dst}.`, (0x40+i*8+j).toString(16).toUpperCase().padStart(2,'0'),1,cyc,"u","u","u","u","u","u"]);
+    }
+  a[0x76] = ["HALT","Останавливает CPU до прерывания или сброса.","76",1,4,"u","u","u","u","u","u"];
+
+  // 0x80–0xBF
+  const alu = [
+    ["ADD A,","Прибавляет %s к A.","d","r","o","d","d","d"],
+    ["ADC A,","Прибавляет %s и C к A.","d","r","o","d","d","d"],
+    ["SUB ","Вычитает %s из A.","d","s","o","d","d","d"],
+    ["SBC A,","Вычитает %s и C из A.","d","s","o","d","d","d"],
+    ["AND ","Побитовое И A с %s.","r","r","p","s","d","d"],
+    ["XOR ","Побитовое исключающее ИЛИ A с %s.","r","r","p","r","d","d"],
+    ["OR ","Побитовое ИЛИ A с %s.","r","r","p","r","d","d"],
+    ["CP ","Вычитает %s из A (A не изменяется).","d","s","o","d","d","d"]
+  ];
+  for (let g = 0; g < 8; g++)
+    for (let k = 0; k < 8; k++) {
+      const [mn, df, C,N,PV,H,Z,S] = alu[g];
+      const op = r8names[k];
+      const cyc = op === '(HL)' ? 7 : 4;
+      const code = (0x80 + g*8 + k).toString(16).toUpperCase().padStart(2,'0');
+      a.push([`${mn}${op}`, df.replace('%s', op), code, 1, cyc, C,N,PV,H,Z,S]);
+    }
+
+  // 0xC0–0xFF
+  const rest = [
+    ["RET NZ","Если Z=0 — возврат (из стека в PC).","C0",1,11,"u","u","u","u","u","u"],
+    ["POP BC","Извлекает BC из стека.","C1",1,10,"u","u","u","u","u","u"],
+    ["JP NZ,nn","Если Z=0 — переход на nn.","C2 NN NN",3,10,"u","u","u","u","u","u"],
+    ["JP nn","Переход на nn.","C3 NN NN",3,10,"u","u","u","u","u","u"],
+    ["CALL NZ,nn","Если Z=0 — вызов подпрограммы по nn.","C4 NN NN",3,17,"u","u","u","u","u","u"],
+    ["PUSH BC","Помещает BC в стек.","C5",1,11,"u","u","u","u","u","u"],
+    ["ADD A,n","Прибавляет n к A.","C6 NN",2,7,"d","r","o","d","d","d"],
+    ["RST 00h","Вызов подпрограммы по адресу 0.","C7",1,11,"u","u","u","u","u","u"],
+    ["RET Z","Если Z=1 — возврат.","C8",1,11,"u","u","u","u","u","u"],
+    ["RET","Возврат (из стека в PC).","C9",1,10,"u","u","u","u","u","u"],
+    ["JP Z,nn","Если Z=1 — переход на nn.","CA NN NN",3,10,"u","u","u","u","u","u"],
+    ["PREFIX CB","Префикс CB (следующий байт — опкод CB).","CB",1,4,"u","u","u","u","u","u"],
+    ["CALL Z,nn","Если Z=1 — вызов подпрограммы по nn.","CC NN NN",3,17,"u","u","u","u","u","u"],
+    ["CALL nn","Вызов подпрограммы по nn.","CD NN NN",3,17,"u","u","u","u","u","u"],
+    ["ADC A,n","Прибавляет n и C к A.","CE NN",2,7,"d","r","o","d","d","d"],
+    ["RST 08h","Вызов подпрограммы по адресу 8.","CF",1,11,"u","u","u","u","u","u"],
+    ["RET NC","Если C=0 — возврат.","D0",1,11,"u","u","u","u","u","u"],
+    ["POP DE","Извлекает DE из стека.","D1",1,10,"u","u","u","u","u","u"],
+    ["JP NC,nn","Если C=0 — переход на nn.","D2 NN NN",3,10,"u","u","u","u","u","u"],
+    ["OUT (n),A","Выводит A в порт (A<<8 | n).","D3 NN",2,11,"u","u","u","u","u","u"],
+    ["CALL NC,nn","Если C=0 — вызов подпрограммы по nn.","D4 NN NN",3,17,"u","u","u","u","u","u"],
+    ["PUSH DE","Помещает DE в стек.","D5",1,11,"u","u","u","u","u","u"],
+    ["SUB n","Вычитает n из A.","D6 NN",2,7,"d","s","o","d","d","d"],
+    ["RST 10h","Вызов подпрограммы по адресу 16.","D7",1,11,"u","u","u","u","u","u"],
+    ["RET C","Если C=1 — возврат.","D8",1,11,"u","u","u","u","u","u"],
+    ["EXX","Меняет местами BC/DE/HL с BC'/DE'/HL'.","D9",1,4,"u","u","u","u","u","u"],
+    ["JP C,nn","Если C=1 — переход на nn.","DA NN NN",3,10,"u","u","u","u","u","u"],
+    ["IN A,(n)","Вводит байт из порта (A<<8 | n) в A.","DB NN",2,11,"u","u","u","u","u","u"],
+    ["CALL C,nn","Если C=1 — вызов подпрограммы по nn.","DC NN NN",3,17,"u","u","u","u","u","u"],
+    ["PREFIX DD","Префикс DD (IX).","DD",1,4,"u","u","u","u","u","u"],
+    ["SBC A,n","Вычитает n и C из A.","DE NN",2,7,"d","s","o","d","d","d"],
+    ["RST 18h","Вызов подпрограммы по адресу 24.","DF",1,11,"u","u","u","u","u","u"],
+    ["RET PO","Если P/V=0 — возврат.","E0",1,11,"u","u","u","u","u","u"],
+    ["POP HL","Извлекает HL из стека.","E1",1,10,"u","u","u","u","u","u"],
+    ["JP PO,nn","Если P/V=0 — переход на nn.","E2 NN NN",3,10,"u","u","u","u","u","u"],
+    ["EX (SP),HL","Меняет местами (SP) с L и (SP+1) с H.","E3",1,19,"u","u","u","u","u","u"],
+    ["CALL PO,nn","Если P/V=0 — вызов подпрограммы по nn.","E4 NN NN",3,17,"u","u","u","u","u","u"],
+    ["PUSH HL","Помещает HL в стек.","E5",1,11,"u","u","u","u","u","u"],
+    ["AND n","Побитовое И A с n.","E6 NN",2,7,"r","r","p","s","d","d"],
+    ["RST 20h","Вызов подпрограммы по адресу 32.","E7",1,11,"u","u","u","u","u","u"],
+    ["RET PE","Если P/V=1 — возврат.","E8",1,11,"u","u","u","u","u","u"],
+    ["JP (HL)","Загружает HL в PC.","E9",1,4,"u","u","u","u","u","u"],
+    ["JP PE,nn","Если P/V=1 — переход на nn.","EA NN NN",3,10,"u","u","u","u","u","u"],
+    ["EX DE,HL","Меняет местами DE и HL.","EB",1,4,"u","u","u","u","u","u"],
+    ["CALL PE,nn","Если P/V=1 — вызов подпрограммы по nn.","EC NN NN",3,17,"u","u","u","u","u","u"],
+    ["PREFIX ED","Префикс ED.","ED",1,4,"u","u","u","u","u","u"],
+    ["XOR n","Побитовое исключающее ИЛИ A с n.","EE NN",2,7,"r","r","p","r","d","d"],
+    ["RST 28h","Вызов подпрограммы по адресу 40.","EF",1,11,"u","u","u","u","u","u"],
+    ["RET P","Если S=0 — возврат.","F0",1,11,"u","u","u","u","u","u"],
+    ["POP AF","Извлекает AF из стека.","F1",1,10,"u","u","u","u","u","u"],
+    ["JP P,nn","Если S=0 — переход на nn.","F2 NN NN",3,10,"u","u","u","u","u","u"],
+    ["DI","Сбрасывает оба триггера прерываний (запрет маскируемых).","F3",1,4,"u","u","u","u","u","u"],
+    ["CALL P,nn","Если S=0 — вызов подпрограммы по nn.","F4 NN NN",3,17,"u","u","u","u","u","u"],
+    ["PUSH AF","Помещает AF в стек.","F5",1,11,"u","u","u","u","u","u"],
+    ["OR n","Побитовое ИЛИ A с n.","F6 NN",2,7,"r","r","p","r","d","d"],
+    ["RST 30h","Вызов подпрограммы по адресу 48.","F7",1,11,"u","u","u","u","u","u"],
+    ["RET M","Если S=1 — возврат.","F8",1,11,"u","u","u","u","u","u"],
+    ["LD SP,HL","Загружает HL в SP.","F9",1,6,"u","u","u","u","u","u"],
+    ["JP M,nn","Если S=1 — переход на nn.","FA NN NN",3,10,"u","u","u","u","u","u"],
+    ["EI","Устанавливает оба триггера прерываний (разрешение маскируемых).","FB",1,4,"u","u","u","u","u","u"],
+    ["CALL M,nn","Если S=1 — вызов подпрограммы по nn.","FC NN NN",3,17,"u","u","u","u","u","u"],
+    ["PREFIX FD","Префикс FD (IY).","FD",1,4,"u","u","u","u","u","u"],
+    ["CP n","Вычитает n из A (A не изменяется).","FE NN",2,7,"d","s","o","d","d","d"],
+    ["RST 38h","Вызов подпрограммы по адресу 56.","FF",1,11,"u","u","u","u","u","u"]
+  ];
+  for (const x of rest) a.push(x);
+  return a;
+}
+
+// ---------------------------------------------------------------------------
+// CB
+// ---------------------------------------------------------------------------
+function mkCB() {
+  const arr = [];
+  const rot = [
+    ["RLC","Циклический сдвиг %s влево."],
+    ["RRC","Циклический сдвиг %s вправо."],
+    ["RL","Сдвиг %s влево через C."],
+    ["RR","Сдвиг %s вправо через C."],
+    ["SLA","Арифметический сдвиг %s влево."],
+    ["SRA","Арифметический сдвиг %s вправо."],
+    ["SLL","Логический сдвиг %s влево (недокументировано).",true],
+    ["SRL","Логический сдвиг %s вправо."]
+  ];
+  for (let g = 0; g < 8; g++) {
+    for (let k = 0; k < 8; k++) {
+      const op = r8names[k];
+      const cyc = op === '(HL)' ? 15 : 8;
+      const code = "CB " + (g*8+k).toString(16).toUpperCase().padStart(2,'0');
+      const undoc = rot[g][2] === true;
+      arr.push([`${rot[g][0]} ${op}`, rot[g][1].replace('%s', op), code, 2, cyc, "d","r","p","d","d","d", undoc]);
+    }
+  }
+  for (let b = 0; b < 8; b++) {
+    for (let k = 0; k < 8; k++) {
+      const op = r8names[k];
+      const cyc = op === '(HL)' ? 12 : 8;
+      const code = "CB " + (0x40+b*8+k).toString(16).toUpperCase().padStart(2,'0');
+      arr.push([`BIT ${b},${op}`, `Проверяет бит ${b} в ${op}.`, code, 2, cyc, "u","r","p","s","d","d"]);
+    }
+  }
+  for (let b = 0; b < 8; b++) {
+    for (let k = 0; k < 8; k++) {
+      const op = r8names[k];
+      const cyc = op === '(HL)' ? 15 : 8;
+      const code = "CB " + (0x80+b*8+k).toString(16).toUpperCase().padStart(2,'0');
+      arr.push([`RES ${b},${op}`, `Сбрасывает бит ${b} в ${op}.`, code, 2, cyc, "u","u","u","u","u","u"]);
+    }
+  }
+  for (let b = 0; b < 8; b++) {
+    for (let k = 0; k < 8; k++) {
+      const op = r8names[k];
+      const cyc = op === '(HL)' ? 15 : 8;
+      const code = "CB " + (0xC0+b*8+k).toString(16).toUpperCase().padStart(2,'0');
+      arr.push([`SET ${b},${op}`, `Устанавливает бит ${b} в ${op}.`, code, 2, cyc, "u","u","u","u","u","u"]);
+    }
+  }
+  return arr;
+}
+
+// ---------------------------------------------------------------------------
+// ED — только документированные и "рабочие недокументированные" (дубликаты IN/OUT)
+// Остальные — пустые. Z180-опкоды (IN0/OUT0/TST/MLT) — отсутствуют.
+// ---------------------------------------------------------------------------
+function mkED() {
+  const arr = new Array(256).fill(EMPTY);
+
+  // документированные
+  const defs = {
+    0x40: ["IN B,(C)","Вводит байт из порта BC в B.","ED 40",2,12,"u","r","p","r","d","d"],
+    0x41: ["OUT (C),B","Выводит B в порт BC.","ED 41",2,12,"u","u","u","u","u","u"],
+    0x42: ["SBC HL,BC","Вычитает BC и C из HL.","ED 42",2,15,"d","s","o","d","d","d"],
+    0x43: ["LD (nn),BC","Сохраняет BC по адресу nn.","ED 43 NN NN",4,20,"u","u","u","u","u","u"],
+    0x44: ["NEG","Дополнение A до двух (0 - A).","ED 44",2,8,"d","s","o","d","d","d"],
+    0x45: ["RETN","Возврат из NMI.","ED 45",2,14,"u","u","u","u","u","u"],
+    0x46: ["IM 0","Устанавливает режим прерываний 0.","ED 46",2,8,"u","u","u","u","u","u"],
+    0x47: ["LD I,A","Загружает A в регистр I.","ED 47",2,9,"u","u","u","u","u","u"],
+    0x48: ["IN C,(C)","Вводит байт из порта BC в C.","ED 48",2,12,"u","r","p","r","d","d"],
+    0x49: ["OUT (C),C","Выводит C в порт BC.","ED 49",2,12,"u","u","u","u","u","u"],
+    0x4A: ["ADC HL,BC","Прибавляет BC и C к HL.","ED 4A",2,15,"d","r","o","d","d","d"],
+    0x4B: ["LD BC,(nn)","Загружает значение по адресу nn в BC.","ED 4B NN NN",4,20,"u","u","u","u","u","u"],
+    0x4D: ["RETI","Возврат из маскируемого прерывания.","ED 4D",2,14,"u","u","u","u","u","u"],
+    0x4F: ["LD R,A","Загружает A в регистр R.","ED 4F",2,9,"u","u","u","u","u","u"],
+    0x50: ["IN D,(C)","Вводит байт из порта BC в D.","ED 50",2,12,"u","r","p","r","d","d"],
+    0x51: ["OUT (C),D","Выводит D в порт BC.","ED 51",2,12,"u","u","u","u","u","u"],
+    0x52: ["SBC HL,DE","Вычитает DE и C из HL.","ED 52",2,15,"d","s","o","d","d","d"],
+    0x53: ["LD (nn),DE","Сохраняет DE по адресу nn.","ED 53 NN NN",4,20,"u","u","u","u","u","u"],
+    0x56: ["IM 1","Устанавливает режим прерываний 1.","ED 56",2,8,"u","u","u","u","u","u"],
+    0x57: ["LD A,I","Загружает регистр I в A.","ED 57",2,9,"u","r","e","r","d","d"],
+    0x58: ["IN E,(C)","Вводит байт из порта BC в E.","ED 58",2,12,"u","r","p","r","d","d"],
+    0x59: ["OUT (C),E","Выводит E в порт BC.","ED 59",2,12,"u","u","u","u","u","u"],
+    0x5A: ["ADC HL,DE","Прибавляет DE и C к HL.","ED 5A",2,15,"d","r","o","d","d","d"],
+    0x5B: ["LD DE,(nn)","Загружает значение по адресу nn в DE.","ED 5B NN NN",4,20,"u","u","u","u","u","u"],
+    0x5E: ["IM 2","Устанавливает режим прерываний 2.","ED 5E",2,8,"u","u","u","u","u","u"],
+    0x5F: ["LD A,R","Загружает регистр R в A.","ED 5F",2,9,"u","r","e","r","d","d"],
+    0x60: ["IN H,(C)","Вводит байт из порта BC в H.","ED 60",2,12,"u","r","p","r","d","d"],
+    0x61: ["OUT (C),H","Выводит H в порт BC.","ED 61",2,12,"u","u","u","u","u","u"],
+    0x62: ["SBC HL,HL","Вычитает HL и C из HL.","ED 62",2,15,"d","s","o","d","d","d"],
+    0x63: ["LD (nn),HL","Сохраняет HL по адресу nn.","ED 63 NN NN",4,20,"u","u","u","u","u","u"],
+    0x67: ["RRD","Цифровой сдвиг A и (HL) вправо.","ED 67",2,18,"d","r","p","r","d","d"],
+    0x68: ["IN L,(C)","Вводит байт из порта BC в L.","ED 68",2,12,"u","r","p","r","d","d"],
+    0x69: ["OUT (C),L","Выводит L в порт BC.","ED 69",2,12,"u","u","u","u","u","u"],
+    0x6A: ["ADC HL,HL","Прибавляет HL и C к HL.","ED 6A",2,15,"d","r","o","d","d","d"],
+    0x6B: ["LD HL,(nn)","Загружает значение по адресу nn в HL.","ED 6B NN NN",4,20,"u","u","u","u","u","u"],
+    0x6F: ["RLD","Цифровой сдвиг A и (HL) влево.","ED 6F",2,18,"d","r","p","r","d","d"],
+    0x72: ["SBC HL,SP","Вычитает SP и C из HL.","ED 72",2,15,"d","s","o","d","d","d"],
+    0x73: ["LD (nn),SP","Сохраняет SP по адресу nn.","ED 73 NN NN",4,20,"u","u","u","u","u","u"],
+    0x78: ["IN A,(C)","Вводит байт из порта BC в A.","ED 78",2,12,"u","r","p","r","d","d"],
+    0x79: ["OUT (C),A","Выводит A в порт BC.","ED 79",2,12,"u","u","u","u","u","u"],
+    0x7A: ["ADC HL,SP","Прибавляет SP и C к HL.","ED 7A",2,15,"d","r","o","d","d","d"],
+    0x7B: ["LD SP,(nn)","Загружает значение по адресу nn в SP.","ED 7B NN NN",4,20,"u","u","u","u","u","u"],
+    0xA0: ["LDI","Блочная пересылка: (DE)←(HL), DE++, HL++, BC--.","ED A0",2,16,"u","r","p","r","d","d"],
+    0xA1: ["CPI","Блочное сравнение: A-(HL), HL++, BC--.","ED A1",2,16,"d","s","p","d","d","d"],
+    0xA2: ["INI","Блочный ввод: (HL)←порт(C), HL++, B--.","ED A2",2,16,"u","r","p","r","d","d"],
+    0xA3: ["OUTI","Блочный вывод: порт(C)←(HL), HL++, B--.","ED A3",2,16,"u","r","p","r","d","d"],
+    0xA8: ["LDD","Блочная пересылка назад: (DE)←(HL), DE--, HL--, BC--.","ED A8",2,16,"u","r","p","r","d","d"],
+    0xA9: ["CPD","Блочное сравнение назад: A-(HL), HL--, BC--.","ED A9",2,16,"d","s","p","d","d","d"],
+    0xAA: ["IND","Блочный ввод назад: (HL)←порт(C), HL--, B--.","ED AA",2,16,"u","r","p","r","d","d"],
+    0xAB: ["OUTD","Блочный вывод назад: порт(C)←(HL), HL--, B--.","ED AB",2,16,"u","r","p","r","d","d"],
+    0xB0: ["LDIR","Повтор LDI до BC=0.","ED B0",2,21,"u","r","p","r","d","d"],
+    0xB1: ["CPIR","Повтор CPI до BC=0 или совпадения.","ED B1",2,21,"d","s","p","d","d","d"],
+    0xB2: ["INIR","Повтор INI до B=0.","ED B2",2,21,"u","r","p","r","d","d"],
+    0xB3: ["OTIR","Повтор OUTI до B=0.","ED B3",2,21,"u","r","p","r","d","d"],
+    0xB8: ["LDDR","Повтор LDD до BC=0.","ED B8",2,21,"u","r","p","r","d","d"],
+    0xB9: ["CPDR","Повтор CPD до BC=0 или совпадения.","ED B9",2,21,"d","s","p","d","d","d"],
+    0xBA: ["INDR","Повтор IND до B=0.","ED BA",2,21,"u","r","p","r","d","d"],
+    0xBB: ["OTDR","Повтор OUTD до B=0.","ED BB",2,21,"u","r","p","r","d","d"]
+  };
+  for (const [addr, val] of Object.entries(defs)) arr[+addr] = val;
+
+  // недокументированные рабочие (дубликаты IN/OUT (C), меняющие флаги)
+  const undocDup = [0x48, 0x49, 0x50, 0x51, 0x58, 0x59, 0x60, 0x61, 0x68, 0x69, 0x70, 0x71, 0x78, 0x79];
+  // они уже покрыты выше как документированные, кроме 70/71
+  arr[0x70] = ["IN F,(C)","Вводит байт из порта BC, устанавливает флаги. (недокументировано)","ED 70",2,12,"u","r","p","r","d","d", true];
+  arr[0x71] = ["OUT (C),0","Выводит 0 в порт BC. (недокументировано)","ED 71",2,12,"u","u","u","u","u","u", true];
+
+  return arr;
+}
+
+// ---------------------------------------------------------------------------
+// DD/FD (IX/IY) — копия основных с заменой HL/H/L/(HL)
+// ---------------------------------------------------------------------------
+function mkIX(isIY) {
+  const base = mkMain();
+  const arr = [];
+  const pfx = isIY ? 'IY' : 'IX';
+  const pfxByte = isIY ? 'FD' : 'DD';
+  const hReg = pfx + 'H', lReg = pfx + 'L';
+
+  const repl = (s) => s
+    .replace(/\(HL\)/g, `(${pfx}+d)`)
+    .replace(/\bHL\b/g, pfx)
+    .replace(/\bH\b/g, hReg)
+    .replace(/\bL\b/g, lReg);
+
+  for (let i = 0; i < 256; i++) {
+    const d = base[i];
+    if (!d) { arr.push(EMPTY); continue; }
+    const mnem = repl(d[0]);
+    const desc = repl(d[1]);
+    const code = `${pfxByte} ${d[2]}`;
+    const bytes = d[3] + 1;
+    const cyc = d[4] + 4;
+    const undoc = /IXH|IXL|IYH|IYL/.test(mnem);
+    // БЕЗ приписки [IX]/[IY] в начале мнемоники
+    arr.push([mnem, desc, code, bytes, cyc, d[5],d[6],d[7],d[8],d[9],d[10], undoc]);
+  }
+  const cbPos = 0xCB;
+  arr[cbPos] = [`PREFIX ${pfx}CB`, `Префикс ${pfx}CB (${pfx}+d).`, `${pfxByte} CB`, 2, 8, "u","u","u","u","u","u"];
+  arr[0xDD] = [`PREFIX DD`, `Префикс DD (недокументировано).`, `${pfxByte} DD`, 2, 8, "u","u","u","u","u","u", true];
+  arr[0xFD] = [`PREFIX FD`, `Префикс FD (недокументировано).`, `${pfxByte} FD`, 2, 8, "u","u","u","u","u","u", true];
+  arr[0xED] = [`PREFIX ED`, `Префикс ED (недокументировано).`, `${pfxByte} ED`, 2, 8, "u","u","u","u","u","u", true];
+  return arr;
+}
+
+// ---------------------------------------------------------------------------
+// DDCB / FDCB — операции над (IX+d)/(IY+d)
+// ---------------------------------------------------------------------------
+function mkDDCB(isIY) {
+  const arr = [];
+  const pfx = isIY ? 'IY' : 'IX';
+  const pfxByte = isIY ? 'FD' : 'DD';
+  const target = `(${pfx}+d)`;
+
+  const rot = [
+    ["RLC","Циклический сдвиг %s влево."],
+    ["RRC","Циклический сдвиг %s вправо."],
+    ["RL","Сдвиг %s влево через C."],
+    ["RR","Сдвиг %s вправо через C."],
+    ["SLA","Арифметический сдвиг %s влево."],
+    ["SRA","Арифметический сдвиг %s вправо."],
+    ["SLL","Логический сдвиг %s влево (недокументировано).",true],
+    ["SRL","Логический сдвиг %s вправо."]
+  ];
+  // 0x00–0x3F
+  for (let g = 0; g < 8; g++)
+    for (let k = 0; k < 8; k++) {
+      const code = `${pfxByte} CB d ${(g*8+k).toString(16).toUpperCase().padStart(2,'0')}`;
+      const undoc = rot[g][2] === true;
+      // если k != 6, результат также копируется в регистр r (недокументировано)
+      const extra = (k !== 6) ? ` (недокументировано: результат также в ${r8names[k]})` : '';
+      arr.push([`${rot[g][0]} ${target}${extra ? ', ' + r8names[k] : ''}`,
+                rot[g][1].replace('%s', target) + extra,
+                code, 4, 23, "d","r","p","d","d","d", undoc || (k !== 6)]);
+    }
+  // 0x40–0x7F BIT
+  for (let b = 0; b < 8; b++)
+    for (let k = 0; k < 8; k++) {
+      const code = `${pfxByte} CB d ${(0x40+b*8+k).toString(16).toUpperCase().padStart(2,'0')}`;
+      const extra = (k !== 6) ? ` (недокументировано: копия в ${r8names[k]})` : '';
+      arr.push([`BIT ${b},${target}${k !== 6 ? ',' + r8names[k] : ''}`,
+                `Проверяет бит ${b} в ${target}.` + extra,
+                code, 4, (k === 6 ? 20 : 20), "u","r","p","s","d","d", k !== 6]);
+    }
+  // 0x80–0xBF RES
+  for (let b = 0; b < 8; b++)
+    for (let k = 0; k < 8; k++) {
+      const code = `${pfxByte} CB d ${(0x80+b*8+k).toString(16).toUpperCase().padStart(2,'0')}`;
+      const extra = (k !== 6) ? ` (недокументировано: копия в ${r8names[k]})` : '';
+      arr.push([`RES ${b},${target}${k !== 6 ? ',' + r8names[k] : ''}`,
+                `Сбрасывает бит ${b} в ${target}.` + extra,
+                code, 4, 23, "u","u","u","u","u","u", k !== 6]);
+    }
+  // 0xC0–0xFF SET
+  for (let b = 0; b < 8; b++)
+    for (let k = 0; k < 8; k++) {
+      const code = `${pfxByte} CB d ${(0xC0+b*8+k).toString(16).toUpperCase().padStart(2,'0')}`;
+      const extra = (k !== 6) ? ` (недокументировано: копия в ${r8names[k]})` : '';
+      arr.push([`SET ${b},${target}${k !== 6 ? ',' + r8names[k] : ''}`,
+                `Устанавливает бит ${b} в ${target}.` + extra,
+                code, 4, 23, "u","u","u","u","u","u", k !== 6]);
+    }
+  return arr;
+}
+
+// ---------------------------------------------------------------------------
+// Построение таблиц
+// ---------------------------------------------------------------------------
+function buildTable(tbodyId, data, markPrefixes) {
+  const tbody = document.getElementById(tbodyId);
+  let idx = 0;
+  for (let r = 0; r < 32; r++) {
+    const tr = document.createElement('tr');
+    const th = document.createElement('th');
+    th.textContent = (r * 8).toString(16).toUpperCase().padStart(2, '0');
+    tr.appendChild(th);
+    for (let c = 0; c < 8; c++) {
+      const td = document.createElement('td');
+      const d = data[idx];
+      if (!d) {
+        td.className = 'empty';
+        td.textContent = '';
+      } else {
+        td.textContent = d[0];
+        td.dataset.idx = idx;
+        td.dataset.tbody = tbodyId;
+        if (d[11]) td.classList.add('undoc');
+        if (markPrefixes && /^PREFIX/.test(d[0])) td.classList.add('prefix');
+      }
+      tr.appendChild(td);
+      idx++;
+    }
+    tbody.appendChild(tr);
+  }
+}
+
+const mainData = mkMain();
+const cbData   = mkCB();
+const edData   = mkED();
+const ddData   = mkIX(false);
+const fdData   = mkIX(true);
+const ddcbData = mkDDCB(false);
+const fdcbData = mkDDCB(true);
+
+buildTable('main', mainData, true);
+buildTable('cb',   cbData);
+buildTable('ed',   edData);
+buildTable('dd',   ddData);
+buildTable('fd',   fdData);
+buildTable('ddcb', ddcbData);
+buildTable('fdcb', fdcbData);
+
+// ---------------------------------------------------------------------------
+// Подсказка
+// ---------------------------------------------------------------------------
+const tooltip = document.getElementById('tooltip');
+const tables = { main: mainData, cb: cbData, ed: edData, dd: ddData, fd: fdData, ddcb: ddcbData, fdcb: fdcbData };
+
+function flagText(v) { return flagRU[v] || v; }
+
+function showTooltip(e) {
+  const td = e.target.closest('td');
+  if (!td || td.classList.contains('empty')) return;
+  const d = tables[td.dataset.tbody][+td.dataset.idx];
+  const [mnem, desc, code, bytes, cycles, C,N,PV,H,Z,S,undoc] = d;
+
+  const esc = (s) => s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+  tooltip.innerHTML =
+    `<b>${esc(mnem)}</b>${undoc ? '  <span style="color:#ff9;">[недокументировано]</span>' : ''}\n` +
+    `Код: ${esc(code)}\n` +
+    `Байты: ${bytes}\nТакты: ${cycles}\n` +
+    `C: ${flagText(C)}\nN: ${flagText(N)}\nP/V: ${flagText(PV)}\n` +
+    `H: ${flagText(H)}\nZ: ${flagText(Z)}\nS: ${flagText(S)}\n\n` +
+    esc(desc);
+
+  tooltip.classList.add('visible');
+  const rect = td.getBoundingClientRect();
+  let x = rect.left + window.scrollX + rect.width / 2;
+  let y = rect.top + window.scrollY - tooltip.offsetHeight - 6;
+  if (y < window.scrollY) y = rect.bottom + window.scrollY + 6;
+  tooltip.style.left = x + 'px';
+  tooltip.style.top  = y + 'px';
+}
+function hideTooltip() { tooltip.classList.remove('visible'); }
+
+document.addEventListener('mouseover', (e) => { if (e.target.closest('td')) showTooltip(e); });
+document.addEventListener('mouseout',  (e) => { if (!e.relatedTarget || !e.relatedTarget.closest('td')) hideTooltip(); });
+document.addEventListener('mousemove', (e) => { if (e.target.closest('td')) showTooltip(e); });
+</script>
+</body>
+</html>
