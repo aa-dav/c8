@@ -634,15 +634,14 @@ __c8_L_main_ir_62:
         inc hl
         ld a, (hl)
         call __c8_f_put
-        ld de, 2
-        ld hl, __c8_s_0
-        add hl, de
-        ld a, (hl)
+        ld de, __c8_s_0
+        inc de
+        inc de
+        ld a, (de)
+        inc de
         call __c8_f_put
-        ld de, 3
-        ld hl, __c8_s_0
-        add hl, de
-        ld a, (hl)
+        ld a, (de)
+        inc de
         call __c8_f_put
     ld hl, __c8_g_out
     ld de, $E000

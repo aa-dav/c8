@@ -348,6 +348,16 @@ void addOperandForbiddenRegs(const Inst& in,
                         (1u << (int)Reg::L);
             }
             break;
+        case Op::Load8PtrPostInc:
+            // With HL as the post-incremented pointer, loading directly into
+            // H or L would destroy the new pointer before it is used next.
+            if (!in.defs.empty()) {
+                int d = in.defs[0];
+                if (d >= 0 && d < (int)forbidden.size())
+                    forbidden[(size_t)d] |=
+                        (1u << (int)Reg::H) | (1u << (int)Reg::L);
+            }
+            break;
         default:
             break;
     }

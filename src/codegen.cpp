@@ -8262,6 +8262,215 @@ static bool foldByteAddToPointer(ir::Function& function) {
     return false;
 }
 
+// Struct field loads often appear as a run of independent
+//     base + constant -> Load8Ptr
+// computations for increasing constants.  Replace the series by one cursor
+// pair that advances through the fields with Load8PtrPostInc/Load16PtrPostInc;
+// skipped bytes advance it with Inc16 (small gaps) or Add16Imm (large gaps).
+// This is a general address-mode optimization for any basic block, not tied to
+// a particular struct or loop.
+static bool foldSequentialFieldLoads(ir::Function& function) {
+    const int nv = (int)function.vregs.size();
+    std::vector<int> useCount((size_t)nv, 0);
+    for (const ir::Block& b : function.blocks)
+        for (const ir::Inst& in : b.insts)
+            for (int u : in.uses)
+                if (u >= 0 && u < nv) useCount[(size_t)u]++;
+    struct Cand {
+        int start, load, base, offset, width, result;
+    };
+    for (ir::Block& block : function.blocks) {
+        auto& L = block.insts;
+        std::vector<int> defIndex((size_t)nv, -1);
+        for (int i = 0; i < (int)L.size(); ++i) {
+            for (int d : L[(size_t)i].defs)
+                if (d >= 0 && d < nv) {
+                    if (defIndex[(size_t)d] != -1)
+                        defIndex[(size_t)d] = -2;
+                    else
+                        defIndex[(size_t)d] = i;
+                }
+        }
+        std::vector<Cand> cands;
+        for (int j = 0; j < (int)L.size(); ++j) {
+            const ir::Inst& ld = L[(size_t)j];
+            if (ld.op != ir::Op::Load8Ptr &&
+                ld.op != ir::Op::Load16Ptr)
+                continue;
+            if (ld.uses.size() != 1 || ld.defs.size() != 1)
+                continue;
+            int ptr = ld.uses[0], result = ld.defs[0];
+            int width = ld.op == ir::Op::Load8Ptr ? 1 : 2;
+            if (ptr < 0 || ptr >= nv || result < 0 || result >= nv ||
+                function.vregs[(size_t)ptr].width != 2 ||
+                function.vregs[(size_t)result].width != width)
+                continue;
+            int base = ptr, offset = 0, start = j;
+            int di = defIndex[(size_t)ptr];
+            if (di >= 0) {
+                if (di >= j) continue;
+                const ir::Inst& pd = L[(size_t)di];
+                if (pd.op == ir::Op::Add16Imm &&
+                    pd.uses.size() == 1 && pd.defs.size() == 1 &&
+                    pd.defs[0] == ptr && pd.imm >= 0 &&
+                    useCount[(size_t)ptr] == 1) {
+                    base = pd.uses[0];
+                    offset = (int)pd.imm;
+                    start = di;
+                } else if (pd.op == ir::Op::Add16 &&
+                           pd.uses.size() == 2 && pd.defs.size() == 1 &&
+                           pd.defs[0] == ptr && di >= 1 &&
+                           useCount[(size_t)ptr] == 1) {
+                    int constV = -1;
+                    int constIdx = -1;
+                    if (defIndex[(size_t)pd.uses[0]] == di - 1 &&
+                        L[(size_t)(di - 1)].op == ir::Op::Init16Const &&
+                        L[(size_t)(di - 1)].uses.empty() &&
+                        L[(size_t)(di - 1)].defs.size() == 1 &&
+                        L[(size_t)(di - 1)].defs[0] == pd.uses[0]) {
+                        constV = pd.uses[0];
+                        constIdx = di - 1;
+                    } else if (defIndex[(size_t)pd.uses[1]] == di - 1 &&
+                               L[(size_t)(di - 1)].op == ir::Op::Init16Const &&
+                               L[(size_t)(di - 1)].uses.empty() &&
+                               L[(size_t)(di - 1)].defs.size() == 1 &&
+                               L[(size_t)(di - 1)].defs[0] == pd.uses[1]) {
+                        constV = pd.uses[1];
+                        constIdx = di - 1;
+                    }
+                    if (constV < 0 || constIdx < 0) continue;
+                    int b = pd.uses[0] == constV ? pd.uses[1]
+                                                 : pd.uses[0];
+                    if (b < 0 || b >= nv || b == constV ||
+                        function.vregs[(size_t)b].width != 2 ||
+                        useCount[(size_t)constV] != 1 ||
+                        L[(size_t)constIdx].imm < 0)
+                        continue;
+                    base = b;
+                    offset = (int)L[(size_t)constIdx].imm;
+                    start = constIdx;
+                    // Require the classic adjacent const/add/load trio.
+                    if (j != di + 1) continue;
+                } else {
+                    continue;
+                }
+            }
+            if (base < 0 || base >= nv ||
+                function.vregs[(size_t)base].width != 2 ||
+                offset < 0)
+                continue;
+            cands.push_back({start, j, base, offset, width, result});
+        }
+        for (int a = 0; a < (int)cands.size();) {
+            int b = a + 1;
+            while (b < (int)cands.size() &&
+                   cands[(size_t)b].base == cands[(size_t)a].base &&
+                   cands[(size_t)b].offset >=
+                       cands[(size_t)b - 1].offset +
+                           cands[(size_t)b - 1].width)
+                ++b;
+            if (b - a < 2) {
+                a = b;
+                continue;
+            }
+            int base = cands[(size_t)a].base;
+            bool bad = false;
+            for (int i = cands[(size_t)a].start + 1;
+                 i <= cands[(size_t)b - 1].load && !bad; ++i) {
+                for (int d : L[(size_t)i].defs)
+                    if (d == base) bad = true;
+            }
+            for (int k = a; k < b && !bad; ++k) {
+                const Cand& c = cands[(size_t)k];
+                for (const auto& f : L[(size_t)c.load].forced)
+                    if (f.first == c.result &&
+                        (f.second == ir::Reg::H ||
+                         f.second == ir::Reg::L))
+                        bad = true;
+                for (int i = c.start; i <= c.load; ++i) {
+                    const ir::Inst& in = L[(size_t)i];
+                    if (in.op == ir::Op::Call ||
+                        in.op == ir::Op::CallIndirectBC ||
+                        in.op == ir::Op::AsmBlock)
+                        bad = true;
+                }
+                if (k > a && cands[(size_t)k].start <=
+                                 cands[(size_t)k - 1].load)
+                    bad = true;
+            }
+            if (bad) {
+                a = b;
+                continue;
+            }
+            ir::VReg cv;
+            cv.width = 2;
+            function.vregs.push_back(cv);
+            int cursor = (int)function.vregs.size() - 1;
+            int cursorOffset = 0;
+            std::vector<std::vector<ir::Inst>> atStart(
+                (size_t)(cands[(size_t)b - 1].load + 1));
+            for (int k = a; k < b; ++k) {
+                const Cand& c = cands[(size_t)k];
+                auto& seq = atStart[(size_t)c.start];
+                int delta = c.offset - cursorOffset;
+                if (delta < 0) { bad = true; break; }
+                if (delta <= 3) {
+                    for (int q = 0; q < delta; ++q) {
+                        ir::Inst in;
+                        in.op = ir::Op::Inc16;
+                        in.uses = {cursor};
+                        in.defs = {cursor};
+                        seq.push_back(std::move(in));
+                    }
+                } else if (delta > 0) {
+                    ir::Inst in;
+                    in.op = ir::Op::Add16Imm;
+                    in.uses = {cursor};
+                    in.defs = {cursor};
+                    in.imm = delta;
+                    seq.push_back(std::move(in));
+                }
+                ir::Inst ld;
+                ld.op = c.width == 1 ? ir::Op::Load8PtrPostInc
+                                     : ir::Op::Load16PtrPostInc;
+                ld.uses = {cursor};
+                ld.defs = {c.result, cursor};
+                ld.imm = c.width;
+                ld.forced = L[(size_t)c.load].forced;
+                seq.push_back(std::move(ld));
+                cursorOffset = c.offset + c.width;
+            }
+            if (bad) continue;
+            ir::Inst mv;
+            mv.op = ir::Op::Move16;
+            mv.uses = {base};
+            mv.defs = {cursor};
+            std::vector<ir::Inst> out;
+            out.reserve(L.size() + 4);
+            int nextCand = a;
+            for (int i = 0; i < (int)L.size(); ++i) {
+                if (i == cands[(size_t)a].start)
+                    out.push_back(std::move(mv));
+                if (nextCand < b && i == cands[(size_t)nextCand].start) {
+                    for (ir::Inst& ri :
+                         atStart[(size_t)cands[(size_t)nextCand].start])
+                        out.push_back(std::move(ri));
+                    ++nextCand;
+                }
+                bool skip = false;
+                for (int k = a; k < b; ++k)
+                    if (i >= cands[(size_t)k].start &&
+                        i <= cands[(size_t)k].load)
+                        skip = true;
+                if (!skip) out.push_back(std::move(L[(size_t)i]));
+            }
+            block.insts = std::move(out);
+            return true;
+        }
+    }
+    return false;
+}
+
 bool CodeGen::allocateIRWithSpills(ir::Function& function,
                                    std::vector<ir::Reg>& assignment) {
     size_t tempsBefore = temps_.size();
@@ -8352,6 +8561,7 @@ bool CodeGen::allocateIRWithSpills(ir::Function& function,
         while (foldByteMemoryAlus(function)) {}
         while (foldByteAddToPointer(function)) {}
         while (foldDecrementLoopsToDjnz(function)) {}
+        while (foldSequentialFieldLoads(function)) {}
     }
     if (!spillLiveAroundAsm(function)) {
         temps_.resize(tempsBefore);

@@ -933,6 +933,17 @@ With `-O`, simple optimizations run before coloring (they are disabled without `
   preheader when the result register is free across the loop. This removes
   the last per-iteration `step` load from `__c8_t_*` in the hot loop.
 
+- `foldSequentialFieldLoads` collapses a series of reads at increasing
+  constant offsets from one base pointer (the typical case is consecutive
+  struct fields). Independent `base + const -> Load8Ptr/Load16Ptr` sequences
+  become a single cursor `Move16 base -> cursor`, then
+  `Load8PtrPostInc`/`Load16PtrPostInc` (`ld r,(hl); inc hl`) reads the fields.
+  Small gaps use repeated `Inc16` (`inc hl`), larger ones `Add16Imm`
+  (`add hl,de`). Candidates require single-use address/constant vregs and no
+  calls/asm inside the span; HL is not forced — the allocator selects it when
+  profitable. In `redraw_dirty_cells` the `ActorView` fields at offsets 0..8
+  are now read through one walking pointer.
+
 Together these general passes give `HL=p`, `DE=d`, `B=k` via `Djnz`,
 `C=step` (loaded once before the loop) and `A` as accumulator in
 `redraw_dirty_cells`: the lower loop takes roughly 80 T-states per byte
@@ -1101,9 +1112,9 @@ An implicit return from a non-void function (a reachable fallthrough without a `
 also remains in the IR: `ReturnParamA`/`ReturnParamHL` is emitted at the end of the block.
 The value in this case is undefined.
 
-On a set of 63 tests, a build without `-O` (IR without folding, `IX` prohibited)
-takes 38489 bytes, with `-O` (without `IX`) — 25222, with `-O2` (`IX` only when the ordinary
-pairs are insufficient) — 25042 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
+On a set of 64 tests, a build without `-O` (IR without folding, `IX` prohibited)
+takes 38833 bytes, with `-O` (without `IX`) — 25405, with `-O2` (`IX` only when the ordinary
+pairs are insufficient) — 25225 bytes. `examples/hello.c8` is 1110 bytes without `-O`,
 813 with `-O`, 813 with `-O2` (without `-s`), 447/447 bytes with `-O -s`/`-O2 -s`; the TAP with
 `-O -s` is 533 bytes, and with `-O2 -s` — 533 bytes.
 

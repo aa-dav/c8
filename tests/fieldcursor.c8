@@ -1,0 +1,56 @@
+// Consecutive struct fields should be read through one self-incrementing
+// pointer instead of recomputing base + constant for every field.
+
+typedef struct {
+    u16 data;
+    u8 c0;
+    u8 c1;
+    u8 r0;
+    u8 r1;
+    u8 stride;
+    u8 height;
+    u8 top;
+} Fields;
+
+Fields fields;
+u8 out[32];
+
+void read_fields(Fields* p) {
+    u16 data = p->data;
+    u8 c0 = p->c0;
+    u8 c1 = p->c1;
+    u8 r0 = p->r0;
+    u8 r1 = p->r1;
+    u8 stride = p->stride;
+    u8 height = p->height;
+    u8 top = p->top;
+    out[0] = (u8)data;
+    out[1] = (u8)(data >> 8);
+    out[2] = c0;
+    out[3] = c1;
+    out[4] = r0;
+    out[5] = r1;
+    out[6] = stride;
+    out[7] = height;
+    out[8] = top;
+}
+
+void main() {
+    fields.data = 0x1234;
+    fields.c0 = 1;
+    fields.c1 = 7;
+    fields.r0 = 2;
+    fields.r1 = 5;
+    fields.stride = 14;
+    fields.height = 16;
+    fields.top = 3;
+    read_fields(&fields);
+    asm {
+        ld hl, {out}
+        ld de, $E000
+        ld bc, 32
+        ldir
+        halt
+    }
+    for (;;) {}
+}

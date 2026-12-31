@@ -571,27 +571,24 @@ __c8_L_main_ir_62:
         call __c8_f_put
         ld a, 1
         call __c8_f_put
-        ld bc, __c8_s_0
-        ld d, b
-        ld e, c
+        ld hl, __c8_s_0
+        ld d, h
+        ld e, l
         ld a, (de)
         call __c8_f_put
-        ld h, b
-        ld l, c
-        inc hl
-        ld a, (hl)
+        ld d, h
+        ld e, l
+        inc de
+        ld a, (de)
         call __c8_f_put
-        ld de, 2
-        ld h, b
-        ld l, c
-        add hl, de
-        ld a, (hl)
+        ex de, hl
+        inc de
+        inc de
+        ld a, (de)
+        inc de
         call __c8_f_put
-        ld de, 3
-        ld h, b
-        ld l, c
-        add hl, de
-        ld a, (hl)
+        ld a, (de)
+        inc de
         call __c8_f_put
     ld hl, __c8_g_out
     ld de, $E000
